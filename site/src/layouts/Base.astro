@@ -1,0 +1,114 @@
+---
+// Shared layout for every page: language switch in the header (INV-8),
+// footer with imprint and privacy links (INV-4). No design yet (story 1.2).
+import { alternatePath, pagePath, ui, type Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+  title: string;
+  /** Render header and footer in both languages (404 page); a script hides one. */
+  bilingual?: boolean;
+}
+
+const { lang, title, bilingual = false } = Astro.props;
+const path = Astro.url.pathname;
+const blocks: Lang[] = bilingual ? ['de', 'en'] : [lang];
+const switchHref = (l: Lang) => (bilingual ? pagePath(l === 'de' ? 'en' : 'de', 'home') : alternatePath(path));
+---
+
+<!doctype html>
+<html lang={lang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{title} – {ui[lang].siteName}</title>
+  </head>
+  <body>
+    {
+      blocks.map((l) => (
+        <header class="site-header" data-lang-block={bilingual ? l : undefined} lang={bilingual ? l : undefined}>
+          <a class="site-name" href={pagePath(l, 'home')}>
+            {ui[l].siteName}
+          </a>
+          <nav class="lang-switch" aria-label={ui[l].switchLabel}>
+            <a
+              href={switchHref(l)}
+              hreflang={l === 'de' ? 'en' : 'de'}
+              lang={l === 'de' ? 'en' : 'de'}
+              data-lang-switch={l === 'de' ? 'en' : 'de'}
+            >
+              {ui[l].switchTo}
+            </a>
+          </nav>
+        </header>
+      ))
+    }
+    <main>
+      <slot />
+    </main>
+    {
+      blocks.map((l) => (
+        <footer class="site-footer" data-lang-block={bilingual ? l : undefined} lang={bilingual ? l : undefined}>
+          <nav aria-label={ui[l].footerLabel}>
+            <a href={pagePath(l, 'imprint')}>{ui[l].imprint}</a>
+            <a href={pagePath(l, 'privacy')}>{ui[l].privacy}</a>
+          </nav>
+        </footer>
+      ))
+    }
+    <script is:inline>
+      // The only cookie of the site (AD-12): remember the chosen language (E01-REQ-05).
+      // Without JavaScript the link still switches the page, but nothing is remembered.
+      document.addEventListener('click', function (event) {
+        var target = event.target instanceof Element ? event.target.closest('a[data-lang-switch]') : null;
+        if (!target) return;
+        document.cookie =
+          'lang=' + target.getAttribute('data-lang-switch') + '; Path=/; Max-Age=31536000; SameSite=Lax; Secure';
+      });
+    </script>
+    {
+      bilingual && (
+        <script is:inline>
+          // 404 page: show only the language of the path prefix (E01-REQ-06). Without script both stay visible.
+          (function () {
+            var match = location.pathname.match(/^\/(de|en)(\/|$)/);
+            if (!match) return;
+            var lang = match[1];
+            document.documentElement.lang = lang;
+            document.querySelectorAll('[data-lang-block]').forEach(function (el) {
+              if (el.getAttribute('data-lang-block') !== lang) el.hidden = true;
+            });
+          })();
+        </script>
+      )
+    }
+  </body>
+</html>
+
+<style>
+  :global(body) {
+    font-family: system-ui, sans-serif;
+    line-height: 1.5;
+    max-width: 48rem;
+    margin: 0 auto;
+    padding: 1rem;
+  }
+  .site-header,
+  .site-footer nav {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .site-footer {
+    margin-top: 3rem;
+    border-top: 1px solid #ccc;
+    padding-top: 1rem;
+  }
+  .site-footer nav {
+    justify-content: flex-start;
+  }
+  [hidden] {
+    display: none !important;
+  }
+</style>

@@ -1,0 +1,20 @@
+---
+// One error page for the whole distribution (CloudFront allows only one).
+// It holds both languages; a script in the layout shows the one of the path prefix.
+// Without script both are visible, German first.
+import Base from '../layouts/Base.astro';
+import { pagePath, ui } from '../i18n';
+---
+
+<Base lang="de" title={`${ui.de.notFoundTitle} / ${ui.en.notFoundTitle}`} bilingual>
+  <section data-lang-block="de" lang="de">
+    <h1>{ui.de.notFoundTitle}</h1>
+    <p>{ui.de.notFoundText}</p>
+    <p><a href={pagePath('de', 'home')}>{ui.de.backHome}</a></p>
+  </section>
+  <section data-lang-block="en" lang="en">
+    <h1>{ui.en.notFoundTitle}</h1>
+    <p>{ui.en.notFoundText}</p>
+    <p><a href={pagePath('en', 'home')}>{ui.en.backHome}</a></p>
+  </section>
+</Base>

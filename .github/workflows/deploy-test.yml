@@ -1,0 +1,48 @@
+# E01-REQ-12: every push to main is deployed to test.digitaluniverse.ch.
+# E01-REQ-17 / AD-14: AWS login via OIDC only, no stored AWS keys. The role du-github-deploy
+# (stack du-shared) trusts only refs/heads/main of this repository and may only assume the
+# cdk-du-* bootstrap roles, which may only change du-* stacks.
+# Do not add a GitHub "environment" to the job: it changes the OIDC subject claim and the
+# trust policy (ref:refs/heads/main) would no longer match.
+name: deploy-test
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-test
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run typecheck
+
+      # Builds the site, then runs all Vitest suites (function matrix, CDK assertions, build output).
+      - run: npm test
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::386691060292:role/du-github-deploy
+          role-session-name: github-deploy-test-${{ github.run_id }}
+          aws-region: eu-central-1
+
+      - name: cdk deploy du-test-*
+        working-directory: infra
+        run: npx cdk deploy 'du-test-*' --require-approval never --progress events
