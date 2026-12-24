@@ -194,7 +194,7 @@ describe('du-shared', () => {
             Condition: {
               StringEquals: {
                 'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
-                'token.actions.githubusercontent.com:sub': 'repo:PositiveI/Digitaluniverse_application:ref:refs/heads/main',
+                'token.actions.githubusercontent.com:sub': 'repo:PositiveI@39872538/Digitaluniverse_application@1510179680:ref:refs/heads/main',
               },
             },
           },

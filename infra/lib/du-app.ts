@@ -23,7 +23,8 @@ export function buildDuApp(app: App, options: DuAppOptions) {
     env,
     tags: PROJECT_TAGS,
     description: 'digitaluniverse: GitHub OIDC deploy role and cost budget',
-    githubRepo: 'PositiveI/Digitaluniverse_application',
+    // GitHub sends immutable subjects (owner@id/repo@id), see repos/{repo}/actions/oidc/customization/sub.
+    githubRepo: 'PositiveI@39872538/Digitaluniverse_application@1510179680',
     githubBranch: 'main',
     bootstrapQualifier: BOOTSTRAP_QUALIFIER,
     budgetUsd: 5,
