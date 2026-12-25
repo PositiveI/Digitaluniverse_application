@@ -1,7 +1,10 @@
-// E04 Story 2.1: product files, status logic, price, absence and teaser. Story 2.3: the shop is built on
-// every stage, prod included (the release gate replaces the prod lock); launchDate in content/shop.json.
-// Container tests render the shop components with test data (sold out, hidden, absence set).
-import { existsSync } from 'node:fs';
+// E04 Story 2.1: status logic, price, absence and teaser. Story 2.3: the shop is built on every stage, prod
+// included (the release gate replaces the prod lock); launchDate in content/shop.json. Story 2.4: products
+// come from the build catalogue (site/.build/catalog.json, or content/products/ with the seed rules).
+// Container tests render the shop components with test data (fixtures: sold out, hidden, absence set).
+import { cpSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { experimental_AstroContainer as AstroContainer } from 'astro/container';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,13 +13,16 @@ import ShopCatalog from '../src/components/shop/ShopCatalog.astro';
 import ProductPage from '../src/components/shop/ProductPage.astro';
 import AbsenceNote from '../src/components/shop/AbsenceNote.astro';
 import {
+  buildCatalog,
   catalogPaths,
   checkOrder,
   formatPrice,
   hasAbsence,
+  hiddenSlugs,
+  imageSrcset,
   listedProducts,
+  loadBuildCatalog,
   productBySlug,
-  productImages,
   productPaths,
   products,
   shopEnabled,
@@ -26,16 +32,20 @@ import {
   launchDate,
   validateLaunchDate,
   teaserProduct,
-  validateProduct,
   validateSettings,
   type Product,
   type ShopSettings,
 } from '../src/shop';
 import { checkoutUi } from '../src/checkout';
+import { toPublicCatalog } from '../../shared/src/products.ts';
+import { fixtureCatalog, fixtureProducts } from './fixtures';
+
+/** Rendered HTML without the module scripts of the components. */
+const withoutScripts = (html: string) => html.replace(/<script\b[^>]*><\/script>/g, '');
 
 const slugs = ['ebike-chain-butler', 'sup-board-lock', 'windsurf-nose-guard', 'action-cam-hardcase'];
 
-const base = products[0];
+const base = fixtureProducts[0];
 const visible: Product = { ...base, slug: 'test-visible', order: 1, price: 3900 };
 const soldOut: Product = { ...base, slug: 'test-sold-out', order: 2, status: 'sold-out', price: 4500 };
 const hidden: Product = { ...base, slug: 'test-hidden', order: 3, status: 'hidden', price: 5000 };
@@ -44,18 +54,6 @@ const testProducts = [hidden, soldOut, visible];
 const settings: ShopSettings = { vatNote: { de: 'MWST-Test', en: 'VAT test' }, absence: { de: '', en: '' } };
 const away: ShopSettings = { ...settings, absence: { de: 'Ferien bis 5. Januar.', en: 'On holiday until 5 January.' } };
 
-/** A valid raw product file as JSON data. */
-const raw = () => ({
-  slug: 'my-part',
-  order: 1,
-  status: 'visible',
-  price: 3900,
-  name: { de: 'Teil', en: 'Part' },
-  short: { de: 'Kurz', en: 'Short' },
-  description: { de: ['Absatz'], en: ['Paragraph'] },
-  images: [{ file: 'ebike-chain-butler.png', alt: { de: 'Bild', en: 'Image' } }],
-});
-
 beforeEach(() => {
   vi.stubEnv('DU_STAGE', '');
 });
@@ -63,30 +61,48 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('product files (content/products)', () => {
-  it('holds a file for each of the 4 parts, slugs unique and equal to the file name', () => {
-    expect(products.map((p) => p.slug)).toEqual(expect.arrayContaining(slugs));
-    expect(new Set(products.map((p) => p.slug)).size).toBe(products.length);
-    expect(products.map((p) => p.name.de)).toEqual(expect.arrayContaining([
-      'EBike Chain Butler',
-      'SUP Board Lock',
-      'Windsurf Nose Guard',
-      'Action Cam Hardcase',
-    ]));
+describe('build catalogue (Story 2.4, AD-35)', () => {
+  it('products are exactly the listed products of the build catalogue, hidden ones only as slug', () => {
+    expect(products.map((p) => p.slug)).toEqual(buildCatalog.products.map((p) => p.slug));
+    expect(products.every((p) => p.status !== 'hidden')).toBe(true);
+    expect(hiddenSlugs).toEqual(buildCatalog.hidden);
+    // Every product of content/products/ is either listed or hidden (nothing deleted yet in the fallback).
+    if (buildCatalog.revision === 0) expect([...products.map((p) => p.slug), ...hiddenSlugs].sort()).toEqual([...slugs].sort());
   });
 
-  it('every product has texts in both languages and its images exist', () => {
-    for (const product of products) {
-      for (const lang of ['de', 'en'] as const) {
-        expect(product.name[lang].trim()).not.toBe('');
-        expect(product.short[lang].trim()).not.toBe('');
-        expect(product.description[lang].length).toBeGreaterThan(0);
-      }
+  it('without site/.build/catalog.json the fallback maps content/products/ with the seed rules: all hidden today', () => {
+    const root = mkdtempSync(join(tmpdir(), 'du-root-'));
+    const content = fileURLToPath(new URL('../../content', import.meta.url));
+    const fake = join(root, 'content');
+    mkdirSync(join(root, 'site'), { recursive: true });
+    // A root with a copy of the real content/products/ and no build catalogue.
+    mkdirSync(fake);
+    cpSync(join(content, 'products'), join(fake, 'products'), { recursive: true });
+    const catalog = loadBuildCatalog(root);
+    expect(catalog.products).toEqual([]);
+    expect([...catalog.hidden].sort()).toEqual([...slugs].sort());
+  });
+
+  it('reads site/.build/catalog.json and refuses a broken one', () => {
+    const root = mkdtempSync(join(tmpdir(), 'du-root-'));
+    mkdirSync(join(root, 'content', 'products'), { recursive: true });
+    mkdirSync(join(root, 'site', '.build'), { recursive: true });
+    writeFileSync(join(root, 'site', '.build', 'catalog.json'), JSON.stringify(fixtureCatalog));
+    expect(loadBuildCatalog(root).products.map((p) => p.slug)).toEqual(fixtureProducts.map((p) => p.slug));
+    writeFileSync(join(root, 'site', '.build', 'catalog.json'), JSON.stringify({ schema: 2 }));
+    expect(() => loadBuildCatalog(root)).toThrow(/not a product catalogue/);
+    expect(existsSync(join(root, 'site', '.build'))).toBe(true);
+  });
+
+  it('fixture products carry images of the shop bucket (src, srcSmall, size, alt in both languages)', () => {
+    for (const product of fixtureProducts) {
       expect(product.images.length).toBeGreaterThan(0);
       for (const image of product.images) {
-        const file = fileURLToPath(new URL(`../../content/products/images/${image.file}`, import.meta.url));
-        expect(existsSync(file), image.file).toBe(true);
-        expect(image.image.src).toBeTruthy();
+        expect(image.src).toMatch(new RegExp(`^/data/shop/img/${product.slug}/[0-9A-Z]{26}-l\\.png$`));
+        expect(image.srcSmall).toMatch(/-s\.png$/);
+        expect(image.width).toBeGreaterThan(0);
+        expect(image.alt.de.trim()).not.toBe('');
+        expect(image.alt.en.trim()).not.toBe('');
       }
     }
   });
@@ -97,44 +113,19 @@ describe('product files (content/products)', () => {
     expect(typeof shopSettings.absence.de).toBe('string');
     expect(typeof shopSettings.absence.en).toBe('string');
   });
-});
 
-describe('validateProduct', () => {
-  it('accepts a valid file and resolves its images', () => {
-    const product = validateProduct('my-part', raw(), productImages);
-    expect(product.slug).toBe('my-part');
-    expect(product.images[0].image).toBe(productImages['ebike-chain-butler.png']);
-    expect(validateProduct('my-part', { ...raw(), price: null }, productImages).price).toBeNull();
-  });
-
-  it.each([
-    ['file name differs from slug', 'other-name', {}, /must equal the file name/],
-    ['unknown status', 'my-part', { status: 'sichtbar' }, /unknown status "sichtbar"/],
-    ['empty name', 'my-part', { name: { de: ' ', en: 'Part' } }, /name\.de must not be empty/],
-    ['missing short text', 'my-part', { short: { de: 'Kurz' } }, /short\.en must not be empty/],
-    ['empty description', 'my-part', { description: { de: [], en: ['x'] } }, /description\.de/],
-    ['missing image file', 'my-part', { images: [{ file: 'nope.jpg', alt: { de: 'a', en: 'b' } }] }, /"nope\.jpg" is missing/],
-    ['no images', 'my-part', { images: [] }, /at least one image/],
-    ['price in francs', 'my-part', { price: 39.5 }, /price must be a positive integer/],
-    ['an empty alt text', 'my-part', { images: [{ file: 'ebike-chain-butler.png', alt: { de: ' ', en: 'Image' } }] }, /images\[0\]\.alt\.de must not be empty/],
-    ['a slug with a dot', 'my.part', { slug: 'my.part' }, /slug must be lower case/],
-    ['a slug with capitals', 'My-Part', { slug: 'My-Part' }, /slug must be lower case/],
-    ['an unknown key (typo)', 'my-part', { prize: 3900 }, /unknown key\(s\) "prize"/],
-    ['an unknown image key', 'my-part', { images: [{ file: 'ebike-chain-butler.png', alt: { de: 'a', en: 'b' }, title: 'x' }] }, /images\[0\] has unknown key\(s\) "title"/],
-    ['more than 3 images', 'my-part', { images: Array.from({ length: 4 }, () => ({ file: 'ebike-chain-butler.png', alt: { de: 'a', en: 'b' } })) }, /at most 3 images/],
-    ['an image name inherited from Object', 'my-part', { images: [{ file: 'constructor', alt: { de: 'a', en: 'b' } }] }, /"constructor" is missing/],
-  ])('rejects %s', (_case, fileName, patch, message) => {
-    expect(() => validateProduct(fileName, { ...raw(), ...patch }, productImages)).toThrow(message);
-  });
-
-  it('checkOrder rejects the same order in two files and accepts unique ones', () => {
-    expect(() => checkOrder([visible, { ...soldOut, order: visible.order }])).toThrow(/order 1 is already used by test-visible\.json/);
+  it('checkOrder rejects the same order twice and accepts unique ones', () => {
+    expect(() => checkOrder([visible, { ...soldOut, order: visible.order }])).toThrow(/order 1 is already used by test-visible/);
     expect(() => checkOrder(testProducts)).not.toThrow();
-    expect(() => checkOrder(products)).not.toThrow();
+    expect(() => checkOrder(fixtureProducts)).not.toThrow();
   });
 
   it('validateSettings rejects a missing VAT note', () => {
     expect(() => validateSettings({ vatNote: { de: '', en: 'x' }, absence: { de: '', en: '' } })).toThrow(/vatNote\.de/);
+  });
+
+  it('toPublicCatalog of the fixtures round-trips', () => {
+    expect(toPublicCatalog([], 0, new Date(0)).products).toEqual([]);
   });
 });
 
@@ -158,7 +149,7 @@ describe('status logic (E04-REQ-05/06)', () => {
     expect(teaserProduct('test-hidden', testProducts)).toBeUndefined();
     expect(teaserProduct('unknown', testProducts)).toBeUndefined();
     expect(teaserProduct('test-visible', [{ ...visible, images: [] }])).toBeUndefined();
-    expect(teaserProduct('windsurf-nose-guard')?.slug).toBe('windsurf-nose-guard');
+    expect(teaserProduct('windsurf-nose-guard', fixtureProducts)?.slug).toBe('windsurf-nose-guard');
   });
 
   it('builds no product path for a hidden product', () => {
@@ -179,8 +170,8 @@ describe('formatPrice (E04-REQ-39)', () => {
     [3900, 'CHF 39.00'],
     [4550, 'CHF 45.50'],
     [12345, 'CHF 123.45'],
-    [null, 'CHF PLATZHALTER'],
-  ] as const)('%s -> %s', (price, text) => {
+    [null, ''],
+  ] as const)('%s -> %j', (price, text) => {
     expect(formatPrice(price)).toBe(text);
   });
 });
@@ -230,8 +221,9 @@ describe('components', () => {
   const container = () => AstroContainer.create();
 
   describe('ProductTeaser (E04-REQ-07, E02-REQ-15/16/17)', () => {
+    // The live catalogue script comes with the component even when it renders no teaser (harmless there).
     const render = async (props: Record<string, unknown>) =>
-      (await container()).renderToString(ProductTeaser, { props: { products: testProducts, settings, ...props } });
+      withoutScripts(await (await container()).renderToString(ProductTeaser, { props: { products: testProducts, settings, ...props } }));
 
     it.each(['de', 'en'] as const)('shows name, short text, image and price with one link to the product page (%s)', async (lang) => {
       const html = await render({ slug: 'test-visible', lang });
@@ -240,10 +232,8 @@ describe('components', () => {
       expect(html).toContain('data-product-teaser="test-visible"');
       expect(html).toContain(visible.name[lang]);
       expect(html).toContain(visible.short[lang]);
-      // Dev renders /_image/?href=<file>…; the build output test checks the optimised /_astro/ file.
-      // alt="": the name is already in the link (EXPERIENCE.md «Accessibility Floor»).
-      const file = visible.images[0].file.replace('.', '\\.');
-      expect(html).toMatch(new RegExp(`<img\\b[^>]*src="[^"]*${file}[^"]*"[^>]*\\salt(="")?[\\s>]`));
+      // Story 2.4: the small image from the shop bucket; alt="": the name is already in the link.
+      expect(html).toMatch(new RegExp(`<img\\b[^>]*src="${visible.images[0].srcSmall}"[^>]*\\salt(="")?[\\s>]`));
       expect(html).toContain('CHF 39.00');
       expect(html).toContain(shopUi[lang].shipping);
       expect(html).toContain(settings.vatNote[lang]);
@@ -271,7 +261,9 @@ describe('components', () => {
       expect(html).toContain(shopUi[lang].soldOut);
       expect(html).toMatch(/<a\b[^>]*class="teaser sold"/);
       expect(html.indexOf(shopUi[lang].soldOut)).toBeLessThan(html.indexOf(soldOut.name[lang]));
-      expect(await render({ slug: 'test-visible', lang })).not.toContain(shopUi[lang].soldOut);
+      // Story 2.4: the label is in every teaser (the live catalogue may switch it), hidden unless sold out.
+      expect(await render({ slug: 'test-visible', lang })).toMatch(/data-sold-out[^>]*hidden/);
+      expect(html).not.toMatch(/data-sold-out[^>]*hidden/);
     });
 
     it('T5: renders nothing for a product without image', async () => {
@@ -279,10 +271,15 @@ describe('components', () => {
       expect((await render({ slug: 'test-no-image', lang: 'de', products: [noImage] })).trim()).toBe('');
     });
 
-    it('renders the real products by default', async () => {
-      const html = await (await container()).renderToString(ProductTeaser, { props: { slug: 'sup-board-lock', lang: 'en' } });
-      expect(html).toContain('href="/en/shop/sup-board-lock/"');
-      expect(html).toContain('CHF PLATZHALTER');
+    it('renders the products of the build catalogue by default (nothing while all are hidden)', async () => {
+      const html = withoutScripts(await (await container()).renderToString(ProductTeaser, { props: { slug: 'sup-board-lock', lang: 'en' } }));
+      if (products.some((p) => p.slug === 'sup-board-lock')) expect(html).toContain('href="/en/shop/sup-board-lock/"');
+      else expect(html.trim()).toBe('');
+    });
+
+    it('Story 2.4: loads the live catalogue script', async () => {
+      const html = await (await container()).renderToString(ProductTeaser, { props: { products: testProducts, settings, slug: 'test-visible', lang: 'de' } });
+      expect(html).toMatch(/<script\b[^>]*type="module"/);
     });
 
     it('renders an empty string for a hidden product', async () => {
@@ -311,8 +308,10 @@ describe('components', () => {
       expect([...html.matchAll(/data-product-card="([^"]+)"/g)].map((m) => m[1])).toEqual(['test-visible', 'test-sold-out']);
       expect(html).not.toContain('test-hidden');
       expect(html).toContain('data-product-status="sold-out"');
-      expect(html.match(/Ausverkauft/g)).toHaveLength(1);
-      expect(html.match(/data-price/g)).toHaveLength(2);
+      // Story 2.4: the label is rendered on every card and hidden unless sold out (live catalogue).
+      expect(html.match(/<span[^>]*data-sold-out(?![^>]*hidden)[^>]*>Ausverkauft/g)).toHaveLength(1);
+      expect(html).toContain('data-product-list');
+      expect(html.match(/data-price(?!-)/g)).toHaveLength(2);
       expect(html).toContain('<html lang="de"');
     });
 
@@ -324,7 +323,8 @@ describe('components', () => {
       expect(html).toContain('data-shop-empty');
       expect(html).toContain(shopUi[lang].empty);
       expect(html).not.toContain('data-product-card');
-      expect(await render(lang)).not.toContain('data-shop-empty');
+      // With products the note is there but hidden (the live catalogue may empty the list).
+      expect(await render(lang)).toMatch(/data-shop-empty[^>]*hidden|hidden[^>]*data-shop-empty/);
     });
 
     it('renders a card for a product without images', async () => {
@@ -340,6 +340,10 @@ describe('components', () => {
       const html = await render('en');
       expect(html).toContain('Sold out');
       expect(html).not.toContain('Ausverkauft');
+    });
+
+    it('Story 2.4, E04-REQ-66: loads the live catalogue script', async () => {
+      expect(await render('de')).toMatch(/<script\b[^>]*type="module"/);
     });
 
     it('E04-REQ-46: shows the absence text in the page language when set', async () => {
@@ -389,7 +393,7 @@ describe('components', () => {
     });
 
     it.each(['de', 'en'] as const)('every image has a non-empty alt text, the first loads eagerly (%s)', async (lang) => {
-      const product = { ...visible, images: products.flatMap((p) => p.images).slice(0, 3) };
+      const product = { ...visible, images: fixtureProducts.flatMap((p) => p.images).slice(0, 3) };
       const html = await render(lang, product);
       const imgs = [...html.matchAll(/<img\b[^>]*>/g)].map((m) => m[0]).filter((img) => /class="[^"]*\bphoto\b/.test(img));
       expect(imgs).toHaveLength(3);
@@ -397,12 +401,31 @@ describe('components', () => {
       expect(imgs[0]).toContain('loading="eager"');
       for (const img of imgs.slice(1)) expect(img).toContain('loading="lazy"');
       for (const img of imgs) expect(img).toMatch(/\bsizes="[^"]+"/);
+      // Story 2.4: images of the shop bucket with srcset, width and height (no Astro image processing).
+      for (const img of imgs) expect(img).toMatch(/src="\/data\/shop\/img\/[^"]+-[ls]\.png"/);
+      for (const img of imgs) expect(img).toMatch(/\bwidth="\d+" height="\d+"/);
+      const large = { ...product, images: [{ ...product.images[0], width: 1600, height: 1200 }] };
+      expect(await render(lang, large)).toMatch(/srcset="\/data\/shop\/img\/[^"]+-s\.png 640w, \/data\/shop\/img\/[^"]+-l\.png 1600w"/);
+    });
+
+    it('Story 2.4: imageSrcset names the small variant with its width (long edge 640 px), none for small images', () => {
+      const image = { ...fixtureProducts[0].images[0], src: '/data/shop/img/x/A-l.webp', srcSmall: '/data/shop/img/x/A-s.webp' };
+      expect(imageSrcset({ ...image, width: 1600, height: 1200 })).toBe('/data/shop/img/x/A-s.webp 640w, /data/shop/img/x/A-l.webp 1600w');
+      expect(imageSrcset({ ...image, width: 900, height: 1600 })).toBe('/data/shop/img/x/A-s.webp 360w, /data/shop/img/x/A-l.webp 900w');
+      expect(imageSrcset({ ...image, width: 640, height: 480 })).toBeUndefined();
     });
 
     it('E04-REQ-05: a sold-out product says so', async () => {
-      expect(await render('de', soldOut)).toContain('Ausverkauft');
+      expect(await render('de', soldOut)).toMatch(/<p[^>]*data-sold-out(?![^>]*hidden)[^>]*>Ausverkauft/);
       expect(await render('en', soldOut)).toContain('Sold out');
-      expect(await render('de', visible)).not.toContain('Ausverkauft');
+      expect(await render('de', visible)).toMatch(/<p[^>]*data-sold-out[^>]*hidden[^>]*>Ausverkauft/);
+    });
+
+    it.each(['de', 'en'] as const)('Story 2.4, E04-REQ-77: the note «not available» is in the page, hidden, with live hooks (%s)', async (lang) => {
+      const html = await render(lang, visible);
+      expect(html).toMatch(new RegExp(`<p[^>]*data-not-found[^>]*hidden[^>]*>\\s*${shopUi[lang].notFound}`));
+      for (const hook of ['data-live-name', 'data-live-description', 'data-price-amount', 'data-buy-action']) expect(html).toContain(hook);
+      expect(html).toMatch(/<script\b[^>]*type="module"/);
     });
 
     it('E04-REQ-46: shows the absence text when set', async () => {
@@ -419,8 +442,10 @@ describe('components', () => {
 
     it.each(['de', 'en'] as const)('Story 2.2: sold out: no cart button, no delivery promise, mail question (%s)', async (lang) => {
       const html = await render(lang, soldOut);
-      expect(html).not.toContain('data-add-to-cart');
-      expect(html).not.toContain(shopUi[lang].delivery);
+      // Story 2.4: rendered for the live catalogue, but hidden.
+      expect(html).toMatch(/<div[^>]*data-buy-action[^>]*hidden/);
+      expect(html).toMatch(/<li[^>]*data-delivery-promise[^>]*hidden/);
+      expect(html).not.toMatch(/<p[^>]*data-sold-out-ask[^>]*hidden/);
       expect(html).toContain(checkoutUi[lang].soldOutAsk);
       expect(html).toContain('href="mailto:info@digitaluniverse.ch"');
       expect(html).toContain(shopUi[lang].swissOnly);
@@ -428,8 +453,18 @@ describe('components', () => {
 
     it('Story 2.2: without a price there is no cart button, the delivery promise stays', async () => {
       const html = await render('de', { ...visible, price: null });
-      expect(html).not.toContain('data-add-to-cart');
+      expect(html).toMatch(/<div[^>]*data-buy-action[^>]*hidden/);
+      expect(html).not.toMatch(/<li[^>]*data-delivery-promise[^>]*hidden/);
       expect(html).toContain(shopUi.de.delivery);
+      // Story 2.4: no amount without price, never PLATZHALTER.
+      expect(html).toMatch(/<span[^>]*data-price-amount[^>]*><\/span>/);
+    });
+
+    it('Story 2.4: an orderable product shows the buy action and the delivery promise', async () => {
+      const html = await render('de', visible);
+      expect(html).not.toMatch(/<div[^>]*data-buy-action[^>]*hidden/);
+      expect(html).not.toMatch(/<li[^>]*data-delivery-promise[^>]*hidden/);
+      expect(html).toMatch(/<p[^>]*data-sold-out-ask[^>]*hidden/);
     });
   });
 

@@ -52,6 +52,14 @@ describe('deploy-test workflow', () => {
     expect(index('configure-aws-credentials')).toBeGreaterThan(testBuild);
   });
 
+  it('Story 2.4: only the deployed build reads the catalogue published on test; the prod check has no URL', () => {
+    expect(steps[testBuild].env?.DU_CATALOG_URL).toBe('https://test.digitaluniverse.ch/data/shop/products.json');
+    expect(steps[prodTest].env?.DU_CATALOG_URL).toBeUndefined();
+    expect(workflow.jobs.deploy.env?.DU_CATALOG_URL).toBeUndefined();
+    for (const [i, s] of steps.entries()) if (i !== testBuild) expect(s.env?.DU_CATALOG_URL, s.name ?? s.run ?? s.uses).toBeUndefined();
+    expect(text).not.toContain('www.digitaluniverse.ch/data/shop');
+  });
+
   it('tests, builds and deploys only the du-test stacks with the OIDC role', () => {
     expect(index('npm ci')).toBeGreaterThanOrEqual(0);
     expect(testBuild).toBeGreaterThan(index('npm ci'));
@@ -84,6 +92,13 @@ describe('deploy-prod workflow (E01-REQ-13)', () => {
     // The job-level value also arms the CDK prod guard (release blockers, infra/bin/app.ts).
     expect(workflow.jobs.deploy.env.DU_STAGE).toBe('prod');
     for (const step of steps) expect(step.env?.DU_STAGE).toBeUndefined();
+  });
+
+  it('Story 2.4: the build reads the catalogue published on www, check:release checks it', () => {
+    const build = steps.find((s) => s.run?.trim() === 'npm test');
+    expect(build?.env?.DU_CATALOG_URL).toBe('https://www.digitaluniverse.ch/data/shop/products.json');
+    expect(workflow.jobs.deploy.env?.DU_CATALOG_URL).toBeUndefined();
+    expect(text).not.toContain('test.digitaluniverse.ch/data/shop');
   });
 
   it('typechecks, tests and runs check:release before the AWS login', () => {

@@ -11,8 +11,10 @@ import {
   type OrderField,
 } from '../../../shared/src/order-input.ts';
 import { formatChf, isOrderable } from '../../../shared/src/products.ts';
+import { loadLiveCatalog } from './catalog-live';
 import {
   ATTEMPT_KEY,
+  catalogClientProducts,
   checkoutUi,
   CONFIRMATION_KEY,
   confirmationPath,
@@ -240,7 +242,10 @@ export function initCheckout(): void {
   if (!root) return;
   const lang: Lang = isLang(root.dataset.lang) ? root.dataset.lang : 'de';
   const t = checkoutUi[lang];
-  const products = JSON.parse(root.querySelector('[data-checkout-products]')?.textContent ?? '[]') as ClientProduct[];
+  // Build data first; Story 2.4: replaced by the live catalogue (/data/shop/products.json) when it loads.
+  let products = JSON.parse(root.querySelector('[data-checkout-products]')?.textContent ?? '[]') as ClientProduct[];
+  // Lines of unknown products are removed from the stored cart only once the live catalogue answered (or failed).
+  let settled = false;
   const q = <T extends Element = HTMLElement>(selector: string) => root.querySelector<T>(selector);
 
   const main = q('[data-checkout-main]')!;
@@ -363,7 +368,7 @@ export function initCheckout(): void {
 
   function render() {
     const result = reconcile(readCart(), products, rejected);
-    if (result.cart.items.length !== readCart().items.length) writeCart(result.cart);
+    if (settled && result.cart.items.length !== readCart().items.length) writeCart(result.cart);
     const lines = result.lines;
     main.hidden = lines.length === 0;
     empty.hidden = lines.length > 0;
@@ -548,4 +553,11 @@ export function initCheckout(): void {
     main.hidden = true;
     empty.hidden = false;
   }
+  // Story 2.4 «Kasse aktuell»: prices and status as saved in the admin; sold out → «Ausverkauft, nicht mehr
+  // bestellbar.», hidden → «Nicht mehr im Shop.», deleted → removed silently. On error the build data stays.
+  void loadLiveCatalog().then((catalog) => {
+    if (catalog) products = catalogClientProducts(catalog, products);
+    settled = true;
+    if (!sending) render();
+  });
 }

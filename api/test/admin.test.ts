@@ -303,6 +303,16 @@ describe('E04-REQ-48: send the mail again', () => {
     expect(t.sent[0].subject).toBe('Bestellung DU-2027-0001 eingegangen – bitte mit Twint zahlen');
     expect(t.sent[0].inlineImages?.[0]).toMatchObject({ contentId: 'twint-qr', data: QR });
   });
+
+  it('Story 2.4, E04-REQ-72: after the product was deleted or repriced, the mail uses name and price of order.items', async () => {
+    // The admin has no product source at all: an order keeps its copy of name and price.
+    const items = [{ slug: 'gone-part', name: { de: 'Altes Teil', en: 'Old part' }, unitPrice: 4250, quantity: 1, lineTotal: 4250 }];
+    const t = setup([order(1, { items, total: 4250 })]);
+    expect((await t.resend(N1)).statusCode).toBe(200);
+    expect(t.sent[0].text).toContain('Altes Teil');
+    expect(t.sent[0].text).toContain('42.50');
+    expect(t.orders.get(N1)!.items).toEqual(items);
+  });
 });
 
 describe('E04-REQ-32/49: flags', () => {

@@ -3,32 +3,33 @@
 // Static frame; the script (scripts/checkout.ts) reads the cart, fills the lines, checks the form with the
 // rules of shared/src/order-input.ts and sends POST /api/orders. Without JavaScript a note explains why
 // ordering needs it. Absence text directly above the summary (EXPERIENCE «Abwesenheit»).
-import { getImage } from 'astro:assets';
+// Story 2.4: prices and status come from /data/shop/products.json when the script can read it; the data
+// embedded here (build catalogue) is the fallback.
 import Base from '../../layouts/Base.astro';
 import AbsenceNote from './AbsenceNote.astro';
 import CartLink from './CartLink.astro';
-import { checkoutUi, clientProducts, termsPath } from '../../checkout';
+import { catalogClientProducts, checkoutUi, termsPath } from '../../checkout';
 import { pagePath, type Lang } from '../../i18n';
 import { listedProducts, shopPath, shopUi, type Product, type ShopSettings } from '../../shop';
 
 interface Props {
   lang: Lang;
   products: readonly Product[];
+  /** Hidden slugs of the build catalogue (Story 2.4). */
+  hidden?: readonly string[];
   settings: ShopSettings;
 }
 
-const { lang, products, settings } = Astro.props;
+const { lang, products, hidden = [], settings } = Astro.props;
 const t = checkoutUi[lang];
 const s = shopUi[lang];
 
-// Hidden products stay in the data, so a cart line of a product hidden after adding shows «Nicht mehr im Shop.».
-const thumbs: Record<string, string> = {};
-for (const product of products) {
-  const first = product.images[0];
-  if (first) thumbs[product.slug] = (await getImage({ src: first.image, width: 144, format: 'webp' })).src;
-}
-const data = JSON.stringify(clientProducts(products, thumbs)).replace(/</g, '\\u003c');
-const listed = listedProducts(products).length;
+// Hidden products stay in the data, so a cart line of a product hidden after adding shows «Nicht mehr im Shop.»;
+// a deleted product is in neither list and its line drops out silently.
+const listedList = listedProducts(products);
+const hiddenSlugs = [...new Set([...hidden, ...products.filter((p) => p.status === 'hidden').map((p) => p.slug)])];
+const data = JSON.stringify(catalogClientProducts({ products: listedList, hidden: hiddenSlugs })).replace(/</g, '\\u003c');
+const listed = listedList.length;
 
 const fields = [
   { name: 'name', label: t.fullName, autocomplete: 'name', type: 'text' },

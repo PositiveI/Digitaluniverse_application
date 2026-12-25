@@ -43,9 +43,13 @@ jobs:
       - run: npm run typecheck
 
       # Builds the site, then runs all Vitest suites (function matrix, CDK assertions, build output).
+      # Story 2.4: built from the catalogue published on www (products edited in /admin/artikel on www).
       - run: npm test
+        env:
+          DU_CATALOG_URL: https://www.digitaluniverse.ch/data/shop/products.json
 
-      # Release gate: fails and names the files (PLATZHALTER in site/dist, missing prices, renderings).
+      # Release gate: fails and names the files (PLATZHALTER in site/dist, content/shop.json, the Twint QR)
+      # and every product of the build catalogue site/.build/catalog.json that may not be listed on www.
       - run: npm run check:release -w site
 
       - uses: aws-actions/configure-aws-credentials@v6

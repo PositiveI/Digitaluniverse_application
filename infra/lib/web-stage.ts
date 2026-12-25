@@ -1,11 +1,11 @@
-import { CfnOutput, Duration, RemovalPolicy, Stack, type App, type Environment } from 'aws-cdk-lib';
+import { Annotations, CfnOutput, Duration, RemovalPolicy, Stack, type App, type Environment } from 'aws-cdk-lib';
 import * as acm from 'aws-cdk-lib/aws-certificatemanager';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import { fileURLToPath } from 'node:url';
-import type { AdminConfig } from './api-stage.ts';
+import type { AdminConfig, ShopBucketRef } from './api-stage.ts';
 import { WindsportsStatsJob, type WindsportsRawSource } from './windsports-stats.ts';
 
 export const LANG_REDIRECT_FUNCTION_FILE = fileURLToPath(new URL('../functions/lang-redirect.js', import.meta.url));
@@ -39,6 +39,11 @@ export interface WebStageProps {
    * site (AD-21). Without it the page shows «Konfiguration fehlt».
    */
   readonly adminConfig?: AdminConfig;
+  /**
+   * Shop bucket of du-<stage>-api (AD-34, Story 2.4): /data/shop/* (public catalogue, product images) comes
+   * from there with OAC. Its bucket policy lives in the API stack, so this stack only imports name and domain.
+   */
+  readonly shopBucket?: ShopBucketRef;
   /** Raw data of the Windsports app, read by the usage-figures job only (AD-24). */
   readonly windsportsRaw: WindsportsRawSource;
   /** Address of the alarm e-mails of the usage-figures job (AD-30). */
@@ -130,6 +135,17 @@ export class WebStage {
       ttl: Duration.minutes(5),
     });
 
+    const shopBucket = props.shopBucket
+      ? s3.Bucket.fromBucketAttributes(this.webStack, 'ShopBucket', {
+          bucketName: props.shopBucket.bucketName,
+          bucketRegionalDomainName: props.shopBucket.bucketRegionalDomainName,
+        })
+      : undefined;
+    if (shopBucket) {
+      // The policy for this distribution is in du-<stage>-api (any distribution of this account), on purpose.
+      Annotations.of(this.webStack).acknowledgeWarning('@aws-cdk/aws-cloudfront-origins:updateImportedBucketPolicyOac', 'bucket policy of the shop bucket is in du-<stage>-api (AD-34)');
+    }
+
     this.distribution = new cloudfront.Distribution(this.webStack, 'Distribution', {
       comment: `du-${stage}`,
       domainNames: [domainName],
@@ -146,6 +162,17 @@ export class WebStage {
       // AD-25, E02-REQ-29: /data/* from the DataBucket, without the language function.
       // AD-4, AD-16: the order API under the same domain (no CORS); no cache, no language redirect.
       additionalBehaviors: {
+        // AD-34, Story 2.4: catalogue and product images from the shop bucket, before /data/*; the files carry
+        // Cache-Control max-age=0, must-revalidate, so a change shows within seconds.
+        ...(shopBucket
+          ? {
+              '/data/shop/*': {
+                origin: origins.S3BucketOrigin.withOriginAccessControl(shopBucket),
+                viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+                cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
+              },
+            }
+          : {}),
         '/data/*': {
           origin: origins.S3BucketOrigin.withOriginAccessControl(this.dataBucket),
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,

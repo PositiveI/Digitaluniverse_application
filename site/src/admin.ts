@@ -4,7 +4,21 @@
 import { addZurichDays, formatDateTime, formatDayMonth, formatWeekdayDayMonth, PAYMENT_DAYS, SHIPPING_DAYS, zurichDate } from '../../shared/src/dates.ts';
 import { computeMetrics, dueLine, formatRate, monthName, OKR2_TARGETS, waitingDays, type DueLine, type Metrics } from '../../shared/src/metrics.ts';
 import type { OrderStatus } from '../../shared/src/order-status.ts';
-import { formatAmount, formatChf } from '../../shared/src/products.ts';
+import {
+  checkProductInput,
+  formatAmount,
+  formatChf,
+  imageUrl,
+  LIMITS,
+  listingBlockers,
+  PLACEHOLDER_MARKER,
+  SLUG,
+  type Lang,
+  type ListingCandidate,
+  type ProductStatus,
+  type StoredImage,
+  type StoredProduct,
+} from '../../shared/src/products.ts';
 
 /** Order as GET /api/admin/orders returns it (contract.yaml OrderAdminView). */
 export interface AdminOrder {
@@ -24,12 +38,16 @@ export interface AdminOrder {
 
 export const ADMIN_BASE = '/admin/';
 export const METRICS_PATH = '/admin/kennzahlen';
+/** Page «Artikel» (Story 2.4); the editor lives at /admin/artikel/<slug>. */
+export const PRODUCTS_PATH = '/admin/artikel';
+export const productPath = (slug: string) => `${PRODUCTS_PATH}/${slug}`;
 export const orderPath = (orderNumber: string) => `/admin/orders/${orderNumber}`;
 
 export const adminText = {
   title: 'Verwaltung',
   navLabel: 'Verwaltung',
   navOrders: 'Bestellungen',
+  navProducts: 'Artikel',
   navMetrics: 'Kennzahlen',
   logout: 'Abmelden',
   loginLabel: 'Digital Universe · Verwaltung',
@@ -120,12 +138,21 @@ export const mailName: Readonly<Record<OrderStatus, string>> = {
 // ---------------------------------------------------------------------------------------------------------
 // Routing (history.pushState; CloudFront serves /admin/index.html for every path under /admin/).
 
-export type Route = { view: 'list' } | { view: 'order'; orderNumber: string } | { view: 'metrics' } | { view: 'notfound' };
+export type Route =
+  | { view: 'list' }
+  | { view: 'order'; orderNumber: string }
+  | { view: 'metrics' }
+  | { view: 'products' }
+  | { view: 'product'; slug: string }
+  | { view: 'notfound' };
 
 export function parseRoute(pathname: string): Route {
   const path = pathname.replace(/\/+$/, '');
   if (path === '/admin' || path === '') return { view: 'list' };
   if (path === '/admin/kennzahlen') return { view: 'metrics' };
+  if (path === PRODUCTS_PATH) return { view: 'products' };
+  const product = /^\/admin\/artikel\/([^/]+)$/.exec(path);
+  if (product) return SLUG.test(product[1]) ? { view: 'product', slug: product[1] } : { view: 'notfound' };
   const m = /^\/admin\/orders\/(DU-\d{4}-\d{4,})$/.exec(path);
   if (m) return { view: 'order', orderNumber: m[1] };
   return { view: 'notfound' };
@@ -510,4 +537,677 @@ export function metricsView(metrics: Metrics): MetricsView {
     String(m.cancelled),
   ]);
   return { tiles, rows, rates: metrics.months.map((m) => m.shipRate.rate) };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Artikel (Story 2.4, EXPERIENCE «Artikel», mockup artikel.html): list, order mode, editor. Saving publishes
+// at once; the only draft is the status «Ausgeblendet». Limits come from contract.yaml (shared LIMITS:
+// name 80, short text 200, price CHF 1.00 to 10'000.00; story deviation 7), not from the UX assumption.
+// Out of scope here (Story 2.5): create, image upload/replace/sort and editing alt texts.
+
+/** GET /api/admin/products: all products (incl. hidden) by order, the catalogue revisions, deleted ones. */
+export interface ProductList {
+  readonly products: readonly StoredProduct[];
+  readonly revision: number;
+  readonly publishedRevision: number;
+  readonly deleted: readonly DeletedProduct[];
+}
+
+export interface DeletedProduct {
+  readonly slug: string;
+  readonly by: string;
+  readonly at: string;
+}
+
+/** One entry of GET /api/admin/products/{slug}/history (newest first). */
+export interface ProductLogEntry {
+  readonly at: string;
+  readonly action: 'create' | 'update' | 'delete' | 'reorder' | 'seed';
+  readonly by: string;
+  readonly fromVersion?: number;
+  readonly toVersion?: number;
+  readonly changed?: readonly string[];
+}
+
+/** Result of writing /data/shop/products.json after a change. */
+export interface PublishInfo {
+  readonly ok: boolean;
+  readonly revision?: number;
+}
+
+/** The signed-in operator (ID token claims kept in sessionStorage by auth.ts). */
+export interface AdminUser {
+  readonly username?: string;
+  readonly email?: string;
+}
+
+/** PUT /api/admin/products/{slug}: the whole form, no slug, no order; images unchanged except `rendering`. */
+export interface ProductBody {
+  readonly status: ProductStatus;
+  readonly price: number | null;
+  readonly name: Record<Lang, string>;
+  readonly short: Record<Lang, string>;
+  readonly description: Record<Lang, string[]>;
+  readonly images: StoredImage[];
+}
+
+export const productText = {
+  title: 'Artikel',
+  lead: 'Was du hier speicherst, ist sofort im Shop live. Ausgeblendete Artikel sieht nur du.',
+  columns: ['Pos.', 'Bild', 'Artikel', 'Preis', 'Status', 'Geändert'],
+  moveColumn: 'Verschieben',
+  reorder: 'Reihenfolge ändern',
+  reorderSave: 'Reihenfolge speichern',
+  reorderCancel: 'Abbrechen',
+  reorderHintTitle: 'Reihenfolge ändern',
+  reorderHint: 'Nutze ↑ und ↓. Nach «Reihenfolge speichern» gilt sie sofort im Shop. Ausgeblendete Artikel behalten ihren Platz für später.',
+  reorderSaved: 'Reihenfolge gespeichert. Sie gilt jetzt im Shop.',
+  reorderConflict: 'Die Artikel wurden inzwischen geändert. Ich habe die Liste neu geladen; ordne sie nochmals.',
+  reorderFailed: 'Die Reihenfolge ist nicht gespeichert. Die Verwaltung erreicht den Server nicht; versuch es nochmals.',
+  loadErrorList: 'Die Artikel lassen sich gerade nicht laden.',
+  loadErrorProduct: 'Dieser Artikel lässt sich gerade nicht laden.',
+  loadErrorText: 'Prüf die Verbindung und lade die Seite neu.',
+  reload: 'Neu laden',
+  empty: 'Noch keine Artikel.',
+  deletedTitle: 'Gelöscht',
+  deletedLead: 'Diese Artikel sind gelöscht und nicht mehr im Shop.',
+  back: '← Alle Artikel',
+  viewInShop: 'Im Shop ansehen ↗',
+  notFound: 'Diesen Artikel gibt es nicht (mehr).',
+  sectionImages: 'Bilder',
+  sectionTexts: 'Texte',
+  sectionStatus: 'Status und Preis',
+  sectionDelete: 'Artikel löschen',
+  sectionLog: 'Änderungsprotokoll',
+  imagesLead: 'Bild 1 ist das Hauptbild in Katalog, Teaser und Produktseite. Bilder und Bildbeschreibungen lassen sich hier noch nicht ändern.',
+  mainImage: 'Bild 1 · Hauptbild',
+  altDe: 'Bildbeschreibung Deutsch',
+  altEn: 'Bildbeschreibung Englisch',
+  rendering: '3D-Darstellung, kein Foto',
+  renderingTag: '3D',
+  german: 'Deutsch',
+  english: 'Englisch',
+  name: 'Name',
+  short: 'Kurztext',
+  shortHint: 'Ein Satz für Katalog und Teaser.',
+  description: 'Beschreibung',
+  descriptionHint: 'Absätze mit einer leeren Zeile trennen.',
+  price: 'Preis',
+  currency: 'CHF',
+  priceHint: 'Inklusive Versand in der Schweiz. Leer lassen, wenn der Preis noch fehlt.',
+  priceChanged: 'Der neue Preis gilt nach dem Speichern für neue Bestellungen. Bestehende Bestellungen behalten ihren Preis.',
+  statusLegend: 'Status im Shop',
+  statusHint: 'Speichern veröffentlicht sofort. Nur «Ausgeblendet» bleibt unsichtbar.',
+  needsPrice: 'Braucht einen Preis.',
+  address: 'Adresse im Shop',
+  addressHint: 'Fest seit dem Anlegen, damit Links und Warenkörbe gültig bleiben.',
+  deleteHint: 'Nur vorübergehend weg? Stell den Status auf «Ausgeblendet».',
+  deleteButton: 'Artikel löschen …',
+  deleteYes: 'Ja, löschen',
+  deleteNo: 'Abbrechen',
+  deleteFailed: 'Das Löschen hat nicht geklappt. Versuch es nochmals.',
+  publish: 'Speichern und veröffentlichen',
+  draft: 'Als Entwurf speichern',
+  saving: 'Wird gespeichert …',
+  discard: 'Änderungen verwerfen',
+  noChangesReason: 'Es gibt nichts zu speichern.',
+  conflictTitle: 'Dieser Artikel wurde inzwischen geändert, wohl in einem anderen Tab.',
+  conflictText:
+    'Deine Änderungen hier sind nicht gespeichert. Lade den Artikel neu und trag sie nochmals ein. Neu laden verwirft, was du hier geändert hast.',
+  conflictReload: 'Artikel neu laden',
+  goneTitle: 'Diesen Artikel gibt es nicht mehr.',
+  goneText: 'Er wurde in einem anderen Tab gelöscht. Deine Änderungen sind nicht gespeichert.',
+  saveFailedTitle: 'Nicht gespeichert.',
+  saveFailedText: 'Die Verwaltung erreicht den Server nicht. Deine Änderungen bleiben hier; versuch es nochmals.',
+  rejectedText: 'Die Verwaltung hat die Angaben nicht angenommen. Lade den Artikel neu und versuch es nochmals.',
+  sessionTitle: 'Deine Sitzung ist abgelaufen. Nichts ist gespeichert.',
+  sessionText: 'Ich habe deine Änderungen in diesem Tab gesichert. Melde dich neu an; danach siehst du sie wieder und speicherst nochmals.',
+  sessionButton: 'Neu anmelden',
+  restored: 'Wiederhergestellte Änderungen, noch nicht gespeichert.',
+  leaveTitle: 'Du hast ungespeicherte Änderungen.',
+  leaveStay: 'Hier bleiben',
+  leaveGo: 'Verwerfen und wechseln',
+  staleTitle: 'Der Shop zeigt noch den alten Stand.',
+  staleText: 'Gespeichert ist alles; nur die Datei für den Shop liess sich nicht schreiben.',
+  republish: 'Erneut veröffentlichen',
+  republished: 'Veröffentlicht. Der Shop zeigt jetzt den neuen Stand.',
+  republishFailed: 'Das Veröffentlichen hat wieder nicht geklappt. Versuch es in ein paar Minuten nochmals.',
+  logEmpty: 'Noch keine Einträge.',
+  logError: 'Das Protokoll lässt sich gerade nicht laden.',
+  seedActor: 'Übernahme',
+  view: 'Ansehen ↗',
+} as const;
+
+export const productStatusLabel: Readonly<Record<ProductStatus, string>> = {
+  visible: 'Verfügbar',
+  'sold-out': 'Ausverkauft',
+  hidden: 'Ausgeblendet',
+};
+
+/** Explanation of each status option (radio group «Status im Shop»). */
+export const productStatusText: Readonly<Record<ProductStatus, string>> = {
+  visible: 'Im Shop, bestellbar.',
+  'sold-out': 'Im Shop sichtbar, nicht bestellbar.',
+  hidden: 'Nicht im Shop. Entwurf, nur hier sichtbar.',
+};
+
+/** Product page in the shop («Im Shop ansehen ↗»). */
+export const shopPath = (slug: string) => `/de/shop/${slug}/`;
+
+/** Small image of the product (list thumb, editor preview): /data/shop/img/<slug>/<id>-s.<ext>. */
+export function smallImageUrl(slug: string, image: Pick<StoredImage, 'id' | 'ext'>): string {
+  return imageUrl(slug, image, 's');
+}
+
+// --- Price -------------------------------------------------------------------------------------------------
+
+export type PriceParse = { readonly ok: true; readonly value: number | null } | { readonly ok: false; readonly message: string };
+
+const chf = (rappen: number) => `CHF ${formatAmount(rappen)}`;
+
+export const priceMessages = {
+  format: 'Gib den Preis in Franken ein, zum Beispiel 39 oder 39.50.',
+  min: `Der Preis muss mindestens ${chf(LIMITS.priceMin)} sein.`,
+  max: `Der Preis ist ungewöhnlich hoch. Prüf ihn; erlaubt sind höchstens ${chf(LIMITS.priceMax)}.`,
+  required: 'Ohne Preis kann der Artikel nicht verfügbar sein. Gib einen Preis ein oder wähl «Ausverkauft» oder «Ausgeblendet».',
+} as const;
+
+/**
+ * Price field → Rappen: «39», «39.5», «39.50», «39,50», «CHF 39.50», «1'234.50» → integer Rappen; empty → null
+ * (no price). At most two decimals; CHF 1.00 to 10'000.00 (contract). No floating point on the way.
+ */
+export function parsePrice(text: string): PriceParse {
+  const cleaned = text.trim().replace(/^chf\s*/i, '').replace(/['’\s]/g, '');
+  if (cleaned === '') return { ok: true, value: null };
+  const m = /^(\d+)(?:[.,](\d{1,2}))?$/.exec(cleaned);
+  if (!m) return { ok: false, message: priceMessages.format };
+  const rappen = Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0'));
+  if (!Number.isSafeInteger(rappen) || rappen > LIMITS.priceMax) return { ok: false, message: priceMessages.max };
+  if (rappen < LIMITS.priceMin) return { ok: false, message: priceMessages.min };
+  return { ok: true, value: rappen };
+}
+
+/** Value of the price field: 3950 → «39.50», 123450 → «1234.50», null → «». */
+export function priceInputText(rappen: number | null): string {
+  if (rappen === null) return '';
+  return `${Math.floor(rappen / 100)}.${String(rappen % 100).padStart(2, '0')}`;
+}
+
+/** Price column of the list: «CHF 42.50», «–» without price. */
+export function priceCell(rappen: number | null): string {
+  return rappen === null ? '–' : formatChf(rappen);
+}
+
+// --- Description ------------------------------------------------------------------------------------------
+
+/** Paragraphs → textarea: one blank line between paragraphs. */
+export function paragraphsToText(paragraphs: readonly string[]): string {
+  return paragraphs.join('\n\n');
+}
+
+/** Textarea → paragraphs: a blank line separates paragraphs; trimmed; empty paragraphs dropped. */
+export function textToParagraphs(text: string): string[] {
+  return text
+    .replace(/\r\n?/g, '\n')
+    .split(/\n[ \t]*\n/)
+    .map((p) => p.trim())
+    .filter((p) => p !== '');
+}
+
+// --- List -------------------------------------------------------------------------------------------------
+
+export const checkLineText = {
+  price: 'Kein Preis',
+  image: 'Kein Bild',
+  rendering: '3D-Darstellung statt Foto',
+  placeholder: `Text mit ${PLACEHOLDER_MARKER}`,
+} as const;
+
+/**
+ * Check line under the status (EXPERIENCE «Prüfzeile»): what keeps the product from going live on www.
+ * The page does not know the stage, so it always shows the www rules (listingBlockers with wwwRules), as if
+ * the product were listed; a hint only, it blocks nothing. Empty string when nothing is open.
+ */
+export function checkLine(product: ListingCandidate): string {
+  const blockers = listingBlockers({ ...product, status: 'visible' }, { wwwRules: true });
+  const parts: string[] = [];
+  if (blockers.includes('price')) parts.push(checkLineText.price);
+  if (product.images.length === 0) parts.push(checkLineText.image);
+  if (blockers.some((f) => f.endsWith('.rendering'))) parts.push(checkLineText.rendering);
+  if (blockers.some((f) => f !== 'price' && !f.endsWith('.rendering'))) parts.push(checkLineText.placeholder);
+  return parts.join(' · ');
+}
+
+/** Footer of the list: «4 Artikel · 3 im Shop · 1 ausgeblendet. Die Reihenfolge …». */
+export function listSummary(products: ReadonlyArray<Pick<StoredProduct, 'status'>>): string {
+  const hidden = products.filter((p) => p.status === 'hidden').length;
+  return `${products.length} Artikel · ${products.length - hidden} im Shop · ${hidden} ausgeblendet. Die Reihenfolge hier ist die Reihenfolge im Katalog.`;
+}
+
+export interface ProductRow {
+  readonly slug: string;
+  readonly href: string;
+  readonly position: number;
+  readonly nameDe: string;
+  readonly nameEn: string;
+  readonly thumb?: string;
+  readonly price: string;
+  readonly status: ProductStatus;
+  readonly statusLabel: string;
+  readonly check: string;
+  readonly changed: string;
+  readonly hidden: boolean;
+}
+
+export function productRow(product: StoredProduct, index: number): ProductRow {
+  return {
+    slug: product.slug,
+    href: productPath(product.slug),
+    position: index + 1,
+    nameDe: product.name.de,
+    nameEn: product.name.en,
+    ...(product.images[0] ? { thumb: smallImageUrl(product.slug, product.images[0]) } : {}),
+    price: priceCell(product.price),
+    status: product.status,
+    statusLabel: productStatusLabel[product.status],
+    check: checkLine(product),
+    changed: formatDateTime(product.updatedAt),
+    hidden: product.status === 'hidden',
+  };
+}
+
+/** The shop shows an older state than the one saved (publish failed earlier or just now). */
+export function catalogStale(list: Pick<ProductList, 'revision' | 'publishedRevision'>): boolean {
+  return list.publishedRevision < list.revision;
+}
+
+/** «slug · gelöscht 02.01. 10:00 von lea@…» for the section «Gelöscht». */
+export function deletedLine(entry: DeletedProduct, me: AdminUser): string {
+  return `${entry.slug} · gelöscht ${formatDateTime(entry.at)} von ${actorName(entry.by, me)}`;
+}
+
+export function deletedNotice(name: string): { title: string; text: string } {
+  return { title: `«${name}» ist gelöscht.`, text: 'Er ist nicht mehr im Shop. Bestehende Bestellungen bleiben unverändert.' };
+}
+
+// --- Order mode -------------------------------------------------------------------------------------------
+
+/** Moves one entry up (-1) or down (+1); at the edge the list stays as it is. */
+export function moveItem<T>(list: readonly T[], index: number, delta: -1 | 1): T[] {
+  const target = index + delta;
+  const out = [...list];
+  if (index < 0 || index >= list.length || target < 0 || target >= list.length) return out;
+  [out[index], out[target]] = [out[target], out[index]];
+  return out;
+}
+
+/** Body of PUT /api/admin/catalog/order: every product with its version, in the new order. */
+export function orderItems(products: ReadonlyArray<Pick<StoredProduct, 'slug' | 'version'>>): { slug: string; version: number }[] {
+  return products.map((p) => ({ slug: p.slug, version: p.version }));
+}
+
+export function sameOrder(a: ReadonlyArray<{ slug: string }>, b: ReadonlyArray<{ slug: string }>): boolean {
+  return a.length === b.length && a.every((p, i) => p.slug === b[i].slug);
+}
+
+/** «verschoben, war 2» under the name of a moved row; empty when the row is at its old place. */
+export function movedNote(slug: string, index: number, original: ReadonlyArray<{ slug: string }>): string {
+  const was = original.findIndex((p) => p.slug === slug);
+  return was === -1 || was === index ? '' : `verschoben, war ${was + 1}`;
+}
+
+/** Announcement after a move: «SUP Board Lock ist jetzt an Position 1 von 4.» */
+export function positionAnnouncement(name: string, index: number, total: number): string {
+  return `${name} ist jetzt an Position ${index + 1} von ${total}.`;
+}
+
+/** aria-label of ↑ / ↓: «SUP Board Lock nach oben». */
+export const moveLabel = (name: string, delta: -1 | 1) => `${name} nach ${delta === -1 ? 'oben' : 'unten'}`;
+
+// --- Editor form ------------------------------------------------------------------------------------------
+
+/** What the editor fields hold (raw text as typed). */
+export interface ProductForm {
+  readonly status: ProductStatus;
+  readonly price: string;
+  readonly name: Record<Lang, string>;
+  readonly short: Record<Lang, string>;
+  readonly description: Record<Lang, string>;
+  readonly rendering: readonly boolean[];
+}
+
+export function formFromProduct(product: StoredProduct): ProductForm {
+  return {
+    status: product.status,
+    price: priceInputText(product.price),
+    name: { de: product.name.de, en: product.name.en },
+    short: { de: product.short.de, en: product.short.en },
+    description: { de: paragraphsToText(product.description.de), en: paragraphsToText(product.description.en) },
+    rendering: product.images.map((i) => i.rendering === true),
+  };
+}
+
+const trimPair = (r: Record<Lang, string>): Record<Lang, string> => ({ de: r.de.trim(), en: r.en.trim() });
+
+function normalizedForm(form: ProductForm) {
+  const price = parsePrice(form.price);
+  return {
+    status: form.status,
+    price: price.ok ? price.value : form.price.trim(),
+    name: trimPair(form.name),
+    short: trimPair(form.short),
+    description: { de: textToParagraphs(form.description.de), en: textToParagraphs(form.description.en) },
+    rendering: [...form.rendering],
+  };
+}
+
+/** Same content (spaces around texts, «39.5» vs «39.50», extra blank lines do not count as a change). */
+export function sameForm(a: ProductForm, b: ProductForm): boolean {
+  return JSON.stringify(normalizedForm(a)) === JSON.stringify(normalizedForm(b));
+}
+
+/** The PUT body of a form; images are the stored ones, only `rendering` follows the checkbox. */
+export function formBody(form: ProductForm, product: StoredProduct, price: number | null): ProductBody {
+  return {
+    status: form.status,
+    price,
+    name: trimPair(form.name),
+    short: trimPair(form.short),
+    description: { de: textToParagraphs(form.description.de), en: textToParagraphs(form.description.en) },
+    images: product.images.map((image, i) => {
+      const { rendering: _rendering, ...rest } = image;
+      return form.rendering[i] ? { ...rest, rendering: true as const } : { ...rest };
+    }),
+  };
+}
+
+export type ProductErrorKind = 'invalid_product' | 'product_not_listable';
+
+export interface FieldError {
+  /** API field path: price, name.de, description.en, images[1].rendering, … */
+  readonly path: string;
+  readonly kind: ProductErrorKind;
+  /** Name of the field in the error summary («Kurztext Englisch»). */
+  readonly label: string;
+  readonly message: string;
+}
+
+const langName: Record<Lang, string> = { de: 'Deutsch', en: 'Englisch' };
+const langAdverb: Record<Lang, string> = { de: 'auf Deutsch', en: 'auf Englisch' };
+const textFieldName: Record<'name' | 'short' | 'description', string> = { name: 'Name', short: 'Kurztext', description: 'Beschreibung' };
+
+/** Label of a field path in the error summary. */
+export function fieldLabel(path: string): string {
+  const text = /^(name|short|description)\.(de|en)$/.exec(path);
+  if (text) return `${textFieldName[text[1] as 'name']} ${langName[text[2] as Lang]}`;
+  const image = /^images\[(\d+)\](?:\.(rendering|alt)(?:\.(de|en))?)?/.exec(path);
+  if (image) {
+    const n = Number(image[1]) + 1;
+    if (image[2] === 'rendering') return `Bild ${n}, ${productText.rendering}`;
+    if (image[2] === 'alt') return `Bild ${n}, Bildbeschreibung${image[3] ? ` ${langName[image[3] as Lang]}` : ''}`;
+    return `Bild ${n}`;
+  }
+  if (path === 'images') return productText.sectionImages;
+  if (path === 'price') return productText.price;
+  if (path === 'status') return productText.statusLegend;
+  if (path === 'order') return 'Position';
+  return path;
+}
+
+/** Element id of the field of a path (links of the error summary, aria-describedby). */
+export function fieldId(path: string): string {
+  const text = /^(name|short|description)\.(de|en)$/.exec(path);
+  if (text) return `f-${text[1]}-${text[2]}`;
+  const image = /^images\[(\d+)\](\.rendering)?/.exec(path);
+  if (image) return image[2] ? `f-img-${image[1]}-rendering` : `f-img-${image[1]}`;
+  if (path === 'price') return 'f-price';
+  if (path === 'status') return 'f-status-visible';
+  return 'f-images';
+}
+
+const PLACEHOLDER_ON_WWW = `Der Text enthält ${PLACEHOLDER_MARKER}. Auf www geht das nur bei «Ausgeblendet»: ersetz den Platzhalter oder wähl «Ausgeblendet».`;
+
+/**
+ * German text of a field error (EXPERIENCE «Fehlertexte Artikel», numbers from contract.yaml). `body` is the
+ * form as sent, so lengths can be named («Der Name ist 92 Zeichen lang. Erlaubt sind 80.»).
+ */
+export function fieldErrorMessage(path: string, kind: ProductErrorKind, body?: Partial<ProductBody>): string {
+  if (path === 'price') {
+    if (kind === 'product_not_listable') return priceMessages.required;
+    const price = body?.price;
+    if (typeof price === 'number' && price < LIMITS.priceMin) return priceMessages.min;
+    if (typeof price === 'number' && price > LIMITS.priceMax) return priceMessages.max;
+    return priceMessages.format;
+  }
+  const text = /^(name|short)\.(de|en)$/.exec(path);
+  if (text) {
+    if (kind === 'product_not_listable') return PLACEHOLDER_ON_WWW;
+    const field = text[1] as 'name' | 'short';
+    const lang = text[2] as Lang;
+    const value = body?.[field]?.[lang]?.trim() ?? '';
+    const max = field === 'name' ? LIMITS.name : LIMITS.short;
+    const what = field === 'name' ? 'Der Name' : 'Der Kurztext';
+    if (value.length > max) return `${what} ist ${value.length} Zeichen lang. Erlaubt sind ${max}.`;
+    return field === 'name' ? `Gib den Namen ${langAdverb[lang]} ein.` : `Gib einen Kurztext ${langAdverb[lang]} ein.`;
+  }
+  const description = /^description\.(de|en)$/.exec(path);
+  if (description) {
+    if (kind === 'product_not_listable') return PLACEHOLDER_ON_WWW;
+    const lang = description[1] as Lang;
+    const paragraphs = body?.description?.[lang] ?? [];
+    if (paragraphs.length > LIMITS.paragraphs) return `Die Beschreibung hat ${paragraphs.length} Absätze. Erlaubt sind ${LIMITS.paragraphs}.`;
+    const long = paragraphs.find((p) => p.length > LIMITS.paragraph);
+    if (long) return `Ein Absatz ist ${long.length} Zeichen lang. Erlaubt sind ${LIMITS.paragraph} je Absatz.`;
+    return `Gib mindestens einen Absatz ${langAdverb[lang]} ein.`;
+  }
+  const image = /^images\[(\d+)\](?:\.(rendering|alt)(?:\.(de|en))?)?/.exec(path);
+  if (image) {
+    const n = Number(image[1]) + 1;
+    if (image[2] === 'rendering') {
+      return kind === 'product_not_listable'
+        ? `Bild ${n} ist eine 3D-Darstellung. Auf www braucht ein Artikel im Shop Fotos des echten Teils; wähl «Ausgeblendet», bis Fotos da sind.`
+        : 'Die Markierung 3D-Darstellung ist ungültig. Lade den Artikel neu.';
+    }
+    if (image[2] === 'alt') {
+      return kind === 'product_not_listable'
+        ? `Die Beschreibung von Bild ${n} enthält ${PLACEHOLDER_MARKER}. Auf www geht das nur bei «Ausgeblendet».`
+        : `Beschreib Bild ${n} ${langAdverb[(image[3] ?? 'de') as Lang]}.`;
+    }
+    return `Bild ${n} passt nicht zum gespeicherten Stand. Lade den Artikel neu.`;
+  }
+  if (path === 'images') {
+    return kind === 'product_not_listable'
+      ? 'Ein Artikel im Shop braucht mindestens ein Bild.'
+      : 'Die Bilder passen nicht zum gespeicherten Stand. Lade den Artikel neu.';
+  }
+  if (path === 'status') return 'Wähl einen Status.';
+  if (path === 'order') return 'Diese Position hat schon ein anderer Artikel. Lade die Liste neu.';
+  return 'Diese Angabe stimmt nicht.';
+}
+
+export function fieldErrors(paths: readonly string[], kind: ProductErrorKind, body?: Partial<ProductBody>): FieldError[] {
+  return [...new Set(paths)].map((path) => ({ path, kind, label: fieldLabel(path), message: fieldErrorMessage(path, kind, body) }));
+}
+
+/** «Speichern geht noch nicht. Bitte korrigier 3 Angaben:» */
+export function errorSummaryTitle(count: number): string {
+  return `Speichern geht noch nicht. Bitte korrigier ${count === 1 ? '1 Angabe' : `${count} Angaben`}:`;
+}
+
+export type FormCheck =
+  | { readonly ok: true; readonly body: ProductBody }
+  | { readonly ok: false; readonly errors: FieldError[]; readonly body: ProductBody };
+
+/**
+ * Check before PUT, with the same rules as the API (checkProductInput, listingBlockers without www rules:
+ * the page does not know the stage; www-only blockers come back from the API as product_not_listable).
+ */
+export function checkForm(form: ProductForm, product: StoredProduct): FormCheck {
+  const price = parsePrice(form.price);
+  const body = formBody(form, product, price.ok ? price.value : null);
+  const errors: FieldError[] = [];
+  if (!price.ok) errors.push({ path: 'price', kind: 'invalid_product', label: productText.price, message: price.message });
+  const checked = checkProductInput(body, product);
+  if (!checked.ok) {
+    errors.push(...fieldErrors(checked.fields.filter((f) => !(f === 'price' && !price.ok)), 'invalid_product', body));
+  } else if (price.ok) {
+    errors.push(...fieldErrors(listingBlockers(checked.value, { wwwRules: false }), 'product_not_listable', body));
+  }
+  return errors.length > 0 ? { ok: false, errors, body } : { ok: true, body };
+}
+
+/** Hints without a block (EXPERIENCE: neutral notice in the editor): renderings and PLATZHALTER on www. */
+export function wwwHints(candidate: ListingCandidate): Array<{ title: string; text: string }> {
+  const blockers = listingBlockers({ ...candidate, status: 'visible' }, { wwwRules: true });
+  const hints: Array<{ title: string; text: string }> = [];
+  const rendering = candidate.images.findIndex((i) => i.rendering === true);
+  if (rendering !== -1) {
+    hints.push({ title: `Bild ${rendering + 1} ist eine 3D-Darstellung.`, text: 'Für den Go-live auf www braucht es Fotos des echten Teils.' });
+  }
+  if (blockers.some((f) => f !== 'price' && !f.endsWith('.rendering'))) {
+    hints.push({ title: `Ein Text enthält ${PLACEHOLDER_MARKER}.`, text: 'Auf www blockiert das den Go-live.' });
+  }
+  return hints;
+}
+
+/** Main button: «Speichern und veröffentlichen» for a listed status, «Als Entwurf speichern» for hidden. */
+export function saveButtonLabel(status: ProductStatus): string {
+  return status === 'hidden' ? productText.draft : productText.publish;
+}
+
+/** Sentence under the radio group when the chosen status differs from the saved one (Flow 5). */
+export function statusChangeHint(saved: ProductStatus, chosen: ProductStatus): string {
+  if (saved === chosen) return '';
+  if (chosen === 'hidden') return 'Nach dem Speichern verschwindet der Artikel aus dem Shop. Wer ihn im Warenkorb hat, kann ihn nicht mehr bestellen.';
+  if (saved === 'hidden') return 'Nach dem Speichern erscheint der Artikel im Shop.';
+  if (chosen === 'sold-out') return 'Nach dem Speichern ist der Artikel nicht mehr bestellbar. Die Produktseite zeigt «Frag per Mail nach».';
+  return '';
+}
+
+/** Option text of a status; «Verfügbar» names the missing price («Braucht einen Preis.»). */
+export function statusOptionText(status: ProductStatus, priceText: string): string {
+  return status === 'visible' && priceText.trim() === '' ? `${productStatusText.visible} ${productText.needsPrice}` : productStatusText[status];
+}
+
+/** HH:MM in Swiss time. */
+export function swissTime(date: string | Date): string {
+  return formatDateTime(date).slice(-5);
+}
+
+export type SaveState = 'clean' | 'dirty' | 'saving' | 'saved' | 'failed';
+
+/** Text of the save state in the save bar (EXPERIENCE «Speicherstand»). */
+export function saveStateText(state: SaveState, status: ProductStatus, savedAt?: string | Date): string {
+  const live = status !== 'hidden';
+  switch (state) {
+    case 'clean':
+      return live ? 'Keine Änderungen · live im Shop' : 'Keine Änderungen · ausgeblendet, nicht im Shop';
+    case 'dirty':
+      return 'Ungespeicherte Änderungen';
+    case 'saving':
+      return productText.saving;
+    case 'saved':
+      return `Gespeichert um ${swissTime(savedAt ?? new Date())} · ${live ? 'jetzt live im Shop' : 'ausgeblendet, nicht im Shop'}`;
+    case 'failed':
+      return 'Nicht gespeichert';
+  }
+}
+
+/** sessionStorage key of unsaved editor changes kept over a new login (EXPERIENCE «Sitzung abgelaufen»). */
+export const DRAFT_KEY = 'du-admin-product-draft';
+
+export function draftText(slug: string, version: number, form: ProductForm): string {
+  return JSON.stringify({ slug, version, form });
+}
+
+/** The kept form of this product and version, or undefined (other product, other version, broken). */
+export function parseProductDraft(text: string | null, slug: string, version: number, imageCount: number): ProductForm | undefined {
+  if (!text) return undefined;
+  try {
+    const d = JSON.parse(text) as { slug?: unknown; version?: unknown; form?: Record<string, unknown> };
+    const f = d.form;
+    if (d.slug !== slug || d.version !== version || typeof f !== 'object' || f === null) return undefined;
+    const pair = (v: unknown): v is Record<Lang, string> =>
+      typeof v === 'object' && v !== null && typeof (v as Record<string, unknown>).de === 'string' && typeof (v as Record<string, unknown>).en === 'string';
+    if (!['visible', 'sold-out', 'hidden'].includes(f.status as string) || typeof f.price !== 'string') return undefined;
+    if (!pair(f.name) || !pair(f.short) || !pair(f.description)) return undefined;
+    if (!Array.isArray(f.rendering) || f.rendering.length !== imageCount || f.rendering.some((r) => typeof r !== 'boolean')) return undefined;
+    return {
+      status: f.status as ProductStatus,
+      price: f.price,
+      name: { de: f.name.de, en: f.name.en },
+      short: { de: f.short.de, en: f.short.en },
+      description: { de: f.description.de, en: f.description.en },
+      rendering: [...(f.rendering as boolean[])],
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Inline confirmation of «Artikel löschen …» (Flow 9). */
+export function deleteConfirm(product: Pick<StoredProduct, 'name' | 'images'>): { title: string; text: string } {
+  const n = product.images.length;
+  const subject = n === 0 ? 'Der Artikel verschwindet' : n === 1 ? 'Der Artikel und sein Bild verschwinden' : `Der Artikel und seine ${n} Bilder verschwinden`;
+  return {
+    title: `«${product.name.de}» löschen?`,
+    text: `${subject} sofort aus dem Shop und aus der Verwaltung. Wer ihn im Warenkorb hat, kann ihn nicht mehr bestellen. Bestehende Bestellungen bleiben unverändert. Das lässt sich nicht rückgängig machen.`,
+  };
+}
+
+/** Sentence of the inline confirmation when leaving the editor with changes («… zu «Bestellungen» wechselst …»). */
+export function leaveText(path: string): string {
+  const route = parseRoute(path.split('?')[0]);
+  const target =
+    route.view === 'list' || route.view === 'order'
+      ? adminText.navOrders
+      : route.view === 'metrics'
+        ? adminText.navMetrics
+        : route.view === 'products' || route.view === 'product'
+          ? adminText.navProducts
+          : '';
+  return target ? `Wenn du jetzt zu «${target}» wechselst, gehen sie verloren.` : 'Wenn du jetzt wechselst, gehen sie verloren.';
+}
+
+// --- Change log -------------------------------------------------------------------------------------------
+
+/** Who changed something: the signed-in operator as e-mail, the seed as «Übernahme», others as stored. */
+export function actorName(by: string, me: AdminUser): string {
+  if (by === 'seed') return productText.seedActor;
+  if (me.username && by === me.username) return me.email ?? by;
+  return by;
+}
+
+export const changedFieldLabel: Readonly<Record<string, string>> = {
+  status: 'Status',
+  price: 'Preis',
+  name: 'Name',
+  short: 'Kurztext',
+  description: 'Beschreibung',
+  images: 'Bilder',
+  order: 'Reihenfolge',
+};
+
+const actionLabel: Readonly<Record<ProductLogEntry['action'], string>> = {
+  create: 'Angelegt',
+  update: 'Geändert',
+  delete: 'Gelöscht',
+  reorder: 'Reihenfolge geändert',
+  seed: 'Übernommen',
+};
+
+export interface LogLine {
+  readonly when: string;
+  readonly who: string;
+  readonly what: string;
+}
+
+/** One line of «Änderungsprotokoll»: Swiss time, who, action with changed fields, version from → to. */
+export function logLine(entry: ProductLogEntry, me: AdminUser): LogLine {
+  const fields = [...new Set((entry.changed ?? []).map((f) => changedFieldLabel[f.split(/[.[]/)[0]] ?? f))];
+  const parts = [entry.action === 'update' && fields.length > 0 ? `${actionLabel.update}: ${fields.join(', ')}` : (actionLabel[entry.action] ?? entry.action)];
+  if (entry.fromVersion !== undefined && entry.toVersion !== undefined) parts.push(`Version ${entry.fromVersion} → ${entry.toVersion}`);
+  else if (entry.toVersion !== undefined) parts.push(`Version ${entry.toVersion}`);
+  else if (entry.fromVersion !== undefined) parts.push(`Version ${entry.fromVersion}`);
+  return { when: formatDateTime(entry.at), who: actorName(entry.by, me), what: parts.join(' · ') };
 }

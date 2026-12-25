@@ -12,6 +12,7 @@ import {
   ATTEMPT_KEY,
   checkoutPath,
   checkoutUi,
+  catalogClientProducts,
   clientProducts,
   confirmationPath,
   fieldErrorText,
@@ -21,7 +22,8 @@ import {
 } from '../src/checkout';
 import { alternatePath, slugPairs } from '../src/i18n';
 import { RESERVED_SLUGS } from '../../shared/src/products.ts';
-import { products, type Product, type ShopSettings } from '../src/shop';
+import { type Product, type ShopSettings } from '../src/shop';
+import { fixtureCatalog, fixtureProducts as products } from './fixtures';
 import {
   attemptFor,
   attemptStore,
@@ -86,8 +88,25 @@ describe('reconcile', () => {
   });
 
   it('clientProducts keeps only what the browser needs', () => {
-    const [p] = clientProducts([{ ...products[0], price: 1200 }], { [products[0].slug]: '/_astro/x.webp' });
+    const [p] = clientProducts([{ ...products[0], price: 1200 }], { [products[0].slug]: '/data/shop/img/x-s.png' });
     expect(Object.keys(p).sort()).toEqual(['image', 'name', 'price', 'slug', 'status']);
+  });
+
+  it('Story 2.4: catalogClientProducts takes listed products with the small image and keeps hidden slugs as hidden', () => {
+    const [first, ...rest] = fixtureCatalog.products;
+    const list = catalogClientProducts({ products: rest, hidden: [first.slug] });
+    expect(list.map((p) => p.slug)).toEqual([...rest.map((p) => p.slug), first.slug]);
+    expect(list[0].image).toBe(rest[0].images[0].srcSmall);
+    expect(list[0].image).toMatch(/^\/data\/shop\/img\/sup-board-lock\/[^/]+-s\.png$/);
+    expect(list.at(-1)).toEqual({ slug: first.slug, status: 'hidden', price: null, name: { de: first.slug, en: first.slug } });
+    // Hidden live, but in the build data of the page: keeps its real name and thumbnail.
+    const built = catalogClientProducts(fixtureCatalog);
+    const hiddenLive = catalogClientProducts({ products: rest, hidden: [first.slug] }, built).at(-1);
+    expect(hiddenLive).toEqual({ slug: first.slug, status: 'hidden', price: null, name: first.name, image: first.images[0].srcSmall });
+    // A deleted product is in neither list: its cart line drops out.
+    expect(catalogClientProducts({ products: [], hidden: [] })).toEqual([]);
+    // A slug in both lists counts as listed.
+    expect(catalogClientProducts({ products: [first], hidden: [first.slug] })).toHaveLength(1);
   });
 });
 

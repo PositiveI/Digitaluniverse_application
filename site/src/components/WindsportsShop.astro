@@ -25,7 +25,7 @@ const slugs = shopEnabled() ? TEASER_SLUGS.filter((slug) => teaserProduct(slug, 
 
 {
   slugs.length > 0 && (
-    <div class="wrap shop-wrap">
+    <div class="wrap shop-wrap" data-shop-band-wrap>
       <section class="shop-band" aria-labelledby="shop-heading" data-shop-band>
         <span class="label">{shopUi[lang].pill}</span>
         <h2 id="shop-heading">{t.shopHeading}</h2>

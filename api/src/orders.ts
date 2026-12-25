@@ -4,9 +4,9 @@
 // Logs hold only order number, error code and status (E04-REQ-34), never name, e-mail or address.
 import { createHash } from 'node:crypto';
 import { zurichYear } from '../../shared/src/dates.ts';
-import { MAX_BODY_BYTES, priceLines, validateOrderRequest, type ErrorCode, type ErrorField, type OrderInput } from '../../shared/src/order-input.ts';
+import { MAX_BODY_BYTES, MAX_LINES, priceLines, validateOrderRequest, type ErrorCode, type ErrorField, type OrderInput } from '../../shared/src/order-input.ts';
 import { INITIAL_STATUS, type OrderStatus } from '../../shared/src/order-status.ts';
-import type { CatalogEntry, Lang } from '../../shared/src/products.ts';
+import { isOrderableOn, SLUG, type CatalogEntry, type Lang, type ListingCandidate } from '../../shared/src/products.ts';
 import { operatorMail, orderedMail, type MailTemplates } from './mail-render.ts';
 
 /** Idempotency records expire after 24 hours (AD-18, E04-REQ-61). */
@@ -102,10 +102,19 @@ export interface LogEntry {
   readonly template?: MailTemplateName;
 }
 
+/** A product record as the order API reads it (PRODUCT/<slug>, Story 2.4). */
+export type OrderProduct = ListingCandidate & { readonly slug: string };
+
 export interface OrderDeps {
   readonly store: OrderStore;
   readonly mailer: Mailer;
-  readonly catalog: readonly CatalogEntry[];
+  /**
+   * Products of the order by slug (AD-37, Story 2.4): read from the table at order time (BatchGetItem,
+   * consistent). Unknown slugs are simply missing.
+   */
+  readonly loadCatalog: (slugs: readonly string[]) => Promise<readonly OrderProduct[]>;
+  /** Stage prod: a product with a listing blocker (PLATZHALTER, rendering) cannot be ordered (E04-REQ-76). */
+  readonly wwwRules?: boolean;
   readonly templates: MailTemplates;
   readonly qrPng: Uint8Array;
   readonly now: () => Date;
@@ -240,6 +249,30 @@ export function createOrderHandler(deps: OrderDeps) {
     return entries;
   }
 
+  /**
+   * The catalogue entries of the slugs in the body (at most the 20 lines an order may have). A product that
+   * may not be ordered on this stage counts as hidden, so validateOrderRequest answers product_unavailable.
+   */
+  async function catalogOf(body: unknown): Promise<CatalogEntry[]> {
+    const items = typeof body === 'object' && body !== null ? (body as { items?: unknown }).items : undefined;
+    if (!Array.isArray(items) || items.length > MAX_LINES) return [];
+    const slugs = [
+      ...new Set(
+        items
+          .map((item) => (typeof item === 'object' && item !== null ? (item as { slug?: unknown }).slug : undefined))
+          .filter((slug): slug is string => typeof slug === 'string' && SLUG.test(slug)),
+      ),
+    ];
+    if (slugs.length === 0) return [];
+    const products = await deps.loadCatalog(slugs);
+    return products.map((p) => ({
+      slug: p.slug,
+      status: isOrderableOn(p, { wwwRules: deps.wwwRules ?? false }) ? p.status : 'hidden',
+      price: p.price,
+      name: { de: p.name.de, en: p.name.en },
+    }));
+  }
+
   async function handle(request: HttpRequest): Promise<HttpResponse> {
     try {
       // invalid_request: body size, JSON, Idempotency-Key.
@@ -255,7 +288,8 @@ export function createOrderHandler(deps: OrderDeps) {
       const key = header(request.headers, 'idempotency-key')?.trim().toLowerCase();
       if (!key || !UUID.test(key)) return reject(400, 'invalid_request');
 
-      const checked = validateOrderRequest(body, deps.catalog);
+      const catalog = await catalogOf(body);
+      const checked = validateOrderRequest(body, catalog);
       if (!checked.ok) {
         const { status, code, fields, slugs } = checked.error;
         return reject(status, code, { ...(fields ? { fields } : {}), ...(slugs ? { slugs } : {}) });
@@ -270,7 +304,7 @@ export function createOrderHandler(deps: OrderDeps) {
       const createdAt = now.toISOString();
       const year = zurichYear(now);
       const orderNumber = formatOrderNumber(year, await deps.store.nextOrderNumber(year));
-      const { lines, total } = priceLines(input.items, deps.catalog);
+      const { lines, total } = priceLines(input.items, catalog);
       const order: OrderRecord = {
         PK: `ORDER#${orderNumber}`,
         SK: 'ORDER',

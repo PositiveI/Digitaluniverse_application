@@ -1,9 +1,10 @@
 ---
 // Product card in the catalogue (E04-REQ-01/02), built like «area-card» (DESIGN.md): the whole card
 // is one link to the product page in the same language; image on top, name, short text, price.
-import { Image } from 'astro:assets';
+// Story 2.4: images from the shop bucket (/data/shop/img/…, already resized, no Astro image processing);
+// data-live-* hooks for the live catalogue (scripts/catalog-live.ts).
 import Price from './Price.astro';
-import { shopPath, shopUi, type Product } from '../../shop';
+import { imageSrcset, shopPath, shopUi, type Product } from '../../shop';
 import type { Lang } from '../../i18n';
 
 interface Props {
@@ -20,20 +21,23 @@ const image = product.images[0];
 <a class="product-card" href={shopPath(lang, product.slug)} data-product-card={product.slug} data-product-status={product.status}>
   {
     image && (
-      <Image
+      <img
         class="photo"
-        src={image.image}
-        alt={image.alt[lang]}
-        width={Math.min(600, image.image.width)}
-        widths={[300, 450, 600]}
+        src={image.src}
+        srcset={imageSrcset(image)}
         sizes="(min-width: 1100px) 260px, (min-width: 900px) 45vw, 90vw"
+        width={image.width}
+        height={image.height}
+        alt={image.alt[lang]}
+        loading="lazy"
+        decoding="async"
       />
     )
   }
   <span class="body">
-    {product.status === 'sold-out' && <span class="sold-out label">{t.soldOut}</span>}
-    <h3>{product.name[lang]}</h3>
-    <span class="short">{product.short[lang]}</span>
+    <span class="sold-out label" data-sold-out hidden={product.status !== 'sold-out'}>{t.soldOut}</span>
+    <h3 data-live-name>{product.name[lang]}</h3>
+    <span class="short" data-live-short>{product.short[lang]}</span>
     <Price price={product.price} lang={lang} vatNote={vatNote} />
     <span class="status">{t.viewProduct}</span>
   </span>
@@ -76,6 +80,9 @@ const image = product.images[0];
   }
   .short {
     color: var(--ink-muted);
+  }
+  .sold-out[hidden] {
+    display: none;
   }
   .sold-out {
     align-self: flex-start;

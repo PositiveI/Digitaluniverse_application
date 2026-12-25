@@ -1,33 +1,30 @@
-// Data bundled into the Lambdas orders-public and orders-admin at synth time (AD-15, AD-20): the catalogue from the
-// product files (checked with shared/src/products.ts), the mail templates of content/mail and the Twint
-// QR image content/shop/twint-qr.png. The API never reads the repository at runtime.
+// Data bundled into the Lambdas at synth time: the mail templates of content/mail and the Twint QR image
+// content/shop/twint-qr.png for orders-public and orders-admin (AD-20), and the seed of the product records
+// from content/products/ for products-seed (AD-40, Story 2.4). Products and prices are no longer bundled:
+// orders-public reads them from the table (AD-37). The API never reads the repository at runtime.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateTemplates } from '../../api/src/mail-render.ts';
 import type { ApiData } from '../../api/src/orders-public.ts';
-import { catalogEntry, validateProductData } from '../../shared/src/products.ts';
+import type { SeedBundle } from '../../api/src/products-seed.ts';
+import { SEED_VERSION, seedProducts } from '../../shared/src/seed.ts';
 
 export const CONTENT_DIR = fileURLToPath(new URL('../../content', import.meta.url));
 export const API_ENTRY = fileURLToPath(new URL('../../api/src/orders-public.ts', import.meta.url));
 export const ADMIN_ENTRY = fileURLToPath(new URL('../../api/src/orders-admin.ts', import.meta.url));
+export const PRODUCTS_ADMIN_ENTRY = fileURLToPath(new URL('../../api/src/products-admin-lambda.ts', import.meta.url));
+export const PRODUCTS_SEED_ENTRY = fileURLToPath(new URL('../../api/src/products-seed-lambda.ts', import.meta.url));
 export const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const LOCK_FILE = join(PROJECT_ROOT, 'package-lock.json');
+/** Catalogue the site build used (site/scripts/fetch-catalog.mjs), checked by the release gate (Story 2.4). */
+export const CATALOG_FILE = join(PROJECT_ROOT, 'site', '.build', 'catalog.json');
 
-/** Where the generated data module goes (git-ignored like the rest of cdk.out). */
+/** Where the generated data modules go (git-ignored like the rest of cdk.out). */
 export const API_DATA_DIR = join(PROJECT_ROOT, 'infra', 'cdk.out', 'api-data');
 
 export function loadApiData(contentDir: string = CONTENT_DIR): ApiData {
-  const productDir = join(contentDir, 'products');
-  const catalog = readdirSync(productDir)
-    .filter((name) => name.endsWith('.json'))
-    .sort()
-    .map((name) => {
-      const data: unknown = JSON.parse(readFileSync(join(productDir, name), 'utf8'));
-      return catalogEntry(validateProductData(name.replace(/\.json$/, ''), data));
-    });
-
   const mailDir = join(contentDir, 'mail');
   const templates = validateTemplates(
     Object.fromEntries(
@@ -41,22 +38,38 @@ export function loadApiData(contentDir: string = CONTENT_DIR): ApiData {
   if (!existsSync(qrFile)) throw new Error(`${qrFile} is missing: the operator delivers the Twint QR image (OQ-2)`);
   const twintQrPngBase64 = readFileSync(qrFile).toString('base64');
 
-  return { catalog, templates, twintQrPngBase64 };
+  return { templates, twintQrPngBase64 };
 }
 
 /**
- * Writes the data as an ES module that exports __DU_API_DATA__ (the JSON text) and returns its path.
- * esbuild injects it (bundling.inject) and replaces the global __DU_API_DATA__ in orders-public.ts with it.
+ * The seed of the product records (AD-40): content/products/ mapped like the build fallback
+ * (shared/src/seed.ts), with the rules of the stage (wwwRules on prod). The creation time is set by the
+ * seed function when it runs, so the bundle does not change between synths.
+ */
+export function loadSeedData(options: { wwwRules: boolean }, contentDir: string = CONTENT_DIR): SeedBundle {
+  const data = seedProducts(contentDir, { wwwRules: options.wwwRules, now: new Date(0) });
+  return {
+    seedVersion: SEED_VERSION,
+    products: data.products,
+    images: data.images.map((image) => ({ keys: image.keys, base64: image.bytes.toString('base64') })),
+  };
+}
+
+/**
+ * Writes data as an ES module that exports globalName (the JSON text) and returns its path. esbuild injects
+ * it (bundling.inject) and replaces the global (__DU_API_DATA__, __DU_SEED_DATA__) in the entry with it.
  * A define on the command line does not fit: Windows cuts command lines at 8 KB, the templates alone are larger.
  * The file name carries a hash of the content, so stages with the same data share one file.
  */
-export function writeApiDataModule(data: ApiData, dir: string = API_DATA_DIR): string {
+export function writeDataModule(globalName: string, data: unknown, dir: string = API_DATA_DIR): string {
+  if (!/^__DU_[A-Z_]+__$/.test(globalName)) throw new Error(`unexpected global name ${globalName}`);
   const json = JSON.stringify(data);
-  const file = join(dir, `api-data.${createHash('sha256').update(json).digest('hex').slice(0, 16)}.mjs`);
+  const hash = createHash('sha256').update(globalName).update(json).digest('hex').slice(0, 16);
+  const file = join(dir, `${globalName.replace(/_/g, '').toLowerCase()}.${hash}.mjs`);
   if (!existsSync(file)) {
     mkdirSync(dir, { recursive: true });
     writeFileSync(file, `// Generated by infra/lib/api-data.ts, do not edit.
-export const __DU_API_DATA__ = ${JSON.stringify(json)};
+export const ${globalName} = ${JSON.stringify(json)};
 `);
   }
   return file;
