@@ -302,6 +302,11 @@ describe('build output', () => {
     for (const file of files) {
       const html = readFileSync(file, 'utf8');
       for (const m of html.matchAll(/<(link|script|img|source|iframe)\b[^>]*>/g)) {
+        // The canonical of a product page (E02-REQ-33) names the public address; it loads nothing.
+        if (/^<link\b[^>]*\srel="canonical"/.test(m[0])) {
+          expect(m[0], urlPath(file)).toMatch(/\shref="https:\/\/www\.digitaluniverse\.ch\/(de|en)\/shop\/[^"?#]+\/"/);
+          continue;
+        }
         expect(m[0], urlPath(file)).not.toMatch(/\s(href|src|srcset)="(https?:)?\/\//);
       }
       expect(html).toContain('<link rel="icon" type="image/svg+xml" href="/favicon.svg">');

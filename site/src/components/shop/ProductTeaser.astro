@@ -1,41 +1,56 @@
 ---
-// Teaser of one product for other pages, e.g. the Windsports microsite (E04-REQ-07, embedded by E02):
-// name, image and price (and «Ausverkauft» / «Sold out»), one link to the product page in the same language.
-// Renders nothing for an unknown or hidden product (E04-REQ-06) and on prod.
+// Teaser of one product for other pages, e.g. the Windsports microsite (E04-REQ-07, embedded by E02,
+// DESIGN.md «product-teaser»): image (alt="", the name is in the link), label, «Ausverkauft» / «Sold out»,
+// name, short text from the product file (E02-REQ-15), price and the status line «Zum Teil →» in accent
+// (ink-muted when sold out; the arrow is hidden from screen readers). The whole card is one link to the
+// product page in the same language; with `src` the link carries ?src=<value> for the access-log
+// evaluation (E02-REQ-17, AD-31). Renders nothing for an unknown or hidden product, a product without
+// image (teaserProduct, E04-REQ-06, EXPERIENCE T3/T5) and on prod.
 import { Image } from 'astro:assets';
 import Price from './Price.astro';
-import { productBySlug, products as allProducts, shopEnabled, shopPath, shopSettings, shopUi, type Product, type ShopSettings } from '../../shop';
+import { products as allProducts, shopEnabled, shopPath, shopSettings, shopUi, teaserProduct, type Product, type ShopSettings } from '../../shop';
 import type { Lang } from '../../i18n';
 
 interface Props {
   slug: string;
   lang: Lang;
+  /** Value of the query parameter src on the link (e.g. 'windsports'); none without it. */
+  src?: string;
   /** Defaults to the product files; tests pass their own data. */
   products?: readonly Product[];
   settings?: ShopSettings;
 }
 
-const { slug, lang, products = allProducts, settings = shopSettings } = Astro.props;
-const product = shopEnabled() ? productBySlug(slug, products) : undefined;
+const { slug, lang, src, products = allProducts, settings = shopSettings } = Astro.props;
+const product = shopEnabled() ? teaserProduct(slug, products) : undefined;
 const image = product?.images[0];
+const t = shopUi[lang];
+const href = product ? shopPath(lang, product.slug) + (src ? `?src=${encodeURIComponent(src)}` : '') : '';
+const soldOut = product?.status === 'sold-out';
+// shopUi.viewProduct ends with the arrow; the arrow is set apart so screen readers skip it.
+const status = t.viewProduct.replace(/\s*→\s*$/, '');
 ---
 
 {
   product && image && (
-    <a class="teaser" href={shopPath(lang, product.slug)} data-product-teaser={product.slug} data-product-status={product.status}>
+    <a class:list={['teaser', { sold: soldOut }]} href={href} data-product-teaser={product.slug} data-product-status={product.status}>
       <Image
         class="photo"
         src={image.image}
-        alt={image.alt[lang]}
+        alt=""
         width={Math.min(240, image.image.width)}
         widths={[120, 240]}
-        sizes="120px"
+        sizes="(max-width: 899.98px) 88px, 120px"
       />
       <span class="body">
-        <span class="label">{shopUi[lang].productLabel}</span>
-        {product.status === 'sold-out' && <span class="sold-out label">{shopUi[lang].soldOut}</span>}
+        <span class="label">{t.productLabel}</span>
+        {soldOut && <span class="sold-out label">{t.soldOut}</span>}
         <span class="name">{product.name[lang]}</span>
+        <span class="short">{product.short[lang]}</span>
         <Price price={product.price} lang={lang} vatNote={settings.vatNote[lang]} />
+        <span class="status" data-teaser-status>
+          {status} <span aria-hidden="true">→</span>
+        </span>
       </span>
     </a>
   )
@@ -57,10 +72,11 @@ const image = product?.images[0];
     border-color: var(--outline);
     color: inherit;
   }
+  /* product-teaser image: 120 × 96px, phone 88 × 88px, rounded.md. */
   .photo {
     flex: none;
     width: 120px;
-    height: 80px;
+    height: 96px;
     object-fit: contain;
     border-radius: var(--rounded-md);
     background: var(--surface-raised);
@@ -69,6 +85,7 @@ const image = product?.images[0];
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
+    min-width: 0;
   }
   .sold-out {
     align-self: flex-start;
@@ -79,5 +96,22 @@ const image = product?.images[0];
   }
   .name {
     font: 600 var(--text-body-lg) / 1.3 var(--font-display);
+  }
+  .short {
+    font-size: var(--text-small);
+    color: var(--ink-muted);
+  }
+  .status {
+    font-size: var(--text-small);
+    color: var(--accent);
+  }
+  .sold .status {
+    color: var(--ink-muted);
+  }
+  @media (max-width: 899.98px) {
+    .photo {
+      width: 88px;
+      height: 88px;
+    }
   }
 </style>

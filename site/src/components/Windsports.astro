@@ -5,9 +5,12 @@
 // loaded in the browser (WindsportsStats, E02-REQ-10, E02-REQ-11); the features from
 // windsports.ts, views with screenshot as cards and the rest under «Ausserdem» (E02-REQ-22,
 // E02-REQ-23); a closing section with two cards: the second way into the store (E02-REQ-24) and
-// the way back to the home page in the same language (E02-REQ-04). No shop teaser yet (E02-REQ-06).
+// the way back to the home page in the same language (E02-REQ-04). Between features and closing the
+// shop section «Teile fürs Brett» with the teasers (WindsportsShop, E02-REQ-13 to -17); it is left out
+// on prod and when no teaser is left (E02-REQ-06, E02-REQ-16).
 import Base from '../layouts/Base.astro';
 import WindsportsFeatures from './WindsportsFeatures.astro';
+import WindsportsShop from './WindsportsShop.astro';
 import WindsportsStats from './WindsportsStats.astro';
 import { pagePath, type Lang } from '../i18n';
 import { features, storeUrl, windsportsText } from '../windsports';
@@ -37,6 +40,8 @@ const t = windsportsText[lang];
     <h2 id="features-heading">{t.featuresHeading}</h2>
     <WindsportsFeatures features={features} lang={lang} />
   </section>
+
+  <WindsportsShop lang={lang} />
 
   <div class="closing wrap" data-closing>
     <section class="closing-card" aria-labelledby="store-heading">

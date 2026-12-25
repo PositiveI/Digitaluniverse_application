@@ -204,6 +204,15 @@ export function productBySlug(slug: string, all: readonly Product[] = products):
   return listedProducts(all).find((p) => p.slug === slug);
 }
 
+/**
+ * The product a teaser shows (E02-REQ-16, EXPERIENCE T3/T5): listed (not hidden, not unknown) and with
+ * at least one image; otherwise undefined. One rule for ProductTeaser and the section that frames it.
+ */
+export function teaserProduct(slug: string, all: readonly Product[] = products): Product | undefined {
+  const product = productBySlug(slug, all);
+  return product?.images[0] ? product : undefined;
+}
+
 /** getStaticPaths of /[lang]/shop/: one page per language, none in prod. */
 export function catalogPaths() {
   if (!shopEnabled()) return [];
