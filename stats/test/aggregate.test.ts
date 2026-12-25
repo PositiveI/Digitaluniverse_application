@@ -133,6 +133,19 @@ describe('aggregate: raw format', () => {
     expect(tiny).toEqual(one);
   });
 
+  it('live header shape of daten.csv (Watch Id, Application Name, Timestamp with leading spaces)', async () => {
+    const csv =
+      'Id,Watch Id, Watch Model, Application Name, Application Version, Timestamp, Activity, Logo, Latitude, Longitude\n' +
+      'fx-1,fx-w1, fx-model, Windsports, 1.0, 5.10.2025 10:00:00, windsurfing, , 46.4552, 9.7951\n' +
+      'fx-2,fx-w2, fx-model, Windsports, 1.0, 21.9.2025 11:00:00, windsurfing, , 52.52, 13.405\n' +
+      'fx-3,fx-w3, fx-model, OtherApp, 1.0, 21.9.2025 11:00:00, windsurfing, , 52.52, 13.405\n';
+    const stats = await run(csv, 1);
+    expect(stats.sessions).toBe(2);
+    expect(stats.watches).toBe(2);
+    expect(stats.countries.map((c) => c.code).sort()).toEqual(['CH', 'DE']);
+    expect(stats.since).toBe('2025-09');
+  });
+
   it('detectDelimiter picks the most frequent of comma, semicolon and tab', () => {
     expect(detectDelimiter('id,watch_id,latitude')).toBe(',');
     expect(detectDelimiter('id;watch_id;latitude')).toBe(';');

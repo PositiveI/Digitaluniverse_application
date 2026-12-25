@@ -36,8 +36,19 @@ export function detectDelimiter(headerLine: string): string {
   return best;
 }
 
-/** Column name as written in the header: without BOM, trimmed, lower case. */
-const columnName = (raw: string) => raw.replace(/^﻿/, '').trim().toLowerCase();
+/** Column name: without BOM, trimmed, lower case, spaces and dashes as underscores, aliases resolved. */
+/** Header aliases: the live daten.csv says "Watch Id", "Application Name" and "Timestamp". */
+const COLUMN_ALIASES: Record<string, string> = {
+  watchid: 'watch_id',
+  application_name: 'app_name',
+  applicationname: 'app_name',
+  timestamp: 'activitystart',
+  activity_start: 'activitystart',
+};
+const columnName = (raw: string) => {
+  const name = raw.replace(/^﻿/, '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  return COLUMN_ALIASES[name] ?? name;
+};
 
 /** Decimal degrees; accepts a decimal comma. Empty or not a number gives null. */
 export function parseCoordinate(raw: string | undefined): number | null {
