@@ -28,8 +28,12 @@ jobs:
     # E04-REQ-37 (Story 2.3): the prod build contains the shop, the checkout and the admin /admin/.
     # DU_STAGE=prod marks the build as prod; any other unknown value fails the build. With DU_STAGE=prod
     # the CDK app (infra/bin/app.ts) refuses to synthesize while a release blocker is left.
+    # Switch of the microsite Enterprise Architektur (site/src/features.ts): repository variable DU_EA_PROD,
+    # on or off; unset or empty = default (on). Any other value fails the build. With off no EA page is
+    # built, so its placeholders do not block the release.
     env:
       DU_STAGE: prod
+      DU_EA: ${{ vars.DU_EA_PROD }}
     steps:
       - uses: actions/checkout@v7
 

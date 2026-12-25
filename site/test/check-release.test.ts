@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { filesWithPlaceholder, releaseBlockers } from '../scripts/check-release.mjs';
 import { formatBlocker } from '../../shared/src/release-check.ts';
 import { consulting, portraitPending, references } from '../src/consulting';
+import { eaEnabled } from '../src/features';
 import { operator } from '../src/imprint';
 import { fixtureCatalog } from './fixtures';
 
@@ -106,9 +107,14 @@ describe('check:release', () => {
       expect(result.stderr).toContain('site/dist/de/impressum/index.html');
       expect(result.stderr).toContain('site/dist/en/imprint/index.html');
     }
-    if (consultingPending) {
+    if (consultingPending && eaEnabled()) {
       expect(result.stderr).toContain('site/dist/de/enterprise-architektur/index.html');
       expect(result.stderr).toContain('site/dist/en/enterprise-architecture/index.html');
+    }
+    // E03-REQ-14: with DU_EA=off no file of the microsite is built, so none blocks the release.
+    if (!eaEnabled()) {
+      const blockerLines = result.stderr.split('\n').filter((line) => line.startsWith('  - '));
+      for (const line of blockerLines) expect(line).not.toMatch(/enterprise-archite|portrait-placeholder|_consulting_/);
     }
     // Every blocker that is still present (prices, renderings, QR, terms and privacy release marks, …) is
     // named; once the operator has cleared them all, the gate passes (exit 0).

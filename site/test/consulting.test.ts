@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { areaStatus, areas } from '../src/areas';
+import { eaEnabled } from '../src/features';
 import {
   consulting,
   consultingMailto,
@@ -133,6 +134,14 @@ describe('consulting microsite build', () => {
   if (!existsSync(dist)) {
     it('needs a build first', () => {
       throw new Error('site/dist is missing: run "npm run build" before the tests');
+    });
+    return;
+  }
+
+  // DU_EA=off (features.ts): the microsite is not built; build-output.test.ts checks that nothing refers to it.
+  if (!eaEnabled()) {
+    it('DU_EA=off: the microsite is not built', () => {
+      for (const lang of langs) expect(existsSync(join(dist, ...consultingPath(lang).split('/').filter(Boolean)))).toBe(false);
     });
     return;
   }

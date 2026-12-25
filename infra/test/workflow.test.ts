@@ -23,8 +23,9 @@ function load(name: string) {
 describe('deploy-test workflow', () => {
   const { text, workflow, steps, runs, index } = load('deploy-test.yml');
 
-  it('runs on push to main only', () => {
-    expect(workflow.on).toEqual({ push: { branches: ['main'] } });
+  it('runs on push to main, or started by hand (workflow_dispatch, DU_EA_TEST)', () => {
+    // A manual start on another branch cannot log in: the role trusts refs/heads/main only.
+    expect(workflow.on).toEqual({ push: { branches: ['main'] }, workflow_dispatch: null });
   });
 
   it('may request an OIDC token', () => {
@@ -38,7 +39,17 @@ describe('deploy-test workflow', () => {
 
   const stage = (s: Step) => s.env?.DU_STAGE?.trim().toLowerCase();
   const prodTest = steps.findIndex((s) => s.run?.trim() === 'npm test' && stage(s) === 'prod');
-  const testBuild = steps.findIndex((s) => s.run?.trim() === 'npm test' && stage(s) === undefined);
+  // The deployed build is the npm test step without DU_STAGE and without its own DU_EA: it uses the job's
+  // DU_EA (repository variable DU_EA_TEST). The step with DU_EA=off only checks the build without EA.
+  const testBuild = steps.findIndex((s) => s.run?.trim() === 'npm test' && stage(s) === undefined && s.env?.DU_EA === undefined);
+  const eaOffTest = steps.findIndex((s) => s.run?.trim() === 'npm test' && String(s.env?.DU_EA ?? '') === 'off');
+
+  it('switch DU_EA: the job reads DU_EA_TEST, the prod check DU_EA_PROD, and one run checks DU_EA=off before the deployed build', () => {
+    expect(workflow.jobs.deploy.env?.DU_EA).toBe('${{ vars.DU_EA_TEST }}');
+    expect(steps[prodTest]?.env?.DU_EA).toBe('${{ vars.DU_EA_PROD }}');
+    expect(eaOffTest).toBeGreaterThan(index('npm ci'));
+    expect(testBuild).toBeGreaterThan(eaOffTest);
+  });
 
   it('deploys the build with the shop: the job does not set DU_STAGE=prod (E04)', () => {
     expect(String(workflow.jobs.deploy.env?.DU_STAGE ?? '').trim().toLowerCase()).not.toBe('prod');
@@ -92,6 +103,11 @@ describe('deploy-prod workflow (E01-REQ-13)', () => {
     // The job-level value also arms the CDK prod guard (release blockers, infra/bin/app.ts).
     expect(workflow.jobs.deploy.env.DU_STAGE).toBe('prod');
     for (const step of steps) expect(step.env?.DU_STAGE).toBeUndefined();
+  });
+
+  it('switch DU_EA: www reads the repository variable DU_EA_PROD on the job, no step overrides it', () => {
+    expect(workflow.jobs.deploy.env.DU_EA).toBe('${{ vars.DU_EA_PROD }}');
+    for (const step of steps) expect(step.env?.DU_EA).toBeUndefined();
   });
 
   it('Story 2.4: the build reads the catalogue published on www, check:release checks it', () => {

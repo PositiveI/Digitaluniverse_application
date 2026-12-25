@@ -1,8 +1,8 @@
 // E01-REQ-09/10/11: area data, status line and the rendered card with and without a live target.
 import { experimental_AstroContainer as AstroContainer } from 'astro/container';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import AreaCard from '../src/components/AreaCard.astro';
-import { areaStatus, areas, type Area } from '../src/areas';
+import { areaStatus, areas, EA_AREA_ID, visibleAreas, type Area } from '../src/areas';
 
 const page: Area = {
   id: 'test-page',
@@ -45,6 +45,28 @@ describe('areas', () => {
     expect(parts.href).toEqual({ de: '/de/shop/', en: '/en/shop/' });
     expect(areaStatus(parts, 'de')).toEqual({ href: '/de/shop/', label: 'Zum Shop →' });
     expect(areaStatus(parts, 'en')).toEqual({ href: '/en/shop/', label: 'Visit shop →' });
+  });
+});
+
+describe('visibleAreas (DU_EA)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([undefined, '', 'on', ' ON '])('E03-REQ-15: DU_EA=%j shows all three areas', (value) => {
+    vi.stubEnv('DU_EA', value);
+    expect(visibleAreas()).toEqual(areas);
+  });
+
+  it.each(['off', 'Off'])('E03-REQ-15, E01-REQ-10: DU_EA=%j hides the card Enterprise Architektur', (value) => {
+    vi.stubEnv('DU_EA', value);
+    expect(EA_AREA_ID).toBe('enterprise-architektur');
+    expect(visibleAreas().map((a) => a.id)).toEqual(['garmin-apps', '3d-druckteile']);
+  });
+
+  it('E01-REQ-13: an unknown DU_EA fails', () => {
+    vi.stubEnv('DU_EA', 'aus');
+    expect(() => visibleAreas()).toThrow('DU_EA="aus" is unknown');
   });
 });
 

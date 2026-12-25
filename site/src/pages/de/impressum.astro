@@ -4,6 +4,10 @@ import Base from '../../layouts/Base.astro';
 import OperatorAddress from '../../components/OperatorAddress.astro';
 import { operator } from '../../imprint';
 import { pagePath } from '../../i18n';
+import { eaEnabled } from '../../features';
+
+// «Beratung» only while the microsite Enterprise Architektur is built (DU_EA, features.ts).
+const topics = eaEnabled() ? 'zur Website, zu Produkten oder zur Beratung' : 'zur Website oder zu Produkten';
 ---
 
 <Base lang="de" title="Impressum" description="Impressum von digitaluniverse.ch: Verantwortlicher, Adresse und Kontakt.">
@@ -18,7 +22,7 @@ import { pagePath } from '../../i18n';
 
     <h2>Kontakt</h2>
     <p>
-      Fragen zur Website, zu Produkten oder zur Beratung gehen per E-Mail an
+      Fragen {topics} gehen per E-Mail an
       {' '}<a href={`mailto:${operator.email}`}>{operator.email}</a>.
     </p>
 

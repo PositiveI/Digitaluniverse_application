@@ -1,9 +1,11 @@
 ---
 // Home page «Labor» for both languages (E01-REQ-09): stage with pill, title with one
-// gradient highlight, intro and the three area cards from areas.ts.
+// gradient highlight, intro and the area cards from areas.ts: three, or two while DU_EA=off
+// (features.ts), then without the card and without Enterprise Architektur in description and intro.
 import Base from '../layouts/Base.astro';
 import AreaCard from './AreaCard.astro';
-import { areas } from '../areas';
+import { visibleAreas } from '../areas';
+import { eaEnabled } from '../features';
 import { ui, type Lang } from '../i18n';
 
 interface Props {
@@ -12,18 +14,22 @@ interface Props {
 
 const { lang } = Astro.props;
 const t = ui[lang];
+const ea = eaEnabled();
+const cards = visibleAreas();
+// One grid column per card; 3 is the default of the grid, so only another count sets --cards.
+const gridStyle = cards.length === 3 ? undefined : `--cards: ${cards.length}`;
 ---
 
-<Base lang={lang} title={t.homeTitle} description={t.homeDescription}>
+<Base lang={lang} title={t.homeTitle} description={ea ? t.homeDescription : t.homeDescriptionNoEa}>
   <section class="stage wrap">
     <span class="pill">{t.homePill}</span>
     <h1>
       {t.homeHeadingBefore}<span class="grad">{t.homeHeadingHighlight}</span>{t.homeHeadingAfter}
     </h1>
-    <p class="intro">{t.homeIntro}</p>
+    <p class="intro">{ea ? t.homeIntro : t.homeIntroNoEa}</p>
   </section>
-  <section class="areas wrap" aria-label={t.areasLabel}>
-    {areas.map((area) => <AreaCard area={area} lang={lang} />)}
+  <section class="areas wrap" aria-label={t.areasLabel} style={gridStyle}>
+    {cards.map((area) => <AreaCard area={area} lang={lang} />)}
   </section>
 </Base>
 
@@ -48,7 +54,7 @@ const t = ui[lang];
   }
   .areas {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(var(--cards, 3), 1fr);
     gap: 18px;
     padding-bottom: var(--section-gap);
   }
