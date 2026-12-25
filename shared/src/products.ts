@@ -33,7 +33,7 @@ export const RESERVED_SLUGS = [
 export const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** Keys of a product file and of an image entry; any other key (typo, unsupported field) fails the build. */
 export const PRODUCT_KEYS = ['slug', 'order', 'status', 'price', 'name', 'short', 'description', 'images'];
-export const IMAGE_KEYS = ['file', 'alt'];
+export const IMAGE_KEYS = ['file', 'alt', 'rendering'];
 /** At most this many images per product (one large, two small on the product page). */
 export const MAX_IMAGES = 3;
 
@@ -41,6 +41,11 @@ export interface ProductImageData {
   /** File name in content/products/images/. */
   readonly file: string;
   readonly alt: Record<Lang, string>;
+  /**
+   * true while the image is a 3D rendering, not a photo of the real part (BRAND.md «Bildwelt»).
+   * The release gate blocks www while a listed product shows a rendering (Story 2.3).
+   */
+  readonly rendering?: true;
 }
 
 /** A checked product file, images as file names (the site resolves them). */
@@ -130,7 +135,8 @@ export function validateProductData(fileName: string, data: unknown): ProductDat
   const images = data.images.map((entry: unknown, i: number): ProductImageData => {
     if (!isRecord(entry) || typeof entry.file !== 'string') productFail(file, `images[${i}].file is missing`);
     onlyKeys(file, `images[${i}]`, entry, IMAGE_KEYS);
-    return { file: entry.file, alt: langTexts(file, `images[${i}].alt`, entry.alt) };
+    if (entry.rendering !== undefined && entry.rendering !== true) productFail(file, `images[${i}].rendering must be true or left out`);
+    return { file: entry.file, alt: langTexts(file, `images[${i}].alt`, entry.alt), ...(entry.rendering ? { rendering: true as const } : {}) };
   });
 
   return { slug, order, status: status as ProductStatus, price: price as number | null, name, short, description, images };

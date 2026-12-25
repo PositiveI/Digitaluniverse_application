@@ -1,8 +1,9 @@
 // E01-REQ-12 / E01-REQ-17: the test deploy runs on push to main, logs in via OIDC, no stored keys.
 // E01-REQ-13: the prod deploy runs on tags v* only, checks for placeholders before the login and
 // deploys only the du-prod stacks.
-// E04 (Decision prod): the prod job sets DU_STAGE=prod, so www gets no shop pages; the test job builds
-// and tests the prod variant in its own step first, then builds with the shop for the deploy.
+// E04: the prod job sets DU_STAGE=prod (marks the build as prod and arms the CDK prod guard). Since
+// Story 2.3 the prod build contains the shop; the release gate (check:release, CDK guard) keeps www
+// closed while a release blocker is left. The test job still tests the prod variant in its own step.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
@@ -45,7 +46,7 @@ describe('deploy-test workflow', () => {
     for (const [i, s] of steps.entries()) if (i !== prodTest) expect(s.env?.DU_STAGE, s.name ?? s.run ?? s.uses).toBeUndefined();
   });
 
-  it('E04 Decision prod: builds and tests the prod variant before the test build that is deployed', () => {
+  it('E04: builds and tests the prod variant before the test build that is deployed', () => {
     expect(prodTest).toBeGreaterThan(index('npm ci'));
     expect(testBuild).toBeGreaterThan(prodTest);
     expect(index('configure-aws-credentials')).toBeGreaterThan(testBuild);
@@ -79,8 +80,8 @@ describe('deploy-prod workflow (E01-REQ-13)', () => {
     expect(workflow.jobs.deploy.environment).toBeUndefined();
   });
 
-  it('builds without the shop: DU_STAGE=prod on the job (E04 Decision prod)', () => {
-    // The job-level value also arms the CDK guard against shop pages in the prod build (infra/bin/app.ts).
+  it('marks the build as prod: DU_STAGE=prod on the job (E04, Story 2.3 release gate)', () => {
+    // The job-level value also arms the CDK prod guard (release blockers, infra/bin/app.ts).
     expect(workflow.jobs.deploy.env.DU_STAGE).toBe('prod');
     for (const step of steps) expect(step.env?.DU_STAGE).toBeUndefined();
   });

@@ -4,15 +4,18 @@
 // no dead links and nothing loaded from other domains.
 // E03: consulting microsite Enterprise Architektur in both languages (person, experience, references,
 // mailto contact, calm background, diagram, no shop) and the privacy section on contact by e-mail.
+// E04 Story 2.3: the shop is built on every stage, prod included (release gate instead of the prod lock);
+// shop pages link the terms in the footer; terms and privacy carry the order texts; the admin /admin/ is
+// German only, noindex, without language switch, with imprint and privacy in the footer.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { areaStatus, areas } from '../src/areas';
 import { consulting, consultingMailto, consultingPath, portraitPending, referenceLine, references, type Reference } from '../src/consulting';
-import { alternatePath, languages, pagePath, ui, type Lang } from '../src/i18n';
+import { alternatePath, languages, pagePath, termsSlugs, ui, type Lang } from '../src/i18n';
 import { operator } from '../src/imprint';
-import { formatPrice, listedProducts, productImages, shopEnabled, shopPath, shopSettings, shopUi } from '../src/shop';
+import { formatPrice, launchDate, listedProducts, shopEnabled, shopPath, shopSettings, shopUi } from '../src/shop';
 import { checkoutPath, confirmationPath, termsPath, TWINT_QR_PATH } from '../src/checkout';
 
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
@@ -63,21 +66,23 @@ describe('build output', () => {
 
   const files = htmlFiles(dist);
 
-  // E04: the shop pages exist on test only; DU_STAGE=prod (deploy-prod.yml) builds none (Decision prod).
-  const shopPages = shopEnabled()
-    ? (['de', 'en'] as const).flatMap((lang) => [
-        shopPath(lang),
-        ...listedProducts().map((p) => shopPath(lang, p.slug)),
-        checkoutPath(lang),
-        confirmationPath(lang),
-        termsPath(lang),
-      ])
-    : [];
+  // E04-REQ-37: the shop pages exist on every stage, DU_STAGE=prod included; the release gate keeps www closed.
+  const shopPages = (['de', 'en'] as const).flatMap((lang) => [
+    shopPath(lang),
+    ...listedProducts().map((p) => shopPath(lang, p.slug)),
+    checkoutPath(lang),
+    confirmationPath(lang),
+    termsPath(lang),
+  ]);
+  const ADMIN = '/admin/';
+  /** Shop pages whose footer links the terms (catalogue, product, checkout, confirmation, terms). */
+  const termsFooterPages = new Set(shopPages);
 
   it('contains the expected pages', () => {
     expect(files.map(urlPath).sort()).toEqual(
       [
         '/404.html',
+        ADMIN,
         '/de/',
         '/de/datenschutz/',
         '/de/enterprise-architektur/',
@@ -93,7 +98,15 @@ describe('build output', () => {
     );
   });
 
-  if (shopEnabled()) {
+  {
+    it('E04-REQ-37: shop, checkout, confirmation, terms, QR and admin are built on every stage', () => {
+      expect(shopEnabled()).toBe(true);
+      for (const path of ['/de/shop/', '/de/shop/kasse/', '/en/shop/checkout/', '/de/shop/bestaetigung/', '/de/agb/', '/en/terms/', ADMIN]) {
+        expect(existsSync(join(dist, ...path.split('/').filter(Boolean), 'index.html')), path).toBe(true);
+      }
+      expect(existsSync(join(dist, ...TWINT_QR_PATH.split('/').filter(Boolean)))).toBe(true);
+    });
+
     it('E04: builds the catalogue and one page per listed product and language', () => {
       expect(shopPages).toHaveLength(2 * (1 + listedProducts().length + 3));
     });
@@ -183,39 +196,63 @@ describe('build output', () => {
         expect(css).toMatch(/@media \(pointer:\s?coarse\) and \((max-width:\s?|width\s?<=\s?)899\.98px\)/);
       });
 
-      it(`E04 Story 2.2: ${termsPath(lang)} is a noindex placeholder until the AGB text exists`, () => {
-        const full = read(termsPath(lang));
-        expect(full).toContain('<meta name="robots" content="noindex">');
-        expect(main(full)).toContain('PLATZHALTER');
+      it(`E04-REQ-42: ${termsPath(lang)} names order, prices with shipping, Twint in 14 days, Switzerland in 7 days, returns, warranty`, () => {
+        const html = main(read(termsPath(lang))).replace(/\s+/g, ' ');
+        const terms = {
+          de: ['<h2>Bestellung</h2>', '<h2>Preise</h2>', 'enthalten den Versand', '<h2>Zahlung mit Twint</h2>', 'innert 14 Tagen', '<h2>Lieferung</h2>', 'nur in die Schweiz', 'innert 7 Tagen', '<h2>Rückgabe</h2>', '<h2>Gewährleistung</h2>'],
+          en: ['<h2>Order</h2>', '<h2>Prices</h2>', 'include shipping', '<h2>Payment with Twint</h2>', 'within 14 days', '<h2>Delivery</h2>', 'only deliver within Switzerland', 'within 7 days', '<h2>Returns</h2>', '<h2>Warranty</h2>'],
+        }[lang];
+        for (const term of terms) expect(html, term).toContain(term);
+        // The only PLATZHALTER is the release mark of the operator while not approved; none after approval.
+        expect(html.match(/PLATZHALTER/g)?.length ?? 0).toBe(html.includes('PLATZHALTER: Entwurf, vom Betreiber zu prüfen und freizugeben') ? 1 : 0);
+        expect(html).toContain(`href="${pagePath(lang, 'imprint')}"`);
+        expect(html).toContain(`href="${pagePath(lang, 'privacy')}"`);
       });
     }
-  } else {
-    it('Decision prod: no shop directory with DU_STAGE=prod', () => {
-      expect(existsSync(join(dist, 'de', 'shop'))).toBe(false);
-      expect(existsSync(join(dist, 'en', 'shop'))).toBe(false);
-      expect(existsSync(join(dist, 'shop'))).toBe(false);
-      expect(existsSync(join(dist, 'de', 'agb'))).toBe(false);
-      expect(existsSync(join(dist, 'en', 'terms'))).toBe(false);
-      for (const file of files) expect(readFileSync(file, 'utf8')).not.toContain('/shop/');
-    });
+  }
 
-    it('Decision prod: no shop image and no shop PLATZHALTER asset in /_astro/ with DU_STAGE=prod', () => {
-      const images = Object.keys(productImages).map((name) => name.replace(/\.[^.]+$/, ''));
-      const astroDir = join(dist, '_astro');
-      if (!existsSync(astroDir)) return;
-      for (const asset of readdirSync(astroDir)) {
-        expect(images.some((name) => asset.startsWith(`${name}.`)), asset).toBe(false);
-        // The consulting portrait placeholder blocks the release on purpose until the portrait is delivered (E03-REQ-17).
-        if (asset.startsWith('portrait-placeholder.')) continue;
-        if (/\.(svg|css|js)$/.test(asset)) expect(readFileSync(join(dist, '_astro', asset), 'utf8'), asset).not.toContain('PLATZHALTER');
-      }
+  for (const lang of languages) {
+    it(`E04-REQ-35: the area card «3D-Druckteile» on /${lang}/ links to the shop`, () => {
+      const html = readFileSync(join(dist, lang, 'index.html'), 'utf8');
+      expect(html).toMatch(new RegExp(`<a\\b[^>]*href="${shopPath(lang)}"[^>]*data-area-card="3d-druckteile"|<a\\b[^>]*data-area-card="3d-druckteile"[^>]*href="${shopPath(lang)}"`));
+      expect(html).not.toContain(ui[lang].areaSoonShop);
+      expect(html).toContain(ui[lang].areaLiveShop);
     });
   }
 
-  it('E01-REQ-11: the area card «3D-Druckteile» still says «Shop folgt» without a link', () => {
-    const html = readFileSync(join(dist, 'de', 'index.html'), 'utf8');
-    expect(html).toMatch(/<div\b[^>]*data-area-card="3d-druckteile"[^>]*>[\s\S]*?Shop folgt/);
-    expect(html).not.toContain('href="/de/shop/');
+  it('INV-4: shop pages link the terms of their language in the footer, other pages do not', () => {
+    for (const file of files) {
+      const path = urlPath(file);
+      if (path === '/404.html') continue;
+      const footer = blocks(readFileSync(file, 'utf8'), 'footer').join('');
+      const lang = path.split('/')[1] as Lang;
+      const termsLinks = links(footer).filter((l) => /\/(agb|terms)\/$/.test(l.href));
+      if (termsFooterPages.has(path)) {
+        expect(termsLinks.map((l) => l.href), path).toEqual([`/${lang}/${termsSlugs[lang]}/`]);
+      } else {
+        expect(termsLinks, path).toEqual([]);
+      }
+    }
+  });
+
+  describe('admin /admin/ (AD-21, E04-REQ-24)', () => {
+    const html = existsSync(join(dist, 'admin', 'index.html')) ? readFileSync(join(dist, 'admin', 'index.html'), 'utf8') : '';
+
+    it('is German, noindex, without language switch and lang cookie, with imprint and privacy in German', () => {
+      expect(html).toMatch(/<html lang="de"/);
+      expect(html).toMatch(/<meta name="robots" content="noindex[^"]*">/);
+      expect(switchLink(blocks(html, 'header').join(''))).toBeUndefined();
+      expect(html).not.toContain('document.cookie');
+      const footers = blocks(html, 'footer');
+      expect(footers).toHaveLength(1);
+      expectFooter(footers[0], 'de');
+    });
+
+    it('carries the launch date for the metrics and loads its script from /_astro/', () => {
+      expect(html).toContain(`data-launch-date="${launchDate}"`);
+      expect(html).toMatch(/<script type="module" src="\/_astro\/[^"]+\.js"><\/script>/);
+      expect(html).not.toContain('config.json"');
+    });
   });
 
   for (const file of files) {
@@ -241,6 +278,8 @@ describe('build output', () => {
       continue;
     }
 
+    if (path === ADMIN) continue;
+
     it(`${path} has footer and switch in its language`, () => {
       const lang = path.split('/')[1] as Lang;
       expect(['de', 'en']).toContain(lang);
@@ -261,7 +300,7 @@ describe('build output', () => {
   it('every switch target exists', () => {
     const paths = new Set(files.map(urlPath));
     for (const path of paths) {
-      if (path === '/404.html') continue;
+      if (path === '/404.html' || path === ADMIN) continue;
       expect(paths).toContain(alternatePath(path));
     }
   });
@@ -318,7 +357,7 @@ describe('build output', () => {
   });
 
   for (const lang of ['de', 'en'] as const) {
-    it(`E01-REQ-09/11, E02-REQ-05, E03-REQ-15: /${lang}/ shows the three areas in its language, Garmin apps and EA linked`, () => {
+    it(`E01-REQ-09/11, E02-REQ-05, E03-REQ-15, E04-REQ-35: /${lang}/ shows the three areas in its language, all linked`, () => {
       const html = readFileSync(join(dist, lang, 'index.html'), 'utf8');
       const cards = [...html.matchAll(/<(a|div)\b[^>]*data-area-card="([^"]+)"[^>]*>([\s\S]*?)<\/\1>(?=<(?:a|div)\b[^>]*data-area-card|<\/section>)/g)];
       expect(cards.map((c) => c[2])).toEqual(areas.map((a) => a.id));
@@ -329,7 +368,9 @@ describe('build output', () => {
         expect(card[3]).toContain(areaStatus(area, lang).label);
         expect(card[1]).toBe(areaStatus(area, lang).href ? 'a' : 'div');
       });
-      expect(cards.map((c) => c[1])).toEqual(['a', 'div', 'a']);
+      expect(cards.map((c) => c[1])).toEqual(['a', 'a', 'a']);
+      expect(cards[1][0]).toMatch(new RegExp(`^<a\\b[^>]*href="${shopPath(lang)}"`));
+      expect(cards[1][3]).toContain(ui[lang].areaLiveShop);
       expect(cards[0][0]).toMatch(new RegExp(`^<a\\b[^>]*href="/${lang}/windsports/"`));
       expect(cards[0][3]).toContain(ui[lang].areaLivePage);
       expect(cards[2][0]).toMatch(new RegExp(`^<a\\b[^>]*href="${consultingPath(lang)}"`));
@@ -380,12 +421,38 @@ describe('build output', () => {
     });
   }
 
+  // E04-REQ-36: section on orders (purpose, AWS Frankfurt, SES, recipients, 10 years) with at most one release mark.
+  const ordersSection = {
+    '/de/datenschutz/': {
+      heading: '<h2 id="bestellungen">Bestellungen im Shop</h2>',
+      terms: ['Zweck', 'AWS in Frankfurt', 'Amazon Simple Email Service (SES)', 'Empfänger', 'Schweizerische Post', '10 Jahre', 'kein Kundenkonto'],
+    },
+    '/en/privacy/': {
+      heading: '<h2 id="orders">Orders in the shop</h2>',
+      terms: ['purpose', 'AWS in Frankfurt', 'Amazon Simple Email Service (SES)', 'Recipients', 'Swiss Post', '10 years', 'no customer account'],
+    },
+  } as const;
+  for (const [path, { heading, terms }] of Object.entries(ordersSection)) {
+    it(`E04-REQ-36: ${path} has the section on orders, at most one release mark`, () => {
+      const html = readFileSync(join(dist, ...path.split('/').filter(Boolean), 'index.html'), 'utf8');
+      const start = html.indexOf(heading);
+      expect(start).toBeGreaterThan(-1);
+      const section = html.slice(start, html.indexOf('<h2', start + heading.length)).replace(/\s+/g, ' ');
+      for (const term of terms) expect(section, term).toContain(term);
+      // At most the release mark of the operator; none after approval.
+      expect(section.match(/PLATZHALTER/g)?.length ?? 0).toBe(section.includes('PLATZHALTER: Entwurf, vom Betreiber zu prüfen und freizugeben') ? 1 : 0);
+      expect(html).not.toContain('etwa ein Shop');
+      expect(html).not.toContain('such as a shop');
+    });
+  }
+
   for (const [path, terms] of Object.entries(required)) {
     it(`E01-REQ-08: ${path} has its required content`, () => {
       const html = readFileSync(join(dist, ...path.split('/').filter(Boolean), 'index.html'), 'utf8');
       const main = /<main\b[^>]*>([\s\S]*)<\/main>/.exec(html)?.[1] ?? '';
       for (const term of terms) expect(main, term).toContain(term);
-      expect(main).not.toMatch(/lorem|ipsum|Platzhalter:|Placeholder:/i);
+      // The release mark of the operator (Story 2.3) is the only «PLATZHALTER:» allowed.
+      expect(main.replaceAll('PLATZHALTER: Entwurf, vom Betreiber zu prüfen und freizugeben', '')).not.toMatch(/lorem|ipsum|Platzhalter:|Placeholder:/i);
     });
   }
 

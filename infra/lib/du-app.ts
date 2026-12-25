@@ -1,8 +1,7 @@
 import { Tags, type App } from 'aws-cdk-lib';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import type { ApiData } from '../../api/src/orders-public.ts';
-import { loadApiData } from './api-data.ts';
+import { formatBlocker, releaseBlockers } from '../../shared/src/release-check.ts';
+import { CONTENT_DIR, loadApiData } from './api-data.ts';
 import { ApiStage, MAIL_DOMAIN } from './api-stage.ts';
 import { SharedStack } from './shared-stack.ts';
 import { WebStage } from './web-stage.ts';
@@ -25,28 +24,28 @@ export interface DuAppOptions {
   /** Directory with the built site. */
   readonly siteDir: string;
   /**
-   * True when this run deploys prod (deploy-prod.yml sets DU_STAGE=prod on the job): the prod stage
-   * then refuses a site build that contains shop pages (E04 Decision prod). False for test deploys
-   * and local synth, because `cdk deploy 'du-test-*'` synthesises the whole app, prod included.
+   * True when this run deploys prod (deploy-prod.yml sets DU_STAGE=prod on the job): the synth then
+   * refuses while a release blocker is left (Story 2.3 «Release-Sperre», same rules as check:release).
+   * False for test deploys and local synth, because `cdk deploy 'du-test-*'` synthesises the whole app.
    */
   readonly prodRelease?: boolean;
+  /** content/ directory checked by the release gate; defaults to the repository's content/. */
+  readonly contentDir?: string;
   /** Data bundled into the order API; defaults to the files in content/ (api-data.ts). */
   readonly apiData?: ApiData;
 }
 
 /**
- * Paths of the site build that belong to the shop (AD-23): catalogue and product pages, checkout and
- * confirmation (below de/shop, en/shop), the terms pages and the Twint QR file.
+ * Story 2.3 «Release-Sperre» (replaces the shop lock of AD-23): throws and lists every release blocker
+ * (PLATZHALTER in the site build, visible product without price, listed product with a rendering).
+ * The same rules as `npm run check:release -w site` (shared/src/release-check.ts).
  */
-export const SHOP_BUILD_PATHS = [['de', 'shop'], ['en', 'shop'], ['de', 'agb'], ['en', 'terms'], ['shop']];
-
-/** E04 Decision prod, AD-23: throws when the site build contains shop pages (no shop on www until Story 2.3). */
-export function assertNoShopPages(siteDir: string): void {
-  const found = SHOP_BUILD_PATHS.map((parts) => join(siteDir, ...parts)).filter((dir) => existsSync(dir));
-  if (found.length > 0) {
+export function assertReleaseReady(siteDir: string, contentDir: string = CONTENT_DIR): void {
+  const blockers = releaseBlockers(siteDir, contentDir);
+  if (blockers.length > 0) {
     throw new Error(
-      `Prod release blocked: the site build contains shop pages (${found.join(', ')}). ` +
-        'Build the site with DU_STAGE=prod (no shop on www until Story 2.3).',
+      `Prod release blocked: ${blockers.length} release blocker(s):\n${blockers.map((b) => `  - ${formatBlocker(b, siteDir)}`).join('\n')}\n` +
+        'Deliver the missing data and remove the markers (README «Release to www»).',
     );
   }
 }
@@ -82,19 +81,18 @@ export function buildDuApp(app: App, options: DuAppOptions) {
     tags: PROJECT_TAGS,
     siteDir: options.siteDir,
     apiDomainName: testApi.apiDomainName,
+    adminConfig: testApi.adminConfig,
     // D-5: the usage-figures job runs on test too, with the same source.
     windsportsRaw: WINDSPORTS_RAW,
     alarmEmail: OPERATOR_EMAIL,
   });
 
-  if (options.prodRelease) assertNoShopPages(options.siteDir);
+  if (options.prodRelease) assertReleaseReady(options.siteDir, options.contentDir);
 
-  // E01-REQ-13: production at www, deployed by release tags v* (.github/workflows/deploy-prod.yml).
+  // E01-REQ-13, E04-REQ-37: production at www, deployed by release tags v* (.github/workflows/deploy-prod.yml)
+  // with shop, API (/api/*) and admin (/api/admin/*, /admin/config.json) once no release blocker is left.
   // Own certificate stack with the same wildcard name: ACM validates it with the CNAME that is
   // already at Hoststar, and the stages stay independent of each other.
-  // du-prod-api may exist before the shop goes live on www, but www does not route /api/* to it yet:
-  // otherwise POST https://www.digitaluniverse.ch/api/orders would take orders (placeholder QR, links to
-  // pages not on www) before the shop is live (AD-23 «halber Shop auf www»). Pass apiDomainName in Story 2.3.
   const prodApi = new ApiStage(app, { stage: 'prod', siteUrl: 'https://www.digitaluniverse.ch', env, tags: PROJECT_TAGS, data: apiData });
   const prod = new WebStage(app, {
     stage: 'prod',
@@ -103,6 +101,8 @@ export function buildDuApp(app: App, options: DuAppOptions) {
     env,
     tags: PROJECT_TAGS,
     siteDir: options.siteDir,
+    apiDomainName: prodApi.apiDomainName,
+    adminConfig: prodApi.adminConfig,
     windsportsRaw: WINDSPORTS_RAW,
     alarmEmail: OPERATOR_EMAIL,
   });

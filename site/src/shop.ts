@@ -1,8 +1,8 @@
 // Shop catalogue (E04, Story 2.1). One source for pages and the order API (AD-5, AD-15):
 // the product files content/products/<slug>.json and the shop settings content/shop.json.
 // The checks without images live in shared/src/products.ts (also used by the API); this module adds the images.
-// Missing facts are marked PLATZHALTER in the content; the release gate (check:release) finds them.
-// The shop is built on test only: with DU_STAGE=prod no shop page and no teaser is rendered.
+// Missing facts are marked PLATZHALTER in the content; the release gate (check:release, CDK prod guard)
+// finds them, together with visible products without price and rendered images (Story 2.3).
 import type { ImageMetadata } from 'astro';
 import { checkoutSlugs, confirmationSlugs, languages, type Lang } from './i18n';
 import shopFile from '../../content/shop.json';
@@ -17,6 +17,7 @@ import {
   validateProductData,
   type ProductStatus,
 } from '../../shared/src/products.ts';
+import { isIsoDate } from '../../shared/src/metrics.ts';
 
 export { isOrderable, MAX_IMAGES, productStatuses, type ProductStatus };
 
@@ -91,17 +92,17 @@ export const shopUi = {
   },
 } as const satisfies Record<Lang, Record<string, string>>;
 
-/** DU_STAGE values that build the shop; empty or unset = local build. */
-const SHOP_STAGES = ['', 'test', 'dev'];
+/** DU_STAGE values the build knows; empty or unset = local build. */
+const SHOP_STAGES = ['', 'test', 'dev', 'prod'];
 
 /**
- * Shop pages exist only outside prod (until Story 2.3). Read at call time so tests can set it.
- * Fail-closed: DU_STAGE is trimmed and lower-cased; 'prod' disables the shop, any unknown value
- * (e.g. 'production') throws and fails the build instead of shipping the shop to www.
+ * Story 2.3, go-live: the shop is built on every stage, prod included; the release gate
+ * (check:release, CDK prod guard) keeps www closed while a release blocker is left.
+ * Read at call time so tests can set it. Fail-closed: DU_STAGE is trimmed and lower-cased,
+ * any unknown value (e.g. 'production') throws and fails the build.
  */
 export function shopEnabled(): boolean {
   const stage = (process.env.DU_STAGE ?? '').trim().toLowerCase();
-  if (stage === 'prod') return false;
   if (SHOP_STAGES.includes(stage)) return true;
   throw new Error(`DU_STAGE="${process.env.DU_STAGE}" is unknown: use prod, test or dev, or leave it unset.`);
 }
@@ -159,6 +160,18 @@ export function validateSettings(data: unknown): ShopSettings {
   return { vatNote, absence };
 }
 
+/**
+ * Start date of the shop on www (AD-22, metrics OKR-1/OKR-2): content/shop.json «launchDate» as YYYY-MM-DD.
+ * Missing or not a real date fails the build.
+ */
+export function validateLaunchDate(data: unknown): string {
+  const value = isRecord(data) ? data.launchDate : undefined;
+  if (!isIsoDate(value)) {
+    throw new Error(`content/shop.json: launchDate must be a date YYYY-MM-DD (e.g. "2027-01-15"), got ${JSON.stringify(value) ?? 'nothing'}`);
+  }
+  return value;
+}
+
 const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '');
 const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
@@ -193,6 +206,8 @@ export const products: readonly Product[] = Object.entries(productModules)
 checkOrder(products);
 
 export const shopSettings: ShopSettings = validateSettings(shopFile);
+/** Launch date of the shop on www (content/shop.json), read by the admin metrics. */
+export const launchDate: string = validateLaunchDate(shopFile);
 
 /** Products in catalogue, product pages and teasers: visible and sold out, never hidden (E04-REQ-06). */
 export function listedProducts(all: readonly Product[] = products): Product[] {
@@ -204,13 +219,13 @@ export function productBySlug(slug: string, all: readonly Product[] = products):
   return listedProducts(all).find((p) => p.slug === slug);
 }
 
-/** getStaticPaths of /[lang]/shop/: one page per language, none in prod. */
+/** getStaticPaths of /[lang]/shop/: one page per language. */
 export function catalogPaths() {
   if (!shopEnabled()) return [];
   return languages.map((lang) => ({ params: { lang } }));
 }
 
-/** getStaticPaths of /[lang]/shop/[slug]/ for the products: one page per listed product and language, none in prod. */
+/** getStaticPaths of /[lang]/shop/[slug]/ for the products: one page per listed product and language. */
 export function productPaths(all: readonly Product[] = products) {
   if (!shopEnabled()) return [];
   return languages.flatMap((lang) =>
@@ -222,7 +237,7 @@ export type ShopPageKind = 'checkout' | 'confirmation';
 
 /**
  * getStaticPaths of /[lang]/shop/[slug]/: the product pages plus checkout (kasse/checkout) and
- * confirmation (bestaetigung/confirmation) per language (D-10). None in prod (AD-23).
+ * confirmation (bestaetigung/confirmation) per language (D-10).
  */
 export function shopSlugPaths(all: readonly Product[] = products) {
   if (!shopEnabled()) return [];

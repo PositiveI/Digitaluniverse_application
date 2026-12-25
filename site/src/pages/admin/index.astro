@@ -1,0 +1,18 @@
+---
+// Admin /admin/ (Story 2.3, AD-21): one static page for every admin path. The CloudFront Function serves
+// /admin/index.html for /admin/orders/<Nr> and /admin/kennzahlen; the script routes in the browser.
+// German only, noindex, no language switch. launchDate (content/shop.json) feeds the metrics (AD-22).
+import AdminShell from '../../components/admin/AdminShell.astro';
+import { adminText } from '../../admin';
+import { launchDate } from '../../shop';
+---
+
+<AdminShell>
+  <div data-admin data-launch-date={launchDate}>
+    <p class="muted" data-admin-nojs>{adminText.noJs}</p>
+  </div>
+</AdminShell>
+
+<script>
+  import '../../scripts/admin/app';
+</script>

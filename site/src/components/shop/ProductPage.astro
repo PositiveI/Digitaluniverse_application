@@ -26,7 +26,7 @@ const soldOut = product.status === 'sold-out';
 const orderable = isOrderable(product);
 ---
 
-<Base lang={lang} title={product.name[lang]} description={product.short[lang]}>
+<Base lang={lang} title={product.name[lang]} description={product.short[lang]} terms>
   <CartLink slot="header-extra" lang={lang} />
   <div class="wrap page" data-product-page={product.slug} data-product-status={product.status}>
     <a class="back" href={shopPath(lang)}>{t.backToShop}</a>

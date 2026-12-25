@@ -1,4 +1,4 @@
-// Data bundled into the Lambda orders-public at synth time (AD-15, AD-20): the catalogue from the
+// Data bundled into the Lambdas orders-public and orders-admin at synth time (AD-15, AD-20): the catalogue from the
 // product files (checked with shared/src/products.ts), the mail templates of content/mail and the Twint
 // QR image content/shop/twint-qr.png. The API never reads the repository at runtime.
 import { createHash } from 'node:crypto';
@@ -11,6 +11,7 @@ import { catalogEntry, validateProductData } from '../../shared/src/products.ts'
 
 export const CONTENT_DIR = fileURLToPath(new URL('../../content', import.meta.url));
 export const API_ENTRY = fileURLToPath(new URL('../../api/src/orders-public.ts', import.meta.url));
+export const ADMIN_ENTRY = fileURLToPath(new URL('../../api/src/orders-admin.ts', import.meta.url));
 export const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const LOCK_FILE = join(PROJECT_ROOT, 'package-lock.json');
 

@@ -4,7 +4,7 @@
 // privacy links and copyright (INV-4). Fonts and logo come from the own domain only.
 import '../styles/global.css';
 import mark from '../assets/du-mark.svg';
-import { alternatePath, languages, pagePath, ui, type Lang } from '../i18n';
+import { alternatePath, languages, pagePath, termsSlugs, ui, type Lang } from '../i18n';
 
 interface Props {
   lang: Lang;
@@ -17,9 +17,12 @@ interface Props {
   calm?: boolean;
   /** Keep the page out of search engines (checkout, confirmation, terms placeholder). */
   noindex?: boolean;
+  /** Shop pages: the footer also links the terms of the page language (INV-4). */
+  terms?: boolean;
 }
 
-const { lang, title, description, bilingual = false, calm = false, noindex = false } = Astro.props;
+const { lang, title, description, bilingual = false, calm = false, noindex = false, terms = false } = Astro.props;
+const termsLabel: Record<Lang, string> = { de: 'AGB', en: 'Terms' };
 const path = Astro.url.pathname;
 const blocks: Lang[] = bilingual ? ['de', 'en'] : [lang];
 const switchHref = (l: Lang) => (bilingual ? pagePath(l === 'de' ? 'en' : 'de', 'home') : alternatePath(path));
@@ -89,6 +92,7 @@ const year = new Date().getFullYear();
             <nav aria-label={ui[l].footerLabel}>
               <a href={pagePath(l, 'imprint')}>{ui[l].imprint}</a>
               <a href={pagePath(l, 'privacy')}>{ui[l].privacy}</a>
+              {terms && <a href={`/${l}/${termsSlugs[l]}/`} data-terms-link>{termsLabel[l]}</a>}
             </nav>
             <p class="copyright">© {year} Digital Universe</p>
           </div>

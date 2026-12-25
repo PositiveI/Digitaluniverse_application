@@ -1,7 +1,7 @@
 // Mail templates content/mail/*.json (E04-REQ-22/23/55, mockup mails.html) and the SES request
 // (From and Reply-To info@digitaluniverse.ch, QR inline as cid:twint-qr).
 import { describe, expect, it } from 'vitest';
-import { escapeHtml, orderedMail, renderTemplate, validateTemplates } from '../src/mail-render.ts';
+import { escapeHtml, orderedMail, renderTemplate, statusMail, STATUS_TEMPLATES, trackingUrl, validateTemplates } from '../src/mail-render.ts';
 import type { OrderRecord } from '../src/orders.ts';
 import { sendEmailInput, sesMailer } from '../src/ses-mailer.ts';
 import { realTemplates } from './helpers.ts';
@@ -49,7 +49,9 @@ describe('renderTemplate', () => {
 
 describe('templates in content/mail', () => {
   it('are complete and valid', () => {
-    expect(Object.keys(realTemplates()).sort()).toEqual(['operator-new-order.de', 'ordered.de', 'ordered.en']);
+    expect(Object.keys(realTemplates()).sort()).toEqual(
+      ['cancelled', 'ordered', 'paid', 'production', 'shipped'].flatMap((n) => [`${n}.de`, `${n}.en`]).concat('operator-new-order.de').sort(),
+    );
   });
 
   it('validateTemplates refuses a missing template, an empty part or an unknown key', () => {
@@ -80,6 +82,84 @@ describe('templates in content/mail', () => {
     expect(mail.html).toContain('https://www.digitaluniverse.ch/de/agb/');
     expect(mail.html).not.toMatch(/\{[A-Za-z]+\}/);
     expect(mail.text).not.toMatch(/\{[A-Za-z]+\}/);
+  });
+});
+
+describe('status mails (E04-REQ-29, -40, -47, INV-3, mails.html)', () => {
+  const paidAt = '2027-01-08T09:10:00.000Z';
+  const done = record({
+    status: 'shipped',
+    timestamps: { ordered: '2027-01-01T13:32:00.000Z', paid: paidAt, production: '2027-01-09T08:00:00.000Z', shipped: '2027-01-10T08:00:00.000Z' },
+  });
+  const site = 'https://www.digitaluniverse.ch';
+
+  it.each(['de', 'en'] as const)('every status mail in %s is light, has text and html, footer links and no open placeholder', (lang) => {
+    for (const template of STATUS_TEMPLATES) {
+      const mail = statusMail({ ...done, lang }, template, realTemplates(), site);
+      expect(mail.html).toContain(`<html lang="${lang}"`);
+      expect(mail.html).toContain('background:#F7F7FC');
+      expect(mail.html).toContain('<meta name="color-scheme" content="light">');
+      expect(mail.html).toContain(`${site}/${lang === 'de' ? 'de/agb' : 'en/terms'}/`);
+      expect(mail.html).toContain(`${site}/${lang === 'de' ? 'de/impressum' : 'en/imprint'}/`);
+      expect(mail.html).toContain(`${site}/${lang === 'de' ? 'de/datenschutz' : 'en/privacy'}/`);
+      expect(mail.text).toContain('DU-2026-0007');
+      expect(mail.text.length).toBeGreaterThan(100);
+      for (const part of [mail.subject, mail.text, mail.html]) expect(part, template).not.toMatch(/{[A-Za-z]+}/);
+      expect(mail.html).toContain('Anna &lt;b&gt;Muster&lt;/b&gt;');
+      expect(mail.html).not.toContain('<b>Muster</b>');
+    }
+  });
+
+  it('subjects after EXPERIENCE «Mail Layouts»', () => {
+    const subjects = (lang: 'de' | 'en') => STATUS_TEMPLATES.map((t) => statusMail({ ...done, lang }, t, realTemplates(), site).subject);
+    expect(subjects('de')).toEqual([
+      'Bestellung DU-2026-0007: Zahlung erhalten',
+      'Bestellung DU-2026-0007: in Produktion',
+      'Bestellung DU-2026-0007: versendet',
+      'Bestellung DU-2026-0007: storniert',
+    ]);
+    expect(subjects('en')).toEqual([
+      'Order DU-2026-0007: payment received',
+      'Order DU-2026-0007: in production',
+      'Order DU-2026-0007: shipped',
+      'Order DU-2026-0007: cancelled',
+    ]);
+  });
+
+  it('«paid» names the shipping date = payment + 7 calendar days in Zurich, as weekday and date', () => {
+    expect(statusMail(done, 'paid', realTemplates(), site).text).toContain('spätestens am Freitag, 15. Januar 2027 auf die Post');
+    expect(statusMail({ ...done, lang: 'en' }, 'paid', realTemplates(), site).text).toContain('by Friday, 15 January 2027 at the latest');
+    // Across the change to summer time the wall-clock date stays 7 days later.
+    const march = statusMail({ ...done, timestamps: { ...done.timestamps, paid: '2027-03-24T23:30:00.000Z' } }, 'paid', realTemplates(), site);
+    expect(march.text).toContain('Donnerstag, 1. April 2027');
+  });
+
+  it('«shipped» with tracking number: number and button «Sendung verfolgen»; without: «1 bis 3 Werktagen»', () => {
+    const withNumber = statusMail({ ...done, trackingNumber: '99.00.1&<2>' }, 'shipped', realTemplates(), site);
+    expect(withNumber.text).toContain('Sendungsnummer: 99.00.1&<2>');
+    expect(withNumber.text).toContain(`Sendung verfolgen: ${trackingUrl('99.00.1&<2>')}`);
+    expect(withNumber.html).toContain('99.00.1&amp;&lt;2&gt;');
+    expect(withNumber.html).toContain(`href="${trackingUrl('99.00.1&<2>')}"`);
+    expect(trackingUrl('99.00.1&<2>')).toBe('https://service.post.ch/ekp-web/ui/entry/search/99.00.1%26%3C2%3E');
+    const without = statusMail(done, 'shipped', realTemplates(), site);
+    expect(without.text).toContain('Es kommt in der Regel in 1 bis 3 Werktagen an.');
+    expect(without.html).not.toContain('Sendung verfolgen');
+    expect(statusMail({ ...done, lang: 'en' }, 'shipped', realTemplates(), site).text).toContain('It usually arrives within 1 to 3 working days.');
+  });
+
+  it('E04-REQ-40: «cancelled» names the reason, asks to reply when already paid and links the shop', () => {
+    const de = statusMail({ ...done, status: 'cancelled' }, 'cancelled', realTemplates(), site);
+    expect(de.text).toContain('vom 1. Januar 2027 ist innert 14 Tagen keine Zahlung angekommen');
+    expect(de.text).toContain('Hast du schon bezahlt? Dann antworte auf diese Mail');
+    expect(de.html).toContain(`href="${site}/de/shop/"`);
+    const en = statusMail({ ...done, status: 'cancelled', lang: 'en' }, 'cancelled', realTemplates(), site);
+    expect(en.text).toContain('no payment arrived within 14 days');
+    expect(en.html).toContain(`href="${site}/en/shop/"`);
+  });
+
+  it('the status track marks the steps done up to the status; «cancelled» has no track', () => {
+    expect(statusMail(done, 'production', realTemplates(), site).text).toContain('[x] Bestellt   [x] Bezahlt   [x] In Produktion   [ ] Versendet');
+    expect(statusMail(done, 'cancelled', realTemplates(), site).text).not.toContain('[x]');
   });
 });
 

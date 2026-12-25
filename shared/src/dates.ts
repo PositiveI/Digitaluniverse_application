@@ -27,18 +27,66 @@ function zurichWallMs(ms: number): number {
 }
 
 /**
- * End of the payment term: the same wall-clock time in Europe/Zurich 14 calendar days after the order,
- * so the date shown stays right when the 14 days cross a daylight-saving change.
+ * The same wall-clock time in Europe/Zurich n calendar days later, so a date shown to people stays right
+ * when the days cross a daylight-saving change (payment term +14, shipping deadline +7).
  */
-export function paymentDeadline(orderedAt: string | Date): Date {
-  const ordered = new Date(orderedAt).getTime();
-  const wall = new Date(zurichWallMs(ordered));
-  wall.setUTCDate(wall.getUTCDate() + PAYMENT_DAYS);
+export function addZurichDays(date: string | Date, days: number): Date {
+  const start = new Date(date).getTime();
+  const wall = new Date(zurichWallMs(start));
+  wall.setUTCDate(wall.getUTCDate() + days);
   const target = wall.getTime();
   // Zurich wall time -> UTC: subtract the offset, then correct once with the offset at the result.
-  let utc = target - (zurichWallMs(ordered) - ordered);
+  let utc = target - (zurichWallMs(start) - start);
   utc = target - (zurichWallMs(utc) - utc);
   return new Date(utc);
+}
+
+/** End of the payment term: 14 calendar days after the order in Europe/Zurich (D-9). */
+export function paymentDeadline(orderedAt: string | Date): Date {
+  return addZurichDays(orderedAt, PAYMENT_DAYS);
+}
+
+/** Shipping promise in days from the payment (INV-2, mail «paid», admin deadline line). */
+export const SHIPPING_DAYS = 7;
+
+/** Latest shipping date: 7 calendar days after the payment in Europe/Zurich (mail «paid», E04-REQ-29). */
+export function shippingDeadline(paidAt: string | Date): Date {
+  return addZurichDays(paidAt, SHIPPING_DAYS);
+}
+
+/** Calendar date in Europe/Zurich as YYYY-MM-DD. */
+export function zurichDate(date: string | Date): string {
+  return new Date(zurichWallMs(new Date(date).getTime())).toISOString().slice(0, 10);
+}
+
+/** Calendar month in Europe/Zurich as YYYY-MM (metrics, AD-22). */
+export function zurichMonth(date: string | Date): string {
+  return zurichDate(date).slice(0, 7);
+}
+
+/** Whole calendar days from the date of a to the date of b, both in Europe/Zurich (b later = positive). */
+export function zurichDayDiff(a: string | Date, b: string | Date): number {
+  return Math.round((Date.parse(zurichDate(b)) - Date.parse(zurichDate(a))) / 86_400_000);
+}
+
+const WEEKDAYS_DE = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+
+/** Short date for the admin (German only, AD-21) in Europe/Zurich: «15.01.». */
+export function formatDayMonth(date: string | Date): string {
+  const [, month, day] = zurichDate(date).split('-');
+  return `${day}.${month}.`;
+}
+
+/** «Fr 15.01.» in Europe/Zurich. */
+export function formatWeekdayDayMonth(date: string | Date): string {
+  const wall = new Date(zurichWallMs(new Date(date).getTime()));
+  return `${WEEKDAYS_DE[wall.getUTCDay()]} ${formatDayMonth(date)}`;
+}
+
+/** «01.01. 14:32» in Europe/Zurich (status track and mail log of the admin). */
+export function formatDateTime(date: string | Date): string {
+  const wall = new Date(zurichWallMs(new Date(date).getTime())).toISOString();
+  return `${formatDayMonth(date)} ${wall.slice(11, 16)}`;
 }
 
 /** Long date in Europe/Zurich: DE «Freitag, 8. Januar 2027», EN «Friday, 8 January 2027». */

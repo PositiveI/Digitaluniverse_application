@@ -1,0 +1,192 @@
+// Admin /admin/ (Story 2.3, AD-21): one static page, routing in the browser (/admin/, /admin/orders/<Nr>,
+// /admin/kennzahlen). Reads /admin/config.json (from the deploy), logs in with Cognito (PKCE), loads the
+// orders from /api/admin/orders and renders the views. 401 → login and back to the requested path;
+// 409/422 on a status change → hint and reload (E04-REQ-28).
+import { adminText, normalizeTracking, parseRoute, safeReturnPath, statusErrorMessage, type AdminOrder, type Route, type StepAction, type Tab } from '../../admin';
+import { finishLogin, logout, parseConfig, startLogin, storedToken, type AdminConfig } from './auth';
+import { listOrders, resendMail, setStatus, Unauthorized, updateFlags } from './api';
+import { detailView, el, listView, loadingView, loginView, messageView, metricsPage, nav, notice } from './views';
+
+interface State {
+  config: AdminConfig;
+  launchDate: string;
+  orders?: AdminOrder[];
+  tab: Tab;
+  flash?: { kind: 'error' | 'neutral'; text: string };
+}
+
+const root = document.querySelector<HTMLElement>('[data-admin]');
+const navSlot = document.querySelector<HTMLElement>('[data-admin-nav]');
+
+function show(view: HTMLElement, route: Route | null): void {
+  root!.replaceChildren(view);
+  const h1 = view.querySelector('h1');
+  if (h1 && route) document.title = `${h1.textContent} – ${adminText.title}`;
+}
+
+async function boot(): Promise<void> {
+  if (!root) return;
+  const launchDate = root.dataset.launchDate ?? '';
+  root.replaceChildren(loadingView());
+  let config: AdminConfig | undefined;
+  try {
+    const response = await fetch('/admin/config.json', { cache: 'no-store' });
+    config = response.ok ? parseConfig(await response.json()) : undefined;
+  } catch {
+    config = undefined;
+  }
+  if (!config) {
+    show(messageView(adminText.configMissing, adminText.configMissingText), null);
+    return;
+  }
+  const state: State = { config, launchDate, tab: 'todo' };
+
+  const params = new URLSearchParams(location.search);
+  if (params.has('code') || params.has('error')) {
+    const next = params.has('code') ? await finishLogin(config, params).catch(() => undefined) : undefined;
+    if (!next) {
+      history.replaceState(null, '', '/admin/');
+      showLogin(state, true);
+      return;
+    }
+    history.replaceState(null, '', safeReturnPath(next));
+  }
+
+  window.addEventListener('popstate', () => void render(state));
+  await render(state);
+}
+
+function currentPath(): string {
+  return location.pathname + location.search;
+}
+
+function showLogin(state: State, failed = false): void {
+  navSlot?.replaceChildren();
+  const returnTo = safeReturnPath(currentPath());
+  show(loginView(() => void startLogin(state.config, returnTo), failed), null);
+}
+
+function navigate(state: State, path: string): void {
+  history.pushState(null, '', path);
+  state.flash = undefined;
+  void render(state);
+  window.scrollTo(0, 0);
+}
+
+async function load(state: State, token: string): Promise<boolean> {
+  const result = await listOrders(token);
+  if (!result.ok) {
+    const reload = el('button', { type: 'button', class: 'btn btn-secondary', onclick: () => void render(state, true) }, adminText.reload);
+    show(el('section', {}, el('h1', {}, adminText.listTitle), notice('error', adminText.loadError, undefined, el('br'), reload)), null);
+    return false;
+  }
+  state.orders = result.data.orders;
+  return true;
+}
+
+async function render(state: State, reload = false): Promise<void> {
+  const token = storedToken();
+  if (!token) {
+    showLogin(state);
+    return;
+  }
+  const route = parseRoute(location.pathname);
+  navSlot?.replaceChildren(
+    nav(route.view === 'metrics' ? 'metrics' : route.view === 'notfound' ? null : 'orders', (p) => navigate(state, p), () => logout(state.config)),
+  );
+  try {
+    if (!state.orders || reload) {
+      root!.replaceChildren(loadingView());
+      if (!(await load(state, token.accessToken))) return;
+    }
+    const orders = state.orders!;
+    const now = new Date();
+    if (route.view === 'list') {
+      show(
+        listView(orders, state.tab, state.launchDate, now, (p) => navigate(state, p), (tab) => {
+          state.tab = tab;
+          void render(state);
+        }),
+        route,
+      );
+    } else if (route.view === 'metrics') {
+      show(metricsPage(orders, state.launchDate, now), route);
+    } else if (route.view === 'order') {
+      const order = orders.find((o) => o.orderNumber === route.orderNumber);
+      if (!order) {
+        show(messageView(route.orderNumber, adminText.notFound), route);
+        return;
+      }
+      show(detailView(order, now, detailHandlers(state, order, token.accessToken), state.flash), route);
+      state.flash = undefined;
+    } else {
+      show(messageView(adminText.pageNotFound), route);
+    }
+  } catch (error) {
+    if (error instanceof Unauthorized) {
+      showLogin(state);
+      return;
+    }
+    throw error;
+  }
+}
+
+function replaceOrder(state: State, order: AdminOrder): void {
+  state.orders = (state.orders ?? []).map((o) => (o.orderNumber === order.orderNumber ? order : o));
+}
+
+function detailHandlers(state: State, order: AdminOrder, token: string) {
+  const guard = async (work: () => Promise<void>) => {
+    try {
+      await work();
+    } catch (error) {
+      if (error instanceof Unauthorized) showLogin(state);
+      else {
+        state.flash = { kind: 'error', text: adminText.saveFailed };
+        await render(state);
+      }
+    }
+  };
+  return {
+    navigate: (p: string) => navigate(state, p),
+    normalizeTracking,
+    copy(text: string, status: HTMLElement) {
+      void navigator.clipboard?.writeText(text).then(() => {
+        status.textContent = adminText.copied;
+        setTimeout(() => (status.textContent = ''), 2000);
+      });
+    },
+    setStatus: (action: StepAction, trackingNumber?: string) =>
+      guard(async () => {
+        const result = await setStatus(token, order.orderNumber, order.status, action.to, trackingNumber);
+        if (result.ok) {
+          replaceOrder(state, result.data.order);
+          await render(state);
+          return;
+        }
+        const failure = statusErrorMessage(result.status);
+        state.flash = { kind: 'error', text: failure.message };
+        await render(state, failure.reload);
+      }),
+    setFlag: (flag: 'knownPerson' | 'isTest', value: boolean) =>
+      guard(async () => {
+        const result = await updateFlags(token, order.orderNumber, { [flag]: value });
+        if (result.ok) replaceOrder(state, result.data.order);
+        else state.flash = { kind: 'error', text: adminText.saveFailed };
+        await render(state, !result.ok);
+      }),
+    resend: () =>
+      guard(async () => {
+        const result = await resendMail(token, order.orderNumber);
+        if (result.ok) {
+          replaceOrder(state, { ...order, mailLog: [...order.mailLog, result.data.mailLogEntry] });
+          state.flash = result.data.mailLogEntry.ok ? { kind: 'neutral', text: adminText.resent } : { kind: 'error', text: adminText.resendFailed };
+        } else {
+          state.flash = { kind: 'error', text: adminText.saveFailed };
+        }
+        await render(state);
+      }),
+  };
+}
+
+void boot();

@@ -38,7 +38,7 @@ const fields = [
 ] as const;
 ---
 
-<Base lang={lang} title={t.checkoutTitle} description={t.checkoutDescription} noindex>
+<Base lang={lang} title={t.checkoutTitle} description={t.checkoutDescription} noindex terms>
   <CartLink slot="header-extra" lang={lang} current />
   <div class="wrap page" data-checkout data-lang={lang} data-listed={listed}>
     <script is:inline type="application/json" data-checkout-products set:html={data} />

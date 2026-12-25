@@ -89,6 +89,37 @@ import { operator } from '../../imprint';
       FADP (revDSG)".
     </p>
 
+    <h2 id="orders">Orders in the shop</h2>
+    <p>
+      Anyone who orders in the shop provides their name, e-mail address and a delivery address in Switzerland.
+      The order also stores the parts ordered, the total, the language of the order, the time of each status
+      (ordered, paid, in production, shipped, cancelled), a Swiss Post tracking number if there is one, and a log
+      of the e-mails sent.
+    </p>
+    <p>
+      The only purpose is handling the order: checking the payment, printing the part, shipping the parcel,
+      reporting its progress by e-mail and answering questions or returns. The orders also feed figures that do
+      not relate to individual people, for example how many orders are paid per month. There is no customer
+      account, no profile and no advertising.
+    </p>
+    <p>
+      Orders are stored in a database at AWS in Frankfurt am Main, Germany (region eu-central-1). The order e-mails
+      are sent by Amazon Simple Email Service (SES), also in Frankfurt. Only the operator has access, through an
+      admin area protected by a password and a second factor.
+    </p>
+    <p>
+      Recipients of the data are AWS as processor for the database and the e-mails, and Swiss Post, which receives
+      the name and delivery address to deliver the parcel. Payment with Twint runs in your own Twint app; the
+      website receives no payment data.
+    </p>
+    <p>
+      Orders and their e-mails are kept for 10 years, because Swiss law requires accounting records to be kept
+      that long. After that I delete them by hand.
+    </p>
+    <p>
+      PLATZHALTER: Entwurf, vom Betreiber zu prüfen und freizugeben. Aufbewahrung 10 Jahre rechtlich prüfen, D-3.
+    </p>
+
     <h2>Cookie "lang"</h2>
     <p>
       The website sets exactly one cookie: <code>lang</code>. It is only created when someone changes the language
@@ -129,7 +160,7 @@ import { operator } from '../../imprint';
     <h2>Disclosure</h2>
     <p>
       Data is not sold and not passed on to third parties. The exceptions are AWS as processor for the hosting,
-      Hoststar as processor for the e-mail mailbox, and legal obligations.
+      Hoststar as processor for the e-mail mailbox, Swiss Post for delivering orders (see "Orders in the shop"), and legal obligations.
     </p>
 
     <h2>Your rights under the FADP (revDSG)</h2>
@@ -152,7 +183,7 @@ import { operator } from '../../imprint';
 
     <h2>Changes</h2>
     <p>
-      When new features are added, such as a shop or an enquiry form, this policy will be updated. The version
+      When new features are added, such as an enquiry form, this policy will be updated. The version
       published here applies.
     </p>
     <p class="label">Last updated: December 2026</p>

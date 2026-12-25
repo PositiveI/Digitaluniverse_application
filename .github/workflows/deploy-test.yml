@@ -35,8 +35,8 @@ jobs:
 
       - run: npm run typecheck
 
-      # E04 Decision prod: builds the prod variant (DU_STAGE=prod, no shop) and runs all suites on it,
-      # so a broken prod gate shows up on every push and not only on a release tag.
+      # E04: builds the prod variant (DU_STAGE=prod, with the shop since Story 2.3) and runs all suites on it,
+      # so a broken prod build shows up on every push and not only on a release tag.
       - name: npm test (prod build)
         run: npm test
         env:

@@ -25,6 +25,27 @@ describe('validateProductData', () => {
   });
 });
 
+describe('image flag rendering (Story 2.3, release gate)', () => {
+  const image = (extra: Record<string, unknown>) => ({ ...real, images: [{ ...real.images[0], ...extra }] });
+
+  it('keeps rendering: true and leaves it out otherwise', () => {
+    expect(validateProductData('sup-board-lock', image({ rendering: true })).images[0].rendering).toBe(true);
+    const { rendering: _, ...plain } = real.images[0];
+    expect(validateProductData('sup-board-lock', { ...real, images: [plain] }).images[0]).not.toHaveProperty('rendering');
+  });
+
+  it.each([false, 'yes', 1])('rejects rendering: %j', (value) => {
+    expect(() => validateProductData('sup-board-lock', image({ rendering: value }))).toThrow(/rendering must be true/);
+  });
+
+  it('images in content/products carry rendering: true or leave it out (the release gate blocks renderings)', () => {
+    for (const slug of ['action-cam-hardcase', 'ebike-chain-butler', 'sup-board-lock', 'windsurf-nose-guard']) {
+      const data = JSON.parse(readFileSync(new URL(`../../content/products/${slug}.json`, import.meta.url), 'utf8'));
+      for (const img of validateProductData(slug, data).images) expect([true, undefined], `${slug} ${img.file}`).toContain(img.rendering);
+    }
+  });
+});
+
 describe('isOrderable (AD-15)', () => {
   it('only visible with a price', () => {
     expect(isOrderable({ status: 'visible', price: 3900 })).toBe(true);

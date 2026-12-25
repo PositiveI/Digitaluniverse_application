@@ -1,16 +1,17 @@
-// E01-REQ-13, E03-REQ-14/17: the release gate finds PLATZHALTER in any text file of the build and
-// names the files, including the consulting microsite while its facts or the portrait are missing,
-// and the shop pages while the shop is built (not on prod until Story 2.3) and its content has placeholders.
+// E01-REQ-13, E03-REQ-14/17, Story 2.3 «Release-Sperre»: the release gate finds PLATZHALTER in any text
+// file of the build (and in PNG files byte-wise), visible products without price and listed products with
+// a 3D rendering, and names every file. The shop is built on every stage, so its blockers count for www.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { filesWithPlaceholder } from '../scripts/check-release.mjs';
+import { filesWithPlaceholder, releaseBlockers } from '../scripts/check-release.mjs';
+import { formatBlocker, productBlockers } from '../../shared/src/release-check.ts';
 import { consulting, portraitPending, references } from '../src/consulting';
 import { operator } from '../src/imprint';
-import { products, shopEnabled, shopSettings } from '../src/shop';
+import { products } from '../src/shop';
 
 const hasMarker = (value: unknown) => JSON.stringify(value).includes('PLATZHALTER');
 
@@ -22,6 +23,19 @@ function site(files: Record<string, string>): string {
   }
   return dir;
 }
+
+const product = (slug: string, fields: Record<string, unknown>) =>
+  JSON.stringify({
+    slug,
+    order: 1,
+    status: 'visible',
+    price: 3900,
+    name: { de: 'Teil', en: 'Part' },
+    short: { de: 'Kurz', en: 'Short' },
+    description: { de: ['Absatz'], en: ['Paragraph'] },
+    images: [{ file: `${slug}.png`, alt: { de: 'Bild', en: 'Image' } }],
+    ...fields,
+  });
 
 describe('check:release', () => {
   it('finds no placeholder in a clean build', () => {
@@ -48,10 +62,34 @@ describe('check:release', () => {
     expect(png.includes('PLATZHALTER', 0, 'latin1')).toBe(true);
   });
 
-  it('blocks the release while the operator data or the consulting microsite has placeholders', () => {
+  it('Story 2.3: blocks a visible product without price and a listed product with a rendering, not a hidden one', () => {
+    const image = (file: string) => [{ file, rendering: true, alt: { de: 'Bild', en: 'Image' } }];
+    const content = site({
+      'products/a-ok.json': product('a-ok', {}),
+      'products/b-no-price.json': product('b-no-price', { price: null }),
+      'products/c-rendering.json': product('c-rendering', { images: image('c.png') }),
+      'products/d-hidden.json': product('d-hidden', { status: 'hidden', price: null, images: image('d.png') }),
+      'products/e-sold-out.json': product('e-sold-out', { status: 'sold-out', price: null }),
+    });
+    expect(productBlockers(content).map((b) => formatBlocker(b))).toEqual([
+      'content/products/b-no-price.json: price is null (visible product without price)',
+      'content/products/c-rendering.json: image c.png is a 3D rendering (rendering: true), deliver a photo or approve it',
+    ]);
+  });
+
+  it('Story 2.3: releaseBlockers combines build and content; a missing build blocks', () => {
+    const dist = site({ 'de/agb/index.html': '<p>PLATZHALTER: Entwurf</p>' });
+    const content = site({ 'products/b.json': product('b', { price: null }) });
+    expect(releaseBlockers(dist, content).map((b) => formatBlocker(b))).toEqual([
+      'site/dist/de/agb/index.html: contains PLATZHALTER',
+      'content/products/b.json: price is null (visible product without price)',
+    ]);
+    expect(formatBlocker(releaseBlockers(join(dist, 'missing'), content)[0])).toMatch(/^site\/dist: the site build is missing/);
+  });
+
+  it('blocks the release while a blocker is left and names every one (prices, renderings, QR, terms, privacy, imprint)', () => {
     const operatorPending = Object.values(operator).some((v) => typeof v === 'string' && v.includes('PLATZHALTER'));
     const consultingPending = portraitPending || hasMarker(consulting) || hasMarker(references);
-    const shopPending = shopEnabled() && (hasMarker(products) || hasMarker(shopSettings));
     const result = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/check-release.mjs', import.meta.url))], {
       encoding: 'utf8',
     });
@@ -63,26 +101,14 @@ describe('check:release', () => {
       expect(result.stderr).toContain('site/dist/de/enterprise-architektur/index.html');
       expect(result.stderr).toContain('site/dist/en/enterprise-architecture/index.html');
     }
-    if (shopPending) {
-      expect(result.stderr).toContain('site/dist/de/shop/');
-      expect(result.stderr).toContain('site/dist/en/shop/');
-    } else {
-      expect(result.stderr).not.toContain('site/dist/de/shop/');
-      expect(result.stderr).not.toContain('site/dist/en/shop/');
-    }
-    if (shopEnabled()) {
-      // Story 2.2: Twint QR and AGB placeholders are built with the shop and block www.
-      expect(result.stderr).toContain('site/dist/shop/twint-qr.png');
-      expect(result.stderr).toContain('site/dist/de/agb/index.html');
-      expect(result.stderr).toContain('site/dist/en/terms/index.html');
-    } else {
-      expect(result.stderr).not.toContain('site/dist/shop/twint-qr.png');
-    }
-    if (operatorPending || consultingPending || shopPending || shopEnabled()) {
-      expect(result.status).toBe(1);
-    } else {
-      expect(result.status, result.stderr).toBe(0);
-    }
+    // Every blocker that is still present (prices, renderings, QR, terms and privacy release marks, …) is
+    // named; once the operator has cleared them all, the gate passes (exit 0).
+    const dist = fileURLToPath(new URL('../dist', import.meta.url));
+    const content = fileURLToPath(new URL('../../content', import.meta.url));
+    const expected = releaseBlockers(dist, content).map((b) => formatBlocker(b));
+    if (products.some((p) => p.status === 'visible' && p.price === null)) expect(expected.join('\n')).toContain('price is null');
+    for (const line of expected) expect(result.stderr).toContain(line);
+    expect(result.status, result.stderr).toBe(expected.length > 0 ? 1 : 0);
   });
 
   it('E03-REQ-17: the portrait stand-in is marked PLATZHALTER while the portrait is pending', () => {

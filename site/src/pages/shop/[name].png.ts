@@ -1,7 +1,7 @@
 // Twint QR image under the fixed path /shop/twint-qr.png (E04-REQ-20, E04-REQ-53): shown on the
 // confirmation and offered for download from the own domain. The file is content/shop/twint-qr.png,
 // delivered by the operator (OQ-2); until then it is a placeholder marked PLATZHALTER (release gate).
-// Built with the shop only, never on prod (AD-23).
+// Built on every stage; the release gate keeps www closed while the QR is a placeholder.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { APIRoute } from 'astro';

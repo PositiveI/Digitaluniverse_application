@@ -5,6 +5,7 @@ import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import { fileURLToPath } from 'node:url';
+import type { AdminConfig } from './api-stage.ts';
 import { WindsportsStatsJob, type WindsportsRawSource } from './windsports-stats.ts';
 
 export const LANG_REDIRECT_FUNCTION_FILE = fileURLToPath(new URL('../functions/lang-redirect.js', import.meta.url));
@@ -33,6 +34,11 @@ export interface WebStageProps {
    * uncached, with every viewer header except Host.
    */
   readonly apiDomainName?: string;
+  /**
+   * Values of the admin page (user pool, client, login domain), written as /admin/config.json next to the
+   * site (AD-21). Without it the page shows «Konfiguration fehlt».
+   */
+  readonly adminConfig?: AdminConfig;
   /** Raw data of the Windsports app, read by the usage-figures job only (AD-24). */
   readonly windsportsRaw: WindsportsRawSource;
   /** Address of the alarm e-mails of the usage-figures job (AD-30). */
@@ -147,6 +153,24 @@ export class WebStage {
         },
         ...(props.apiDomainName
           ? {
+              // AD-21, E04-REQ-25: the admin routes before /api/*. A GET forwards the Authorization header
+              // only when it is part of the cache key; the API answers no-store, so nothing is cached.
+              '/api/admin/*': {
+                origin: new origins.HttpOrigin(props.apiDomainName, { protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY }),
+                viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
+                allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+                cachePolicy: new cloudfront.CachePolicy(this.webStack, 'AdminApiCachePolicy', {
+                  cachePolicyName: `du-${stage}-admin-api`,
+                  comment: 'Admin API: Authorization in the cache key so it reaches the origin; answers are no-store',
+                  defaultTtl: Duration.seconds(0),
+                  minTtl: Duration.seconds(0),
+                  maxTtl: Duration.seconds(1),
+                  headerBehavior: cloudfront.CacheHeaderBehavior.allowList('Authorization'),
+                  queryStringBehavior: cloudfront.CacheQueryStringBehavior.none(),
+                  cookieBehavior: cloudfront.CacheCookieBehavior.none(),
+                }),
+                originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+              },
               '/api/*': {
                 origin: new origins.HttpOrigin(props.apiDomainName, { protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY }),
                 viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
@@ -166,7 +190,10 @@ export class WebStage {
     });
 
     new s3deploy.BucketDeployment(this.webStack, 'DeploySite', {
-      sources: [s3deploy.Source.asset(siteDir)],
+      sources: [
+        s3deploy.Source.asset(siteDir),
+        ...(props.adminConfig ? [s3deploy.Source.jsonData('admin/config.json', props.adminConfig)] : []),
+      ],
       destinationBucket: siteBucket,
       distribution: this.distribution,
       distributionPaths: ['/*'],

@@ -730,7 +730,7 @@ Resources:
           - Fn::If:
               - HasTrustedAccounts
               - Ref: AWS::NoValue
-              - - Fn::Sub: arn:${AWS::Partition}:iam::aws:policy/AdministratorAccess
+              - - Ref: CloudFormationExecutionPolicy
       RoleName:
         Fn::Sub: cdk-${Qualifier}-cfn-exec-role-${AWS::AccountId}-${AWS::Region}
       PermissionsBoundary:
@@ -738,6 +738,309 @@ Resources:
           - PermissionsBoundarySet
           - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${InputPermissionsBoundary}
           - Ref: AWS::NoValue
+  # E04-REQ-38: what CloudFormation may do for the du-* stacks. Replaces AdministratorAccess when no
+  # --cloudformation-execution-policies are given. Generated names (roles, functions, buckets) start
+  # with the stack name, i.e. "du-". Extend the matching statement when a stack gets a new resource type;
+  # infra/test/exec-policy.test.ts fails until then.
+  CloudFormationExecutionPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName:
+        Fn::Sub: du-cdk-cfn-exec-${AWS::Region}
+      Description: CloudFormation execution policy of the du-* stacks (E04-REQ-38)
+      Path: /
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: CloudFormationOutputs
+            Effect: Allow
+            Action:
+              - cloudformation:DescribeStacks
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/du-*/*
+          - Sid: BootstrapVersion
+            Effect: Allow
+            Action:
+              - ssm:GetParameter
+              - ssm:GetParameters
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/cdk-bootstrap/${Qualifier}/version
+          - Sid: AssetsRead
+            Effect: Allow
+            Action:
+              - s3:GetObject
+              - s3:GetObjectVersion
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::cdk-${Qualifier}-assets-${AWS::AccountId}-${AWS::Region}/*
+          - Sid: AssetsDecrypt
+            Effect: Allow
+            Action:
+              - kms:Decrypt
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+            Condition:
+              StringEquals:
+                kms:ViaService:
+                  Fn::Sub: s3.${AWS::Region}.amazonaws.com
+          - Sid: S3Buckets
+            Effect: Allow
+            Action:
+              - s3:CreateBucket
+              - s3:DeleteBucket
+              - s3:DeleteBucketPolicy
+              - s3:GetBucket*
+              - s3:GetEncryptionConfiguration
+              - s3:GetLifecycleConfiguration
+              - s3:ListBucket
+              - s3:PutBucketAcl
+              - s3:PutBucketOwnershipControls
+              - s3:PutBucketPolicy
+              - s3:PutBucketPublicAccessBlock
+              - s3:PutBucketTagging
+              - s3:PutBucketVersioning
+              - s3:PutEncryptionConfiguration
+              - s3:PutLifecycleConfiguration
+            Resource:
+              - Fn::Sub: arn:${AWS::Partition}:s3:::du-*
+          - Sid: CloudFront
+            Effect: Allow
+            Action:
+              - cloudfront:CreateCachePolicy
+              - cloudfront:CreateDistribution
+              - cloudfront:CreateDistributionWithTags
+              - cloudfront:CreateFunction
+              - cloudfront:CreateInvalidation
+              - cloudfront:CreateOriginAccessControl
+              - cloudfront:DeleteCachePolicy
+              - cloudfront:DeleteDistribution
+              - cloudfront:DeleteFunction
+              - cloudfront:DeleteOriginAccessControl
+              - cloudfront:DescribeFunction
+              - cloudfront:GetCachePolicy
+              - cloudfront:GetDistribution
+              - cloudfront:GetDistributionConfig
+              - cloudfront:GetFunction
+              - cloudfront:GetInvalidation
+              - cloudfront:GetOriginAccessControl
+              - cloudfront:ListTagsForResource
+              - cloudfront:PublishFunction
+              - cloudfront:TagResource
+              - cloudfront:UntagResource
+              - cloudfront:UpdateCachePolicy
+              - cloudfront:UpdateDistribution
+              - cloudfront:UpdateFunction
+              - cloudfront:UpdateOriginAccessControl
+            Resource: "*"
+          - Sid: Certificates
+            Effect: Allow
+            Action:
+              - acm:AddTagsToCertificate
+              - acm:DeleteCertificate
+              - acm:DescribeCertificate
+              - acm:GetCertificate
+              - acm:ListTagsForCertificate
+              - acm:RemoveTagsFromCertificate
+              - acm:RequestCertificate
+            Resource: "*"
+          - Sid: LambdaFunctions
+            Effect: Allow
+            Action:
+              - lambda:AddPermission
+              - lambda:CreateFunction
+              - lambda:DeleteFunction
+              - lambda:DeleteFunctionEventInvokeConfig
+              - lambda:Get*
+              - lambda:InvokeFunction
+              - lambda:List*
+              - lambda:PutFunctionEventInvokeConfig
+              - lambda:RemovePermission
+              - lambda:TagResource
+              - lambda:UntagResource
+              - lambda:UpdateFunctionCode
+              - lambda:UpdateFunctionConfiguration
+              - lambda:UpdateFunctionEventInvokeConfig
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:du-*
+          - Sid: LogGroups
+            Effect: Allow
+            Action:
+              - logs:CreateLogGroup
+              - logs:DeleteLogGroup
+              - logs:DeleteRetentionPolicy
+              - logs:DescribeLogGroups
+              - logs:ListTagsForResource
+              - logs:PutRetentionPolicy
+              - logs:TagResource
+              - logs:UntagResource
+            Resource:
+              - Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/du-*
+              - Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group::log-stream:*
+          - Sid: HttpApis
+            Effect: Allow
+            Action:
+              - apigateway:DELETE
+              - apigateway:GET
+              - apigateway:PATCH
+              - apigateway:POST
+              - apigateway:PUT
+              - apigateway:TagResource
+              - apigateway:UntagResource
+            Resource:
+              - Fn::Sub: arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis
+              - Fn::Sub: arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
+              - Fn::Sub: arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*
+          - Sid: DynamoDbTables
+            Effect: Allow
+            Action:
+              - dynamodb:CreateTable
+              - dynamodb:DeleteTable
+              - dynamodb:Describe*
+              - dynamodb:List*
+              - dynamodb:TagResource
+              - dynamodb:UntagResource
+              - dynamodb:UpdateContinuousBackups
+              - dynamodb:UpdateTable
+              - dynamodb:UpdateTimeToLive
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/du-*
+          - Sid: SesIdentity
+            Effect: Allow
+            Action:
+              - ses:CreateEmailIdentity
+              - ses:DeleteEmailIdentity
+              - ses:GetEmailIdentity
+              - ses:PutEmailIdentityConfigurationSetAttributes
+              - ses:PutEmailIdentityDkimAttributes
+              - ses:PutEmailIdentityDkimSigningAttributes
+              - ses:PutEmailIdentityFeedbackAttributes
+              - ses:PutEmailIdentityMailFromAttributes
+              - ses:TagResource
+              - ses:UntagResource
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/digitaluniverse.ch
+          - Sid: CognitoUserPools
+            Effect: Allow
+            Action:
+              - cognito-idp:CreateUserPool
+              - cognito-idp:CreateUserPoolClient
+              - cognito-idp:CreateUserPoolDomain
+              - cognito-idp:DeleteUserPool
+              - cognito-idp:DeleteUserPoolClient
+              - cognito-idp:DeleteUserPoolDomain
+              - cognito-idp:DescribeUserPool
+              - cognito-idp:DescribeUserPoolClient
+              - cognito-idp:DescribeUserPoolDomain
+              - cognito-idp:GetUserPoolMfaConfig
+              - cognito-idp:ListTagsForResource
+              - cognito-idp:SetUserPoolMfaConfig
+              - cognito-idp:TagResource
+              - cognito-idp:UntagResource
+              - cognito-idp:UpdateUserPool
+              - cognito-idp:UpdateUserPoolClient
+              - cognito-idp:UpdateUserPoolDomain
+            Resource: "*"
+          - Sid: CostBudget
+            Effect: Allow
+            Action:
+              - budgets:ModifyBudget
+              - budgets:ViewBudget
+              - budgets:ListTagsForResource
+              - budgets:TagResource
+              - budgets:UntagResource
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:budgets::${AWS::AccountId}:budget/du-*
+          - Sid: IamRoles
+            Effect: Allow
+            Action:
+              - iam:CreateRole
+              - iam:DeleteRole
+              - iam:DeleteRolePolicy
+              - iam:GetRole
+              - iam:GetRolePolicy
+              - iam:ListAttachedRolePolicies
+              - iam:ListRolePolicies
+              - iam:PassRole
+              - iam:PutRolePolicy
+              - iam:TagRole
+              - iam:UntagRole
+              - iam:UpdateAssumeRolePolicy
+              - iam:UpdateRole
+              - iam:UpdateRoleDescription
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/du-*
+          - Sid: IamManagedPolicyAttachments
+            Effect: Allow
+            Action:
+              - iam:AttachRolePolicy
+              - iam:DetachRolePolicy
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/du-*
+            Condition:
+              ArnEquals:
+                iam:PolicyARN:
+                  - Fn::Sub: arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+          - Sid: IamPolicies
+            Effect: Allow
+            Action:
+              - iam:CreatePolicy
+              - iam:CreatePolicyVersion
+              - iam:DeletePolicy
+              - iam:DeletePolicyVersion
+              - iam:GetPolicy
+              - iam:GetPolicyVersion
+              - iam:ListPolicyVersions
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/du-*
+          - Sid: GithubOidcProvider
+            Effect: Allow
+            Action:
+              - iam:AddClientIDToOpenIDConnectProvider
+              - iam:CreateOpenIDConnectProvider
+              - iam:DeleteOpenIDConnectProvider
+              - iam:GetOpenIDConnectProvider
+              - iam:RemoveClientIDFromOpenIDConnectProvider
+              - iam:TagOpenIDConnectProvider
+              - iam:UntagOpenIDConnectProvider
+              - iam:UpdateOpenIDConnectProviderThumbprint
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+          - Sid: Schedules
+            Effect: Allow
+            Action:
+              - scheduler:CreateSchedule
+              - scheduler:DeleteSchedule
+              - scheduler:GetSchedule
+              - scheduler:UpdateSchedule
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/du-*
+          - Sid: AlarmTopics
+            Effect: Allow
+            Action:
+              - sns:CreateTopic
+              - sns:DeleteTopic
+              - sns:GetSubscriptionAttributes
+              - sns:GetTopicAttributes
+              - sns:ListSubscriptionsByTopic
+              - sns:ListTagsForResource
+              - sns:SetSubscriptionAttributes
+              - sns:SetTopicAttributes
+              - sns:Subscribe
+              - sns:TagResource
+              - sns:Unsubscribe
+              - sns:UntagResource
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:du-*
+          - Sid: Alarms
+            Effect: Allow
+            Action:
+              - cloudwatch:DeleteAlarms
+              - cloudwatch:DescribeAlarms
+              - cloudwatch:ListTagsForResource
+              - cloudwatch:PutMetricAlarm
+              - cloudwatch:TagResource
+              - cloudwatch:UntagResource
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:du-*
   CdkBoostrapPermissionsBoundaryPolicy:
     Condition: ShouldCreatePermissionsBoundary
     Type: AWS::IAM::ManagedPolicy

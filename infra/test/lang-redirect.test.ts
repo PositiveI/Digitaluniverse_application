@@ -114,6 +114,36 @@ describe('lang-redirect CloudFront Function', () => {
     expectPassThrough(run('/shop/twint-qr.png'), '/shop/twint-qr.png');
   });
 
+  describe('Story 2.3, AD-21: the admin has no language redirect', () => {
+    it('/admin -> 301 /admin/, keeping the query string', () => {
+      expectRedirect(run('/admin', { acceptLanguage: 'de' }), 301, '/admin/');
+      expectRedirect(run('/admin', { query: { code: 'x', state: 'y' } }), 301, '/admin/?code=x&state=y');
+    });
+
+    it.each(['/admin/', '/admin/orders/DU-2027-0001', '/admin/orders/DU-2027-0001/', '/admin/kennzahlen'])(
+      '%s is served as /admin/index.html without redirect, whatever the language',
+      (uri) => {
+        expectPassThrough(run(uri, { acceptLanguage: 'en-US', lang: 'en' }), '/admin/index.html');
+        expectPassThrough(run(uri, { acceptLanguage: 'de-CH' }), '/admin/index.html');
+      },
+    );
+
+    it('the Cognito callback /admin/?code=…&state=… keeps its query string', () => {
+      const result = run('/admin/', { query: { code: 'abc', state: 'xyz' } }) as CfRequest;
+      expect(result.uri).toBe('/admin/index.html');
+      expect(result.querystring).toEqual({ code: { value: 'abc' }, state: { value: 'xyz' } });
+    });
+
+    it('/admin/index.html and /admin/config.json go to S3 unchanged', () => {
+      expectPassThrough(run('/admin/index.html'), '/admin/index.html');
+      expectPassThrough(run('/admin/config.json'), '/admin/config.json');
+    });
+
+    it('a path that only starts with admin is not the admin', () => {
+      expectRedirect(run('/administration/', { acceptLanguage: 'de' }), 302, '/de/administration/');
+    });
+  });
+
   it('E02-REQ-02: store link /windsports/ with a German browser -> 302 /de/windsports/', () => {
     expectRedirect(run('/windsports/', { acceptLanguage: 'de-CH,de;q=0.9' }), 302, '/de/windsports/');
     expectRedirect(run('/windsports', { acceptLanguage: 'de-CH' }), 302, '/de/windsports/');
