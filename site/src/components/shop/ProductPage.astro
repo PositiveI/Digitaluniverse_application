@@ -1,0 +1,149 @@
+---
+// Product page /{de,en}/shop/<slug>/ (E04-REQ-02..05, E04-REQ-39/43/46, INV-2): back link, images,
+// name, price with shipping and VAT note, delivery promise and «Lieferung nur Schweiz», description.
+// The language switch of Base leads to the same product in the other language (same slug, INV-8).
+import { Image } from 'astro:assets';
+import Base from '../../layouts/Base.astro';
+import Price from './Price.astro';
+import SwissOnly from './SwissOnly.astro';
+import AbsenceNote from './AbsenceNote.astro';
+import { shopPath, shopUi, type Product, type ShopSettings } from '../../shop';
+import type { Lang } from '../../i18n';
+
+interface Props {
+  lang: Lang;
+  product: Product;
+  settings: ShopSettings;
+}
+
+const { lang, product, settings } = Astro.props;
+const t = shopUi[lang];
+---
+
+<Base lang={lang} title={product.name[lang]} description={product.short[lang]}>
+  <div class="wrap page" data-product-page={product.slug} data-product-status={product.status}>
+    <a class="back" href={shopPath(lang)}>{t.backToShop}</a>
+    <AbsenceNote lang={lang} settings={settings} />
+    <div class="columns">
+      <div class="images">
+        {
+          product.images.map((image, i) => (
+            <Image
+              class:list={['photo', { first: i === 0 }]}
+              src={image.image}
+              alt={image.alt[lang]}
+              width={Math.min(i === 0 ? 1200 : 600, image.image.width)}
+            />
+          ))
+        }
+      </div>
+      <div class="info">
+        <span class="label">{t.productLabel}</span>
+        <h1>{product.name[lang]}</h1>
+        {product.status === 'sold-out' && <p class="sold-out label">{t.soldOut}</p>}
+        <Price price={product.price} lang={lang} vatNote={settings.vatNote[lang]} large />
+        <ul class="notes" aria-label={t.notesLabel}>
+          <li data-delivery-promise>
+            <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <circle cx="12" cy="12" r="9"></circle>
+              <path d="M12 7v5l3 2"></path>
+            </svg>
+            <span>{t.delivery}</span>
+          </li>
+          <li><SwissOnly lang={lang} /></li>
+        </ul>
+        <div class="description">
+          {product.description[lang].map((paragraph) => <p>{paragraph}</p>)}
+        </div>
+      </div>
+    </div>
+  </div>
+</Base>
+
+<style>
+  .page {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-6);
+    padding-top: var(--space-8);
+    padding-bottom: var(--section-gap);
+  }
+  .back {
+    align-self: flex-start;
+    font-size: var(--text-small);
+    color: var(--ink-muted);
+    text-decoration: none;
+  }
+  .back:hover {
+    color: var(--ink);
+  }
+  .columns {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--space-8);
+  }
+  .images {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: var(--space-3);
+    align-content: start;
+  }
+  .photo {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 3 / 2;
+    object-fit: contain;
+    border-radius: var(--rounded-md);
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+  }
+  .photo.first {
+    grid-column: 1 / -1;
+  }
+  .info {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    max-width: var(--measure);
+  }
+  h1 {
+    margin: 0;
+  }
+  .sold-out {
+    align-self: flex-start;
+    margin: 0;
+    border: 1px solid var(--outline);
+    border-radius: var(--rounded-full);
+    padding: 2px 10px;
+    color: var(--ink);
+  }
+  .notes {
+    list-style: none;
+    margin: 0;
+    padding: var(--space-4) 0;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .notes li {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .icon {
+    flex: none;
+    stroke: var(--primary-hover);
+  }
+  .description p {
+    color: var(--ink);
+  }
+  @media (min-width: 900px) {
+    .columns {
+      grid-template-columns: 1fr 1fr;
+      gap: var(--space-12);
+    }
+  }
+</style>

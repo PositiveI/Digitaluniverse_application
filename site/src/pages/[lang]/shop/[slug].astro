@@ -1,0 +1,20 @@
+---
+// Product pages /{de,en}/shop/<slug>/ for every visible or sold-out product (E04-REQ-02, E04-REQ-06).
+// Same slug in both languages (INV-8). No page on prod (DU_STAGE=prod) until Story 2.3.
+import ProductPage from '../../../components/shop/ProductPage.astro';
+import { productPaths, shopSettings, type Product } from '../../../shop';
+import type { Lang } from '../../../i18n';
+
+export function getStaticPaths() {
+  return productPaths();
+}
+
+interface Props {
+  product: Product;
+}
+
+const lang = Astro.params.lang as Lang;
+const { product } = Astro.props;
+---
+
+<ProductPage lang={lang} product={product} settings={shopSettings} />

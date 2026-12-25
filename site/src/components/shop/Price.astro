@@ -1,0 +1,48 @@
+---
+// Price with the shipping note and the VAT note from content/shop.json in the page language
+// (E04-REQ-39, E04-REQ-43). Used in catalogue, product page and teaser.
+import { formatPrice, shopUi } from '../../shop';
+import type { Lang } from '../../i18n';
+
+interface Props {
+  price: number | null;
+  lang: Lang;
+  vatNote: string;
+  /** Larger amount on the product page. */
+  large?: boolean;
+}
+
+const { price, lang, vatNote, large = false } = Astro.props;
+---
+
+<span class:list={['price', { large }]} data-price>
+  <span class="amount">{formatPrice(price)}</span>
+  <span class="notes">
+    <span class="shipping">{shopUi[lang].shipping}</span>
+    <span class="vat">{vatNote}</span>
+  </span>
+</span>
+
+<style>
+  .price {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .amount {
+    font: 500 var(--text-label) / 1.4 var(--font-mono);
+    font-size: 16px;
+    letter-spacing: 0.02em;
+    color: var(--ink);
+  }
+  .large .amount {
+    font-size: var(--text-h3);
+  }
+  .notes {
+    display: flex;
+    flex-direction: column;
+    font-size: var(--text-small);
+    line-height: 1.5;
+    color: var(--ink-muted);
+  }
+</style>

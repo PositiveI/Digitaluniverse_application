@@ -1,0 +1,14 @@
+---
+// Shop catalogue /de/shop/ and /en/shop/ (E04-REQ-01). No page on prod (DU_STAGE=prod) until Story 2.3.
+import ShopCatalog from '../../../components/shop/ShopCatalog.astro';
+import { catalogPaths, products, shopSettings } from '../../../shop';
+import type { Lang } from '../../../i18n';
+
+export function getStaticPaths() {
+  return catalogPaths();
+}
+
+const lang = Astro.params.lang as Lang;
+---
+
+<ShopCatalog lang={lang} products={products} settings={shopSettings} />

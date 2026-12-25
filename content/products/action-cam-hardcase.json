@@ -1,0 +1,42 @@
+{
+  "slug": "action-cam-hardcase",
+  "order": 4,
+  "status": "visible",
+  "price": null,
+  "name": {
+    "de": "Action Cam Hardcase",
+    "en": "Action Cam Hardcase"
+  },
+  "short": {
+    "de": "Harte Schutzhülle für deine Action-Cam, passend zur GoPro Max.",
+    "en": "Hard protective case for your action cam, made for the GoPro Max."
+  },
+  "description": {
+    "de": [
+      "Das Action Cam Hardcase schützt deine GoPro Max in der Tasche, im Rucksack und zwischen zwei Sessions. Du schiebst die Kamera hinein und nimmst sie mit einem Griff wieder heraus.",
+      "Entworfen und selbst im Einsatz getestet.",
+      "PLATZHALTER: Passende Kameramodelle, Material, Masse und Lieferumfang."
+    ],
+    "en": [
+      "The Action Cam Hardcase protects your GoPro Max in your pocket, in your backpack and between two sessions. Slide the camera in and take it out again in one move.",
+      "Designed and tested in real use.",
+      "PLATZHALTER: Compatible camera models, material, dimensions and what is in the box."
+    ]
+  },
+  "images": [
+    {
+      "file": "action-cam-hardcase.png",
+      "alt": {
+        "de": "Action Cam Hardcase: helle Hartschale mit Öffnung oben und seitlichem Ausschnitt, 3D-Darstellung",
+        "en": "Action Cam Hardcase: light-coloured hard shell with an opening at the top and a side cut-out, 3D rendering"
+      }
+    },
+    {
+      "file": "action-cam-hardcase-render.png",
+      "alt": {
+        "de": "Action Cam Hardcase freigestellt",
+        "en": "Action Cam Hardcase cut out"
+      }
+    }
+  ]
+}

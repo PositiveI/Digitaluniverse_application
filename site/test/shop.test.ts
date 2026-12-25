@@ -1,0 +1,301 @@
+// E04 Story 2.1: product files, status logic, price, absence, teaser and the prod lock.
+// Container tests render the shop components with test data (sold out, hidden, absence set).
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { experimental_AstroContainer as AstroContainer } from 'astro/container';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import ProductTeaser from '../src/components/shop/ProductTeaser.astro';
+import ShopCatalog from '../src/components/shop/ShopCatalog.astro';
+import ProductPage from '../src/components/shop/ProductPage.astro';
+import AbsenceNote from '../src/components/shop/AbsenceNote.astro';
+import {
+  catalogPaths,
+  formatPrice,
+  hasAbsence,
+  listedProducts,
+  productBySlug,
+  productImages,
+  productPaths,
+  products,
+  shopEnabled,
+  shopPath,
+  shopSettings,
+  shopUi,
+  validateProduct,
+  validateSettings,
+  type Product,
+  type ShopSettings,
+} from '../src/shop';
+
+const slugs = ['ebike-chain-butler', 'sup-board-lock', 'windsurf-nose-guard', 'action-cam-hardcase'];
+
+const base = products[0];
+const visible: Product = { ...base, slug: 'test-visible', order: 1, price: 3900 };
+const soldOut: Product = { ...base, slug: 'test-sold-out', order: 2, status: 'sold-out', price: 4500 };
+const hidden: Product = { ...base, slug: 'test-hidden', order: 3, status: 'hidden', price: 5000 };
+const testProducts = [hidden, soldOut, visible];
+
+const settings: ShopSettings = { vatNote: { de: 'MWST-Test', en: 'VAT test' }, absence: { de: '', en: '' } };
+const away: ShopSettings = { ...settings, absence: { de: 'Ferien bis 5. Januar.', en: 'On holiday until 5 January.' } };
+
+/** A valid raw product file as JSON data. */
+const raw = () => ({
+  slug: 'my-part',
+  order: 1,
+  status: 'visible',
+  price: 3900,
+  name: { de: 'Teil', en: 'Part' },
+  short: { de: 'Kurz', en: 'Short' },
+  description: { de: ['Absatz'], en: ['Paragraph'] },
+  images: [{ file: 'ebike-chain-butler.png', alt: { de: 'Bild', en: 'Image' } }],
+});
+
+beforeEach(() => {
+  vi.stubEnv('DU_STAGE', '');
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+describe('product files (content/products)', () => {
+  it('holds a file for each of the 4 parts, slugs unique and equal to the file name', () => {
+    expect(products.map((p) => p.slug)).toEqual(expect.arrayContaining(slugs));
+    expect(new Set(products.map((p) => p.slug)).size).toBe(products.length);
+    expect(products.map((p) => p.name.de)).toEqual(expect.arrayContaining([
+      'EBike Chain Butler',
+      'SUP Board Lock',
+      'Windsurf Nose Guard',
+      'Action Cam Hardcase',
+    ]));
+  });
+
+  it('every product has texts in both languages and its images exist', () => {
+    for (const product of products) {
+      for (const lang of ['de', 'en'] as const) {
+        expect(product.name[lang].trim()).not.toBe('');
+        expect(product.short[lang].trim()).not.toBe('');
+        expect(product.description[lang].length).toBeGreaterThan(0);
+      }
+      expect(product.images.length).toBeGreaterThan(0);
+      for (const image of product.images) {
+        const file = fileURLToPath(new URL(`../../content/products/images/${image.file}`, import.meta.url));
+        expect(existsSync(file), image.file).toBe(true);
+        expect(image.image.src).toBeTruthy();
+      }
+    }
+  });
+
+  it('shop settings have a VAT note in both languages', () => {
+    expect(shopSettings.vatNote.de.trim()).not.toBe('');
+    expect(shopSettings.vatNote.en.trim()).not.toBe('');
+    expect(typeof shopSettings.absence.de).toBe('string');
+    expect(typeof shopSettings.absence.en).toBe('string');
+  });
+});
+
+describe('validateProduct', () => {
+  it('accepts a valid file and resolves its images', () => {
+    const product = validateProduct('my-part', raw(), productImages);
+    expect(product.slug).toBe('my-part');
+    expect(product.images[0].image).toBe(productImages['ebike-chain-butler.png']);
+    expect(validateProduct('my-part', { ...raw(), price: null }, productImages).price).toBeNull();
+  });
+
+  it.each([
+    ['file name differs from slug', 'other-name', {}, /must equal the file name/],
+    ['unknown status', 'my-part', { status: 'sichtbar' }, /unknown status "sichtbar"/],
+    ['empty name', 'my-part', { name: { de: ' ', en: 'Part' } }, /name\.de must not be empty/],
+    ['missing short text', 'my-part', { short: { de: 'Kurz' } }, /short\.en must not be empty/],
+    ['empty description', 'my-part', { description: { de: [], en: ['x'] } }, /description\.de/],
+    ['missing image file', 'my-part', { images: [{ file: 'nope.jpg', alt: { de: 'a', en: 'b' } }] }, /"nope\.jpg" is missing/],
+    ['no images', 'my-part', { images: [] }, /at least one image/],
+    ['price in francs', 'my-part', { price: 39.5 }, /price must be a positive integer/],
+  ])('rejects %s', (_case, fileName, patch, message) => {
+    expect(() => validateProduct(fileName, { ...raw(), ...patch }, productImages)).toThrow(message);
+  });
+
+  it('validateSettings rejects a missing VAT note', () => {
+    expect(() => validateSettings({ vatNote: { de: '', en: 'x' }, absence: { de: '', en: '' } })).toThrow(/vatNote\.de/);
+  });
+});
+
+describe('status logic (E04-REQ-05/06)', () => {
+  it('lists visible and sold-out products by order, never hidden ones', () => {
+    expect(listedProducts(testProducts).map((p) => p.slug)).toEqual(['test-visible', 'test-sold-out']);
+    expect(productBySlug('test-sold-out', testProducts)?.status).toBe('sold-out');
+    expect(productBySlug('test-hidden', testProducts)).toBeUndefined();
+    expect(productBySlug('unknown', testProducts)).toBeUndefined();
+  });
+
+  it('builds no product path for a hidden product', () => {
+    const paths = productPaths(testProducts).map((p) => `${p.params.lang}/${p.params.slug}`);
+    expect(paths.sort()).toEqual(
+      ['de/test-visible', 'de/test-sold-out', 'en/test-visible', 'en/test-sold-out'].sort(),
+    );
+  });
+
+  it('shopPath keeps the slug in both languages (INV-8)', () => {
+    expect(shopPath('de')).toBe('/de/shop/');
+    expect(shopPath('en', 'sup-board-lock')).toBe('/en/shop/sup-board-lock/');
+  });
+});
+
+describe('formatPrice (E04-REQ-39)', () => {
+  it.each([
+    [3900, 'CHF 39.00'],
+    [4550, 'CHF 45.50'],
+    [12345, 'CHF 123.45'],
+    [null, 'CHF PLATZHALTER'],
+  ] as const)('%s -> %s', (price, text) => {
+    expect(formatPrice(price)).toBe(text);
+  });
+});
+
+describe('hasAbsence (E04-REQ-46)', () => {
+  it('is true only for a non-blank text', () => {
+    expect(hasAbsence(away, 'de')).toBe(true);
+    expect(hasAbsence(settings, 'de')).toBe(false);
+    expect(hasAbsence({ ...settings, absence: { de: '   \n', en: '' } }, 'de')).toBe(false);
+  });
+});
+
+describe('prod lock (Decision prod)', () => {
+  it('the shop is enabled without DU_STAGE and on test, disabled on prod', () => {
+    vi.stubEnv('DU_STAGE', '');
+    expect(shopEnabled()).toBe(true);
+    vi.stubEnv('DU_STAGE', 'test');
+    expect(shopEnabled()).toBe(true);
+    vi.stubEnv('DU_STAGE', 'prod');
+    expect(shopEnabled()).toBe(false);
+  });
+
+  it('getStaticPaths are empty on prod', () => {
+    vi.stubEnv('DU_STAGE', 'prod');
+    expect(catalogPaths()).toEqual([]);
+    expect(productPaths()).toEqual([]);
+    expect(productPaths(testProducts)).toEqual([]);
+  });
+
+  it('getStaticPaths cover both languages and every listed product otherwise', () => {
+    expect(catalogPaths()).toEqual([{ params: { lang: 'de' } }, { params: { lang: 'en' } }]);
+    expect(productPaths()).toHaveLength(2 * listedProducts().length);
+  });
+});
+
+describe('components', () => {
+  const container = () => AstroContainer.create();
+
+  describe('ProductTeaser (E04-REQ-07)', () => {
+    const render = async (props: Record<string, unknown>) =>
+      (await container()).renderToString(ProductTeaser, { props: { products: testProducts, settings, ...props } });
+
+    it.each(['de', 'en'] as const)('shows name, image and price with one link to the product page (%s)', async (lang) => {
+      const html = await render({ slug: 'test-visible', lang });
+      expect(html.match(/<a\b/g)).toHaveLength(1);
+      expect(html).toMatch(new RegExp(`<a\\b[^>]*href="/${lang}/shop/test-visible/"`));
+      expect(html).toContain('data-product-teaser="test-visible"');
+      expect(html).toContain(visible.name[lang]);
+      // Dev renders /_image/?href=<file>…; the build output test checks the optimised /_astro/ file.
+      const file = visible.images[0].file.replace('.', '\\.');
+      expect(html).toMatch(new RegExp(`<img\\b[^>]*src="[^"]*${file}[^"]*"[^>]*alt="[^"]+"`));
+      expect(html).toContain('CHF 39.00');
+      expect(html).toContain(shopUi[lang].shipping);
+      expect(html).toContain(settings.vatNote[lang]);
+    });
+
+    it('renders the real products by default', async () => {
+      const html = await (await container()).renderToString(ProductTeaser, { props: { slug: 'sup-board-lock', lang: 'en' } });
+      expect(html).toContain('href="/en/shop/sup-board-lock/"');
+      expect(html).toContain('CHF PLATZHALTER');
+    });
+
+    it('renders an empty string for a hidden product', async () => {
+      expect((await render({ slug: 'test-hidden', lang: 'de' })).trim()).toBe('');
+    });
+
+    it('renders an empty string for an unknown slug', async () => {
+      expect((await render({ slug: 'does-not-exist', lang: 'en' })).trim()).toBe('');
+    });
+
+    it('renders nothing on prod', async () => {
+      vi.stubEnv('DU_STAGE', 'prod');
+      expect((await render({ slug: 'test-visible', lang: 'de' })).trim()).toBe('');
+    });
+  });
+
+  describe('ShopCatalog', () => {
+    const render = async (lang: 'de' | 'en', s: ShopSettings = settings) =>
+      (await container()).renderToString(ShopCatalog, {
+        props: { lang, products: testProducts, settings: s },
+        request: new Request(`https://test.digitaluniverse.ch/${lang}/shop/`),
+      });
+
+    it('E04-REQ-01/05/06: lists visible and sold-out cards, marks sold out, hides hidden', async () => {
+      const html = await render('de');
+      expect([...html.matchAll(/data-product-card="([^"]+)"/g)].map((m) => m[1])).toEqual(['test-visible', 'test-sold-out']);
+      expect(html).not.toContain('test-hidden');
+      expect(html).toContain('data-product-status="sold-out"');
+      expect(html.match(/Ausverkauft/g)).toHaveLength(1);
+      expect(html.match(/data-price/g)).toHaveLength(2);
+      expect(html).toContain('<html lang="de"');
+    });
+
+    it('E04-REQ-05: shows «Sold out» in English', async () => {
+      const html = await render('en');
+      expect(html).toContain('Sold out');
+      expect(html).not.toContain('Ausverkauft');
+    });
+
+    it('E04-REQ-46: shows the absence text in the page language when set', async () => {
+      const de = await render('de', away);
+      expect(de).toContain('data-shop-absence');
+      expect(de).toContain('Ferien bis 5. Januar.');
+      const en = await render('en', away);
+      expect(en).toContain('On holiday until 5 January.');
+      expect(en).not.toContain('Ferien');
+    });
+
+    it('E04-REQ-46: no absence element when the text is empty or blank', async () => {
+      expect(await render('de')).not.toContain('data-shop-absence');
+      expect(await render('de', { ...settings, absence: { de: '  ', en: ' ' } })).not.toContain('data-shop-absence');
+    });
+  });
+
+  describe('ProductPage', () => {
+    const render = async (lang: 'de' | 'en', product: Product, s: ShopSettings = settings) =>
+      (await container()).renderToString(ProductPage, {
+        props: { lang, product, settings: s },
+        request: new Request(`https://test.digitaluniverse.ch/${lang}/shop/${product.slug}/`),
+      });
+
+    it.each(['de', 'en'] as const)('E04-REQ-02/03/04/39/43: required notes in %s', async (lang) => {
+      const html = await render(lang, visible);
+      const t = shopUi[lang];
+      expect(html).toContain(visible.name[lang]);
+      for (const p of visible.description[lang]) expect(html).toContain(p);
+      expect(html).toContain(t.delivery);
+      expect(html).toContain(t.swissOnly);
+      expect(html).toContain('fill="#DA291C"');
+      expect(html).toContain('CHF 39.00');
+      expect(html).toContain(t.shipping);
+      expect(html).toContain(settings.vatNote[lang]);
+      expect(html).toContain(`href="/${lang === 'de' ? 'en' : 'de'}/shop/test-visible/"`);
+      expect(html).not.toContain('data-shop-absence');
+    });
+
+    it('E04-REQ-05: a sold-out product says so', async () => {
+      expect(await render('de', soldOut)).toContain('Ausverkauft');
+      expect(await render('en', soldOut)).toContain('Sold out');
+      expect(await render('de', visible)).not.toContain('Ausverkauft');
+    });
+
+    it('E04-REQ-46: shows the absence text when set', async () => {
+      expect(await render('en', visible, away)).toContain('On holiday until 5 January.');
+    });
+  });
+
+  it('AbsenceNote renders nothing without text', async () => {
+    const html = await (await container()).renderToString(AbsenceNote, { props: { lang: 'de', settings } });
+    expect(html.trim()).toBe('');
+  });
+});

@@ -1,6 +1,7 @@
 // E01-REQ-12 / E01-REQ-17: the test deploy runs on push to main, logs in via OIDC, no stored keys.
 // E01-REQ-13: the prod deploy runs on tags v* only, checks for placeholders before the login and
 // deploys only the du-prod stacks.
+// E04 (Decision prod): the prod job sets DU_STAGE=prod, so www gets no shop pages; test does not set it.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
@@ -33,6 +34,11 @@ describe('deploy-test workflow', () => {
     expect(workflow.jobs.deploy.environment).toBeUndefined();
   });
 
+  it('builds with the shop: DU_STAGE is not set (E04)', () => {
+    expect(workflow.jobs.deploy.env?.DU_STAGE).toBeUndefined();
+    expect(text).not.toContain('DU_STAGE');
+  });
+
   it('tests, builds and deploys only the du-test stacks with the OIDC role', () => {
     expect(index('npm ci')).toBeGreaterThanOrEqual(0);
     expect(index('npm test')).toBeGreaterThan(index('npm ci'));
@@ -59,6 +65,11 @@ describe('deploy-prod workflow (E01-REQ-13)', () => {
   it('uses no stored AWS keys and no GitHub environment (would change the OIDC subject)', () => {
     expect(text).not.toMatch(/aws-access-key-id|aws-secret-access-key|AWS_ACCESS_KEY_ID|secrets\./i);
     expect(workflow.jobs.deploy.environment).toBeUndefined();
+  });
+
+  it('builds without the shop: DU_STAGE=prod on the job (E04 Decision prod)', () => {
+    expect(workflow.jobs.deploy.env).toEqual({ DU_STAGE: 'prod' });
+    for (const step of steps) expect((step as { env?: Record<string, string> }).env?.DU_STAGE).toBeUndefined();
   });
 
   it('typechecks, tests and runs check:release before the AWS login', () => {

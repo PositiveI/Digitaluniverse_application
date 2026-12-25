@@ -1,0 +1,82 @@
+---
+// Product card in the catalogue (E04-REQ-01/02), built like «area-card» (DESIGN.md): the whole card
+// is one link to the product page in the same language; image on top, name, short text, price.
+import { Image } from 'astro:assets';
+import Price from './Price.astro';
+import { shopPath, shopUi, type Product } from '../../shop';
+import type { Lang } from '../../i18n';
+
+interface Props {
+  product: Product;
+  lang: Lang;
+  vatNote: string;
+}
+
+const { product, lang, vatNote } = Astro.props;
+const t = shopUi[lang];
+const image = product.images[0];
+---
+
+<a class="product-card" href={shopPath(lang, product.slug)} data-product-card={product.slug} data-product-status={product.status}>
+  <Image class="photo" src={image.image} alt={image.alt[lang]} width={Math.min(600, image.image.width)} />
+  <span class="body">
+    {product.status === 'sold-out' && <span class="sold-out label">{t.soldOut}</span>}
+    <h3>{product.name[lang]}</h3>
+    <span class="short">{product.short[lang]}</span>
+    <Price price={product.price} lang={lang} vatNote={vatNote} />
+    <span class="status">{t.viewProduct}</span>
+  </span>
+</a>
+
+<style>
+  .product-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    padding: var(--space-4);
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--rounded-lg);
+    color: inherit;
+    text-decoration: none;
+  }
+  .product-card:hover {
+    border-color: var(--outline);
+    color: inherit;
+  }
+  .photo {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 3 / 2;
+    object-fit: contain;
+    border-radius: var(--rounded-md);
+    background: var(--surface-raised);
+  }
+  .body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 1;
+    padding: 0 var(--space-2) var(--space-2);
+  }
+  h3 {
+    margin: 0;
+  }
+  .short {
+    color: var(--ink-muted);
+  }
+  .sold-out {
+    align-self: flex-start;
+    border: 1px solid var(--outline);
+    border-radius: var(--rounded-full);
+    padding: 2px 10px;
+    color: var(--ink);
+  }
+  .status {
+    margin-top: auto;
+    padding-top: var(--space-2);
+    font-size: var(--text-small);
+    color: var(--accent);
+  }
+</style>

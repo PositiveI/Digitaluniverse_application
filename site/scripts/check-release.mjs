@@ -34,7 +34,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   if (hits.length > 0) {
     console.error(`check:release: ${MARKER} found in ${hits.length} file(s) of site/dist:`);
     for (const file of hits) console.error(`  - site/dist/${file}`);
-    console.error('Fill in the missing data (operator data: site/src/imprint.ts) before releasing to www.');
+    console.error(
+      'Fill in the missing data before releasing to www (operator data: site/src/imprint.ts; shop: content/products/*.json, content/shop.json).',
+    );
     process.exit(1);
   }
   console.log(`check:release: no ${MARKER} in site/dist, ready for www.`);

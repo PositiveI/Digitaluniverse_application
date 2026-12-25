@@ -1,0 +1,68 @@
+---
+// Teaser of one product for other pages, e.g. the Windsports microsite (E04-REQ-07, embedded by E02):
+// name, image and price, one link to the product page in the same language.
+// Renders nothing for an unknown or hidden product (E04-REQ-06) and on prod.
+import { Image } from 'astro:assets';
+import Price from './Price.astro';
+import { productBySlug, products as allProducts, shopEnabled, shopPath, shopSettings, shopUi, type Product, type ShopSettings } from '../../shop';
+import type { Lang } from '../../i18n';
+
+interface Props {
+  slug: string;
+  lang: Lang;
+  /** Defaults to the product files; tests pass their own data. */
+  products?: readonly Product[];
+  settings?: ShopSettings;
+}
+
+const { slug, lang, products = allProducts, settings = shopSettings } = Astro.props;
+const product = shopEnabled() ? productBySlug(slug, products) : undefined;
+const image = product?.images[0];
+---
+
+{
+  product && image && (
+    <a class="teaser" href={shopPath(lang, product.slug)} data-product-teaser={product.slug} data-product-status={product.status}>
+      <Image class="photo" src={image.image} alt={image.alt[lang]} width={Math.min(240, image.image.width)} />
+      <span class="body">
+        <span class="label">{shopUi[lang].productLabel}</span>
+        <span class="name">{product.name[lang]}</span>
+        <Price price={product.price} lang={lang} vatNote={settings.vatNote[lang]} />
+      </span>
+    </a>
+  )
+}
+
+<style>
+  .teaser {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-3);
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--rounded-lg);
+    color: inherit;
+    text-decoration: none;
+  }
+  .teaser:hover {
+    border-color: var(--outline);
+    color: inherit;
+  }
+  .photo {
+    flex: none;
+    width: 120px;
+    height: 80px;
+    object-fit: contain;
+    border-radius: var(--rounded-md);
+    background: var(--surface-raised);
+  }
+  .body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .name {
+    font: 600 var(--text-body-lg) / 1.3 var(--font-display);
+  }
+</style>
