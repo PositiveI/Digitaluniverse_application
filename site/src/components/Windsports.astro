@@ -1,0 +1,113 @@
+---
+// Microsite Windsports for both languages (E02-REQ-01): stage with pill, title with the one
+// gradient highlight of the page, intro and the one primary button into the Connect IQ Store
+// (E02-REQ-21); the feature cards from windsports.ts (E02-REQ-03); a section back to the home
+// page in the same language (E02-REQ-04). No figures and no shop teaser yet (E02-REQ-06).
+import Base from '../layouts/Base.astro';
+import FeatureCard from './FeatureCard.astro';
+import { pagePath, type Lang } from '../i18n';
+import { features, storeUrl, windsportsText } from '../windsports';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const t = windsportsText[lang];
+---
+
+<Base lang={lang} title={t.title} description={t.description}>
+  <section class="stage wrap">
+    <span class="pill">{t.pill}</span>
+    <h1>
+      {t.headingBefore}<span class="grad">{t.headingHighlight}</span>{t.headingAfter}
+    </h1>
+    <p class="intro">{t.intro}</p>
+    <a class="button-primary" href={storeUrl} data-store-link>{t.storeButton}</a>
+  </section>
+
+  <section class="features wrap" aria-labelledby="features-heading">
+    <span class="label">{t.featuresLabel}</span>
+    <h2 id="features-heading">{t.featuresHeading}</h2>
+    <div class="grid">
+      {features.map((feature) => <FeatureCard feature={feature} lang={lang} />)}
+    </div>
+  </section>
+
+  <section class="home wrap" aria-labelledby="home-heading">
+    <span class="label">{t.homeLabel}</span>
+    <h2 id="home-heading">{t.homeHeading}</h2>
+    <p>{t.homeText}</p>
+    <a class="button-secondary" href={pagePath(lang, 'home')} data-home-link>{t.homeLink}</a>
+  </section>
+</Base>
+
+<style>
+  .stage {
+    padding-top: var(--space-18);
+    padding-bottom: var(--space-18);
+    text-align: center;
+  }
+  h1 {
+    max-width: 880px;
+    margin: var(--space-4) auto 18px;
+    font-size: var(--text-display);
+    line-height: 1.06;
+    letter-spacing: -0.02em;
+  }
+  .intro {
+    max-width: 620px;
+    margin: 0 auto var(--space-8);
+    font-size: var(--text-body-lg);
+    color: var(--ink-muted);
+  }
+  .features h2,
+  .home h2 {
+    margin: var(--space-2) 0 var(--space-6);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 18px;
+  }
+  .home {
+    padding-top: var(--section-gap);
+    padding-bottom: var(--section-gap);
+  }
+  .home h2 {
+    margin-bottom: var(--space-3);
+  }
+  .home p {
+    max-width: var(--measure);
+    color: var(--ink-muted);
+    margin-bottom: var(--space-6);
+  }
+  .button-secondary {
+    display: inline-flex;
+    align-items: center;
+    height: 44px;
+    padding: 0 var(--space-6);
+    border: 1px solid var(--outline);
+    border-radius: var(--rounded-full);
+    color: var(--ink);
+    font: 500 15px var(--font-body);
+    text-decoration: none;
+  }
+  .button-secondary:hover {
+    border-color: var(--ink-muted);
+    color: var(--ink);
+  }
+  @media (max-width: 899.98px) {
+    .stage {
+      padding-top: var(--space-12);
+      padding-bottom: var(--space-12);
+    }
+    h1 {
+      font-size: var(--text-display-mobile);
+      line-height: 1.1;
+    }
+    .grid {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

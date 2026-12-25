@@ -26,8 +26,15 @@ describe('areas', () => {
     expect(new Set(areas.map((a) => a.id)).size).toBe(3);
   });
 
-  it('E01-REQ-11: no target is live at the start', () => {
-    for (const area of areas) expect(area.href).toBeUndefined();
+  it('E02-REQ-05: Garmin apps links to the microsite Windsports in each language', () => {
+    const garmin = areas.find((a) => a.id === 'garmin-apps')!;
+    expect(garmin.href).toEqual({ de: '/de/windsports/', en: '/en/windsports/' });
+    expect(areaStatus(garmin, 'de')).toEqual({ href: '/de/windsports/', label: 'Zur Seite →' });
+    expect(areaStatus(garmin, 'en')).toEqual({ href: '/en/windsports/', label: 'Visit page →' });
+  });
+
+  it('E01-REQ-11: 3D-printed parts and enterprise architecture are not live yet', () => {
+    for (const area of areas.filter((a) => a.id !== 'garmin-apps')) expect(area.href).toBeUndefined();
   });
 });
 

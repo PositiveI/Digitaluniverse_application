@@ -101,6 +101,26 @@ describe('lang-redirect CloudFront Function', () => {
     expectRedirect(run('/some/page/'), 302, '/en/some/page/');
   });
 
+  it('E02-REQ-02: store link /windsports/ with a German browser -> 302 /de/windsports/', () => {
+    expectRedirect(run('/windsports/', { acceptLanguage: 'de-CH,de;q=0.9' }), 302, '/de/windsports/');
+    expectRedirect(run('/windsports', { acceptLanguage: 'de-CH' }), 302, '/de/windsports/');
+  });
+
+  it('E02-REQ-02: store link /windsports/ with another browser -> 302 /en/windsports/', () => {
+    expectRedirect(run('/windsports/', { acceptLanguage: 'en-US,en;q=0.9' }), 302, '/en/windsports/');
+    expectRedirect(run('/windsports/'), 302, '/en/windsports/');
+  });
+
+  it('E02-REQ-02: cookie lang beats the browser on /windsports/', () => {
+    expectRedirect(run('/windsports/', { acceptLanguage: 'en-US', lang: 'de' }), 302, '/de/windsports/');
+    expectRedirect(run('/windsports/', { acceptLanguage: 'de-CH', lang: 'en' }), 302, '/en/windsports/');
+  });
+
+  it('E02-REQ-01: /de/windsports/ and /en/windsports/ are served without redirect', () => {
+    expectPassThrough(run('/de/windsports/', { acceptLanguage: 'en-US' }), '/de/windsports/index.html');
+    expectPassThrough(run('/en/windsports/', { lang: 'de' }), '/en/windsports/index.html');
+  });
+
   it('redirect keeps the query string', () => {
     expectRedirect(run('/', { acceptLanguage: 'de', query: { a: '1', b: '' } }), 302, '/de/?a=1&b');
   });

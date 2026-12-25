@@ -1,0 +1,150 @@
+---
+// Feature card of the microsite Windsports (E02-REQ-03), built like the area card (DESIGN.md
+// «area-card») but without a link. A screenshot appears only when the feature has one: then
+// a <figure> with an <img> and an alt text in the page language; otherwise no image, no frame.
+import { Image } from 'astro:assets';
+import type { Lang } from '../i18n';
+import type { Feature } from '../windsports';
+
+interface Props {
+  feature: Feature;
+  lang: Lang;
+}
+
+const { feature, lang } = Astro.props;
+const shot = feature.screenshot;
+---
+
+<article class="feature-card" data-feature={feature.id}>
+  <span class="icon" aria-hidden="true">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      {
+        feature.icon === 'speed' && (
+          <>
+            <path d="M4 17a8 8 0 1 1 16 0" />
+            <path d="M12 17l4-5" />
+          </>
+        )
+      }
+      {
+        feature.icon === 'trophy' && (
+          <>
+            <path d="M8 4h8v5a4 4 0 0 1-8 0z" />
+            <path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4" />
+            <path d="M12 13v4M8 20h8" />
+          </>
+        )
+      }
+      {
+        feature.icon === 'jibe' && (
+          <>
+            <path d="M6 20V10a6 6 0 0 1 12 0v4" />
+            <path d="M15 11l3 3 3-3" />
+          </>
+        )
+      }
+      {
+        feature.icon === 'lap' && (
+          <>
+            <path d="M5 21V4" />
+            <path d="M5 4h12l-2.5 4 2.5 4H5" />
+          </>
+        )
+      }
+      {
+        feature.icon === 'map' && (
+          <>
+            <path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z" />
+            <path d="M9 4v14M15 6v14" />
+          </>
+        )
+      }
+      {
+        feature.icon === 'clock' && (
+          <>
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 7v5l3 2" />
+          </>
+        )
+      }
+      {
+        feature.icon === 'activity' && (
+          <>
+            <path d="M12 3v11M12 3l6 11h-6" />
+            <path d="M3 19c2 0 2-2 4.5-2s2.5 2 4.5 2 2-2 4.5-2 2.5 2 4.5 2" />
+          </>
+        )
+      }
+      {
+        feature.icon === 'connect' && (
+          <>
+            <path d="M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5" />
+            <path d="M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5" />
+          </>
+        )
+      }
+      {
+        feature.icon === 'settings' && (
+          <>
+            <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+            <circle cx="16" cy="7" r="2" />
+            <circle cx="10" cy="17" r="2" />
+          </>
+        )
+      }
+    </svg>
+  </span>
+  <h3>{feature.title[lang]}</h3>
+  <p>{feature.text[lang]}</p>
+  {
+    shot && (
+      <figure>
+        <Image src={shot.src[lang]} alt={shot.alt[lang]} width={200} densities={[1, 1.4]} loading="lazy" decoding="async" />
+      </figure>
+    )
+  }
+</article>
+
+<style>
+  .feature-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: var(--space-6);
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--rounded-lg);
+  }
+  .icon {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--rounded-md);
+    background: rgb(176 64 255 / 18%);
+  }
+  .icon svg {
+    stroke: var(--primary-hover);
+  }
+  h3 {
+    margin: var(--space-2) 0 0;
+  }
+  p {
+    margin: 0;
+    color: var(--ink-muted);
+  }
+  figure {
+    margin: auto 0 0;
+    padding-top: var(--space-4);
+  }
+  /* Garmin displays are round: the screenshot shows as a watch face with a fine ring. */
+  img {
+    display: block;
+    width: 200px;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+    border-radius: 50%;
+    border: 1px solid var(--line);
+  }
+</style>
