@@ -1,13 +1,23 @@
 ---
 // Consulting microsite Enterprise Architektur for both languages (E03): stage with pill, title
-// without gradient (E03-REQ-19), intro and the mailto button (E03-REQ-04); approach with an inline
-// diagram (E03-REQ-10); person with portrait (E03-REQ-16/17); experience; references without client
-// names unless approved (E03-REQ-18); contact with the address as plain text (E03-REQ-06) and a
-// text link into the lab (E03-REQ-20). Calm background without light spots (E03-REQ-09).
-// No cart, no prices, no teasers, no shop link (INV-7).
+// without gradient (E03-REQ-19), intro and the mailto button with a subject (E03-REQ-04/33); approach
+// with an inline diagram (E03-REQ-10); services L1–L4 with their diagram steps (E03-REQ-21); person
+// with role, profile and portrait (E03-REQ-16/17/23); experience with duration, stations, facts and
+// credentials (E03-REQ-22/30/32/34); references without client names unless approved (E03-REQ-18);
+// contact with the address as plain text (E03-REQ-06) and a text link into the lab (E03-REQ-20).
+// Calm background without light spots (E03-REQ-09). No cart, no prices, no teasers, no shop link (INV-7).
 import Base from '../layouts/Base.astro';
 import portrait from '../assets/portrait-placeholder.svg';
-import { consulting, referenceLine, references } from '../consulting';
+import {
+  consulting,
+  consultingMailto,
+  credentials,
+  referenceLine,
+  references,
+  services,
+  stationLine,
+  stations,
+} from '../consulting';
 import { pagePath, type Lang } from '../i18n';
 import { operator } from '../imprint';
 
@@ -17,8 +27,11 @@ interface Props {
 
 const { lang } = Astro.props;
 const t = consulting[lang];
-const mailto = `mailto:${operator.email}`;
+const mailto = consultingMailto(lang);
 const number = (i: number) => String(i + 1).padStart(2, '0');
+/** «IM ABLAUF · 01 IST-ZUSTAND · 02 ZIELBILD»: the diagram steps a service belongs to. */
+const stepLine = (steps: readonly number[]) =>
+  [t.servicesSteps, ...steps.map((i) => `${number(i)} ${t.steps[i].label}`)].join(' · ');
 
 // Horizontal diagram (wide screens): five nodes in a row, viewBox units.
 const nodeW = 176;
@@ -121,12 +134,31 @@ const vHeight = vLoopLabelY + vTop;
     </ol>
   </section>
 
+  <section class="block wrap" data-section="services" aria-labelledby={`services-${lang}`}>
+    <span class="label">02 · {t.servicesLabel}</span>
+    <h2 id={`services-${lang}`}>{t.servicesHeading}</h2>
+    <ul class="services">
+      {
+        services.map((service) => (
+          <li class="card" data-service={service.id}>
+            <h3>{service.title[lang]}</h3>
+            <p class="benefit">{service.benefit[lang]}</p>
+            <p class="service-approach">{service.approach[lang]}</p>
+            <p class="label service-steps" data-service-steps>
+              {stepLine(service.steps)}
+            </p>
+          </li>
+        ))
+      }
+    </ul>
+  </section>
+
   <section class="block wrap person" data-section="person" aria-labelledby={`person-${lang}`}>
     <div class="portrait">
       <img src={portrait.src} width="280" height="350" alt={t.portraitAlt} data-portrait decoding="async" />
     </div>
     <div class="person-text">
-      <span class="label">02 · {t.personLabel}</span>
+      <span class="label">03 · {t.personLabel}</span>
       <h2 id={`person-${lang}`}>{t.personHeading}</h2>
       <p class="name">{t.name}</p>
       <p class="role">{t.role}</p>
@@ -137,8 +169,23 @@ const vHeight = vLoopLabelY + vTop;
   </section>
 
   <section class="block wrap" data-section="experience" aria-labelledby={`experience-${lang}`}>
-    <span class="label">03 · {t.experienceLabel}</span>
+    <span class="label">04 · {t.experienceLabel}</span>
     <h2 id={`experience-${lang}`}>{t.experienceHeading}</h2>
+    <p class="years" data-experience-years>{t.experienceYears}</p>
+    <h3 class="sub">{t.stationsHeading}</h3>
+    <ol class="stations">
+      {
+        stations.map((station) => (
+          <li data-station>
+            <p class="station-title" data-station-title>
+              {stationLine(station, lang)}
+            </p>
+            <p class="station-text">{station.text[lang]}</p>
+          </li>
+        ))
+      }
+    </ol>
+    <h3 class="sub">{t.factsHeading}</h3>
     <dl class="facts">
       {
         t.experience.map((fact) => (
@@ -148,11 +195,19 @@ const vHeight = vLoopLabelY + vTop;
           </div>
         ))
       }
+      <div class="card">
+        <dt class="label">{t.credentialsTerm}</dt>
+        <dd>
+          <ul class="credentials">
+            {credentials.map((credential) => <li data-credential>{credential}</li>)}
+          </ul>
+        </dd>
+      </div>
     </dl>
   </section>
 
   <section class="block wrap" data-section="references" aria-labelledby={`references-${lang}`}>
-    <span class="label">04 · {t.referencesLabel}</span>
+    <span class="label">05 · {t.referencesLabel}</span>
     <h2 id={`references-${lang}`}>{t.referencesHeading}</h2>
     <p class="text">{t.referencesText}</p>
     <ul class="references">
@@ -161,7 +216,7 @@ const vHeight = vLoopLabelY + vTop;
   </section>
 
   <section class="block wrap contact" data-section="contact" aria-labelledby={`contact-${lang}`}>
-    <span class="label">05 · {t.contactLabel}</span>
+    <span class="label">06 · {t.contactLabel}</span>
     <h2 id={`contact-${lang}`}>{t.contactHeading}</h2>
     <p class="text">{t.contactText}</p>
     <p class="text">{t.contactFallback}</p>
@@ -296,14 +351,73 @@ const vHeight = vLoopLabelY + vTop;
     border: 1px solid var(--line);
     border-radius: var(--rounded-lg);
   }
-  .facts {
+  /* Services (E03-REQ-21): cards, two columns from 900px, one below. */
+  .services {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, 1fr);
     gap: 18px;
     margin: var(--space-6) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .services h3 {
+    margin: 0;
+  }
+  .services p {
+    margin: var(--space-3) 0 0;
+  }
+  .service-approach {
+    color: var(--ink-muted);
+  }
+  .services .service-steps {
+    display: block;
+    margin-top: var(--space-4);
+    color: var(--ink-muted);
+  }
+
+  /* Experience: duration in body-lg, stations as feature rows without icon tile. */
+  .years {
+    max-width: var(--measure);
+    margin: var(--space-4) 0 0;
+    font-size: var(--text-body-lg);
+  }
+  .sub {
+    margin: var(--space-8) 0 0;
+  }
+  .stations {
+    max-width: 880px;
+    margin: var(--space-4) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .stations li {
+    padding: var(--space-4) 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .stations li:first-child {
+    border-top: 1px solid var(--line);
+  }
+  .station-title {
+    margin: 0;
+    font: 600 18px / 1.4 var(--font-display);
+  }
+  .station-text {
+    margin: var(--space-2) 0 0;
+    color: var(--ink-muted);
+  }
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 18px;
+    margin: var(--space-4) 0 0;
   }
   .facts dd {
     margin: var(--space-2) 0 0;
+  }
+  .credentials {
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
   .references {
     display: grid;
@@ -340,6 +454,7 @@ const vHeight = vLoopLabelY + vTop;
       padding: var(--space-6) var(--space-3) var(--space-4);
     }
     .steps,
+    .services,
     .facts {
       grid-template-columns: 1fr;
     }

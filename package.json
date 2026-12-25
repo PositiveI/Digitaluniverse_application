@@ -6,7 +6,8 @@
     "shared",
     "api",
     "site",
-    "infra"
+    "infra",
+    "stats"
   ],
   "engines": {
     "node": ">=26"

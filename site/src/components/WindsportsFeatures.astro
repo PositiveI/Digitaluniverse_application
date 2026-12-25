@@ -1,0 +1,75 @@
+---
+// Features of the microsite Windsports (E02-REQ-22, E02-REQ-23), split by the field
+// `screenshot`: views with a screenshot as cards (4 columns from 1100px, 2 from 900px, else 1),
+// the other features as compact rows under «Ausserdem» (2 columns from 900px, else 1). Both in
+// the order of the list. Without rows there is neither the heading nor the list. A component of
+// its own so the tests can render it with test data.
+import type { Lang } from '../i18n';
+import { splitFeatures, windsportsText, type Feature } from '../windsports';
+import FeatureCard from './FeatureCard.astro';
+import FeatureRow from './FeatureRow.astro';
+
+interface Props {
+  features: readonly Feature[];
+  lang: Lang;
+}
+
+const { features, lang } = Astro.props;
+const t = windsportsText[lang];
+const { views, more } = splitFeatures(features);
+---
+
+{
+  views.length > 0 && (
+    <div class="views" data-feature-views>
+      {views.map((feature) => (
+        <FeatureCard feature={feature} lang={lang} />
+      ))}
+    </div>
+  )
+}
+{
+  more.length > 0 && (
+    <>
+      <h3 class="label more-heading" data-feature-more-heading>
+        {t.moreHeading}
+      </h3>
+      <ul class="more" data-feature-more>
+        {more.map((feature) => (
+          <FeatureRow feature={feature} lang={lang} />
+        ))}
+      </ul>
+    </>
+  )
+}
+
+<style>
+  .views {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 18px;
+  }
+  .more-heading {
+    margin: 40px 0 var(--space-4);
+  }
+  .more {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 36px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid var(--line);
+  }
+  @media (max-width: 1099.98px) {
+    .views {
+      grid-template-columns: repeat(2, 1fr);
+    }
+  }
+  @media (max-width: 899.98px) {
+    .views,
+    .more {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

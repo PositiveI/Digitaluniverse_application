@@ -51,6 +51,8 @@ export const areas: readonly Area[] = [
       de: 'Beratung für IT-Leitungen: vom Zielbild über die Plattformwahl bis zum stabilen Betrieb.',
       en: 'Consulting for IT leaders: from the target architecture and the choice of platform to stable operations.',
     },
+    // E03-REQ-15: the microsite Enterprise Architektur is linked.
+    href: { de: '/de/enterprise-architektur/', en: '/en/enterprise-architecture/' },
   },
 ];
 

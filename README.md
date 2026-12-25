@@ -7,6 +7,7 @@ Website of Digital Universe: static pages in German and English (Astro) on AWS
 |---|---|
 | `site/` | Astro site, pages under `/de/` and `/en/`, shared layout with language switch and footer, design «Orbit» |
 | `infra/` | CDK app: stacks `du-shared`, `du-<stage>-cert`, `du-<stage>-web`; CloudFront Function `functions/lang-redirect.js` |
+| `stats/` | Usage-figures job of the microsite Windsports (Lambda, bundled by `infra`): reads the app's raw data read-only, writes `/data/windsports-stats.json` |
 | `infra/bootstrap/` | CDK bootstrap template (qualifier `du`, deploy role limited to `du-*` stacks) |
 | `.github/workflows/` | `deploy-test.yml`: every push to `main` goes to `test.digitaluniverse.ch`; `deploy-prod.yml`: every tag `v*` goes to `www.digitaluniverse.ch` |
 | `hoststar/` | `.htaccess` for the Hoststar webspace: 301 from `digitaluniverse.ch` to `https://www.digitaluniverse.ch` |
@@ -18,7 +19,7 @@ Node 26 (`.nvmrc`), npm workspaces.
 ```sh
 npm ci
 npm run dev -w site      # local dev server
-npm run typecheck        # tsc in site and infra
+npm run typecheck        # tsc in site, infra and stats
 npm test                 # builds the site, then runs all Vitest suites
 npm run ci               # typecheck + test, what CI runs before deploying
 ```
@@ -65,6 +66,19 @@ npx cdk bootstrap aws://386691060292/eu-central-1 aws://386691060292/us-east-1 \
    output `DistributionDomainName`.
 3. Push to GitHub; from then on every push to `main` deploys `du-test-*` via OIDC (role `du-github-deploy`).
 
+### Usage-figures job Windsports
+
+Each `du-<stage>-web` contains the Lambda `du-<stage>-windsports-stats`: daily at 03:15 Europe/Zurich it
+reads the app's raw data (read only) and writes `/data/windsports-stats.json` to the stage's `DataBucket`.
+A failed run leaves the last file and mails the operator via the SNS topic `du-<stage>-alarms`.
+
+After the first deploy of a stage:
+
+1. Confirm the SNS e-mail subscription of `du-<stage>-alarms` (mail to `info@digitaluniverse.ch`).
+2. Invoke the job once by hand, so the file exists before the first scheduled run:
+   `aws lambda invoke --function-name du-test-windsports-stats --profile du out.json`.
+   For prod (`du-prod-windsports-stats`) only after `du-prod-web` is deployed.
+
 `du-shared` is never deployed by a workflow. After a change to it (e.g. the trust of the deploy role,
 which admits `refs/heads/main` and `refs/tags/v*`), deploy it locally:
 `npx cdk deploy du-shared --profile du`.
@@ -79,9 +93,10 @@ It is deployed by `.github/workflows/deploy-prod.yml` when a tag `v*` is pushed:
 `check:release` fails and names the files while `site/dist` contains `PLATZHALTER`. Placeholders live in:
 
 - `site/src/imprint.ts`: operator data of the imprint and the privacy policy;
-- `site/src/consulting.ts`: facts of the consulting microsite Enterprise Architektur (role, profile,
-  experience, references) and the portrait flag `portraitPending`; while it is `true` the page shows
-  `site/src/assets/portrait-placeholder.svg`, which is marked `PLATZHALTER` too;
+- `site/src/consulting.ts`: the consulting microsite Enterprise Architektur still lacks only the name
+  (taken from `imprint.ts`) and the portrait: the flag `portraitPending` and the alt texts `portraitAlt`;
+  while the flag is `true` the page shows `site/src/assets/portrait-placeholder.svg`, which is marked
+  `PLATZHALTER` too. Services, profile, experience, credentials and references are filled in;
 - `site/src/pages/de/datenschutz.astro`, `site/src/pages/en/privacy.astro`: the retention period of
   contact e-mails (2 years), not yet confirmed by the operator.
 
@@ -97,9 +112,9 @@ git tag v1.0.0 && git push origin v1.0.0         # release
 1. Deliver the imprint data (name, postal address, e-mail, UID if any) and enter it in
    `site/src/imprint.ts`; check the texts on `test.digitaluniverse.ch`.
 2. For the consulting microsite: deliver the portrait (replace the import in
-   `site/src/components/Consulting.astro`, set `portraitPending = false`, write the real alt text),
-   the profile, the experience and the references in `site/src/consulting.ts`; set a reference's
-   `client` only with the client's written approval.
+   `site/src/components/Consulting.astro`, set `portraitPending = false`, write the real alt text in
+   `site/src/consulting.ts`); the name comes with the imprint data. Set a reference's `client` only
+   with the client's written approval.
 3. Confirm the retention period of contact e-mails in the privacy pages (DE/EN) and remove its
    `PLATZHALTER`.
 4. Send a test mail via the contact link of the microsite on `test.digitaluniverse.ch` and check that

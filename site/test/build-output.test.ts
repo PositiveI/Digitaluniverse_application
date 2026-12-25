@@ -9,7 +9,7 @@ import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { areaStatus, areas } from '../src/areas';
-import { consulting, consultingPath, portraitPending, referenceLine, references, type Reference } from '../src/consulting';
+import { consulting, consultingMailto, consultingPath, portraitPending, referenceLine, references, type Reference } from '../src/consulting';
 import { alternatePath, languages, pagePath, ui, type Lang } from '../src/i18n';
 import { operator } from '../src/imprint';
 import { formatPrice, listedProducts, productImages, shopEnabled, shopPath, shopSettings, shopUi } from '../src/shop';
@@ -318,7 +318,7 @@ describe('build output', () => {
   });
 
   for (const lang of ['de', 'en'] as const) {
-    it(`E01-REQ-09/11, E02-REQ-05: /${lang}/ shows the three areas in its language, only Garmin apps linked`, () => {
+    it(`E01-REQ-09/11, E02-REQ-05, E03-REQ-15: /${lang}/ shows the three areas in its language, Garmin apps and EA linked`, () => {
       const html = readFileSync(join(dist, lang, 'index.html'), 'utf8');
       const cards = [...html.matchAll(/<(a|div)\b[^>]*data-area-card="([^"]+)"[^>]*>([\s\S]*?)<\/\1>(?=<(?:a|div)\b[^>]*data-area-card|<\/section>)/g)];
       expect(cards.map((c) => c[2])).toEqual(areas.map((a) => a.id));
@@ -329,9 +329,11 @@ describe('build output', () => {
         expect(card[3]).toContain(areaStatus(area, lang).label);
         expect(card[1]).toBe(areaStatus(area, lang).href ? 'a' : 'div');
       });
-      expect(cards.map((c) => c[1])).toEqual(['a', 'div', 'div']);
+      expect(cards.map((c) => c[1])).toEqual(['a', 'div', 'a']);
       expect(cards[0][0]).toMatch(new RegExp(`^<a\\b[^>]*href="/${lang}/windsports/"`));
       expect(cards[0][3]).toContain(ui[lang].areaLivePage);
+      expect(cards[2][0]).toMatch(new RegExp(`^<a\\b[^>]*href="${consultingPath(lang)}"`));
+      expect(cards[2][3]).toContain(ui[lang].areaLivePage);
       expect(html).toContain(ui[lang].homeHeadingHighlight);
       expect(html.match(/class="grad"/g)).toHaveLength(1);
     });
@@ -352,6 +354,32 @@ describe('build output', () => {
       '<h2>Contact by e-mail</h2>', 'Hoststar', 'Hoststar as processor', '2 years',
     ],
   };
+  // E02-REQ-30 (D-2): section on the usage statistics of the Windsports app, after the access logs.
+  const usageStatistics = {
+    '/de/datenschutz/': {
+      heading: '<h2 id="nutzungsstatistik-windsports">Nutzungsstatistik der App Windsports</h2>',
+      after: '<h2>Zugriffsprotokolle</h2>',
+      terms: ['Session-ID', 'Uhrenmodell', 'Name und Version der App', 'Aktivität', 'Geräte-ID der Uhr', 'Startzeit', 'Standort', 'Zweck', 'Arbeitsspeicher', 'nur Summen', 'mindestens 10 Uhren', 'Frankfurt', 'Rechte nach revDSG'],
+    },
+    '/en/privacy/': {
+      heading: '<h2 id="windsports-usage-statistics">Usage statistics of the Windsports app</h2>',
+      after: '<h2>Access logs</h2>',
+      terms: ['session ID', 'watch model', 'name and version of the app', 'activity', 'device ID of the watch', 'start time', 'location', 'purpose', 'working memory', 'Only totals', 'at least 10 watches', 'Frankfurt', 'Your rights under the FADP'],
+    },
+  } as const;
+  for (const [path, { heading, after, terms }] of Object.entries(usageStatistics)) {
+    it(`E02-REQ-30: ${path} has the section on the usage statistics of the Windsports app after the access logs`, () => {
+      const html = readFileSync(join(dist, ...path.split('/').filter(Boolean), 'index.html'), 'utf8');
+      const start = html.indexOf(heading);
+      expect(start).toBeGreaterThan(html.indexOf(after));
+      expect(html.indexOf(after)).toBeGreaterThan(-1);
+      const section = html.slice(start, html.indexOf('<h2', start + heading.length)).replace(/\s+/g, ' ');
+      for (const term of terms) expect(section, term).toContain(term);
+      expect(section.match(/<li\b/g)).toHaveLength(7);
+      expect(section).toContain(`href="mailto:${operator.email}"`);
+    });
+  }
+
   for (const [path, terms] of Object.entries(required)) {
     it(`E01-REQ-08: ${path} has its required content`, () => {
       const html = readFileSync(join(dist, ...path.split('/').filter(Boolean), 'index.html'), 'utf8');
@@ -405,7 +433,8 @@ describe('build output', () => {
       it(`E03-REQ-04/06: ${path} has the mailto button and the address as plain text`, () => {
         const { main } = page(path);
         expect(operator.email).toBe('info@digitaluniverse.ch');
-        const mail = links(main).filter((l) => l.href === 'mailto:info@digitaluniverse.ch');
+        const mail = links(main).filter((l) => l.href === consultingMailto(lang));
+        expect(consultingMailto(lang)).toMatch(/^mailto:info@digitaluniverse\.ch\?subject=/);
         expect(mail.some((l) => /class="[^"]*\bbutton-primary\b/.test(l.attrs))).toBe(true);
         const outsideLinks = main.replace(/<a\b[^>]*>[\s\S]*?<\/a>/g, '');
         expect(outsideLinks).toContain('>info@digitaluniverse.ch<');

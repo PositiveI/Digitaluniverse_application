@@ -1,7 +1,7 @@
 // Microsite Windsports (E02): path, Connect IQ Store link, page texts and the app features
 // in both languages. One source for the page and the tests. The page texts live here and not
-// in i18n.ts so that the shared file stays untouched and later stories (usage figures,
-// shop teasers) extend the page in one place.
+// in i18n.ts so that the shared file stays untouched and later stories extend the page in one
+// place: usage figures (Story 3.2, texts stats*; logic in windsports-stats.ts), shop teasers (3.3).
 // Feature texts are drafted from the app code (GarminIqWindsurf) and checked by the operator.
 import type { ImageMetadata } from 'astro';
 import type { Lang } from './i18n';
@@ -37,8 +37,22 @@ export const windsportsText = {
     intro:
       'Windsports zeichnet deine Session auf der Garmin-Uhr auf: Tempo, Bestwerte, Halsen und Distanz. Danach findest du alles in Garmin Connect.',
     storeButton: 'Zum Connect IQ Store',
+    // Usage-figures band under the stage (Story 3.2, EXPERIENCE.md «Kennzahl-Band»).
+    statsHeading: 'Windsports in Zahlen',
+    statsWatches: 'Uhren nutzen Windsports',
+    statsSessions: 'Sessions aufgezeichnet',
+    statsCountries: 'Länder mit mindestens 10 Uhren',
+    statsCountriesList: 'Länder',
+    statsApprox: 'ungefähr',
+    statsMore: '+{n} weitere',
+    statsAsOf: 'Stand: ',
+    statsAsOfTail: ' · täglich aktualisiert · ohne Personendaten',
     featuresLabel: 'Funktionen',
     featuresHeading: 'Was Windsports kann',
+    moreHeading: 'Ausserdem',
+    storeLabel: 'Connect IQ Store',
+    storeHeading: 'Windsports auf deine Uhr',
+    storeText: 'Gratis im Connect IQ Store. Installieren, Sportart wählen, aufs Wasser.',
     homeLabel: 'Digital Universe',
     homeHeading: 'Mehr aus dem Labor',
     homeText: 'Windsports ist ein Projekt von Digital Universe. Auf der Hauptseite findest du die anderen Bereiche.',
@@ -55,8 +69,21 @@ export const windsportsText = {
     intro:
       'Windsports records your session on your Garmin watch: speed, best runs, jibes and distance. Afterwards you find everything in Garmin Connect.',
     storeButton: 'Open in the Connect IQ Store',
+    statsHeading: 'Windsports in numbers',
+    statsWatches: 'watches use Windsports',
+    statsSessions: 'sessions recorded',
+    statsCountries: 'countries with at least 10 watches',
+    statsCountriesList: 'Countries',
+    statsApprox: 'about',
+    statsMore: '+{n} more',
+    statsAsOf: 'As of ',
+    statsAsOfTail: ' · updated daily · no personal data',
     featuresLabel: 'Features',
     featuresHeading: 'What Windsports does',
+    moreHeading: 'Also',
+    storeLabel: 'Connect IQ Store',
+    storeHeading: 'Get Windsports on your watch',
+    storeText: 'Free in the Connect IQ Store. Install, pick your sport, go out on the water.',
     homeLabel: 'Digital Universe',
     homeHeading: 'More from the lab',
     homeText: 'Windsports is a Digital Universe project. The home page shows the other areas.',
@@ -64,7 +91,7 @@ export const windsportsText = {
   },
 } as const satisfies Record<Lang, Record<string, string>>;
 
-/** Line icons of the feature cards (24px grid, 2px stroke, round caps; BRAND.md «Symbole»). */
+/** Line icons of the features, shared by cards and rows (24px grid, 2px stroke, round caps; BRAND.md «Symbole»). */
 export type FeatureIcon = 'speed' | 'trophy' | 'jibe' | 'lap' | 'map' | 'clock' | 'activity' | 'connect' | 'settings';
 
 export interface Screenshot {
@@ -82,7 +109,10 @@ export interface Feature {
   readonly icon: FeatureIcon;
   readonly title: Record<Lang, string>;
   readonly text: Record<Lang, string>;
-  /** Screenshot on the real watch, delivered by the operator (OQ-6). Without it the card has no image. */
+  /**
+   * Screenshot on the real watch, delivered by the operator (OQ-6). With it the feature is a card
+   * among the views; without it the feature appears as a row under «Ausserdem» (splitFeatures).
+   */
   readonly screenshot?: Screenshot;
 }
 
@@ -198,3 +228,15 @@ export const features: readonly Feature[] = [
     },
   },
 ];
+
+/**
+ * Splits the features by the field `screenshot` (E02-REQ-22, E02-REQ-23): views with a
+ * screenshot become cards, all others rows under «Ausserdem». Both groups keep the order of the
+ * list, so a feature that gets a screenshot later moves from the rows to the cards by itself.
+ */
+export function splitFeatures(list: readonly Feature[]): { views: Feature[]; more: Feature[] } {
+  return {
+    views: list.filter((feature) => feature.screenshot),
+    more: list.filter((feature) => !feature.screenshot),
+  };
+}

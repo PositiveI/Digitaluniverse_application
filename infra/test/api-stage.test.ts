@@ -144,7 +144,7 @@ describe('CloudFront /api/* (du-<stage>-web)', () => {
   it('forwards /api/* uncached over HTTPS with all viewer headers except Host', () => {
     web.hasResourceProperties('AWS::CloudFront::Distribution', {
       DistributionConfig: Match.objectLike({
-        CacheBehaviors: [
+        CacheBehaviors: Match.arrayWith([
           Match.objectLike({
             PathPattern: '/api/*',
             ViewerProtocolPolicy: 'https-only',
@@ -152,7 +152,7 @@ describe('CloudFront /api/* (du-<stage>-web)', () => {
             CachePolicyId: '4135ea2d-6df8-44a3-9df3-4b5a84be39ad',
             OriginRequestPolicyId: 'b689b0a8-53d0-40ab-baf2-68738e2966ac',
           }),
-        ],
+        ]),
       }),
     });
     const origins = web.toJSON().Resources;
@@ -162,7 +162,8 @@ describe('CloudFront /api/* (du-<stage>-web)', () => {
 
   it('AD-23: www has no /api/* route until the shop goes live (Story 2.3)', () => {
     const distribution = Object.values(prodWeb.findResources('AWS::CloudFront::Distribution'))[0];
-    expect(distribution.Properties.DistributionConfig.CacheBehaviors).toBeUndefined();
+    const patterns = (distribution.Properties.DistributionConfig.CacheBehaviors ?? []).map((b: { PathPattern: string }) => b.PathPattern);
+    expect(patterns).not.toContain('/api/*');
     expect(JSON.stringify(prodWeb.toJSON())).not.toContain('du-prod-api');
     expect(stacks.prodApi.stack.stackName).toBe('du-prod-api');
   });
