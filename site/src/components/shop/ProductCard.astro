@@ -44,7 +44,7 @@ const image = product?.images[0];
     <span class="sold-out label" data-sold-out hidden={product?.status !== 'sold-out'}>{t.soldOut}</span>
     <h3 data-live-name>{product?.name[lang]}</h3>
     <span class="short" data-live-short>{product?.short[lang]}</span>
-    <Price price={product?.price ?? null} lang={lang} vatNote={vatNote} />
+    <Price price={product?.price ?? null} shipping={product?.shipping ?? null} lang={lang} vatNote={vatNote} />
     <span class="status">{t.viewProduct}</span>
   </span>
 </a>

@@ -131,6 +131,21 @@ describe('productsStore', () => {
     expect(await seedStore(taken.client, 't').putProductIfAbsent(storedProduct(), { at: entry.at, action: 'seed', by: 'seed' })).toBe('exists');
   });
 
+  it('Story 2.6: seedStore.updateProduct (shipping migration) writes like a save: Put under version, log, ADD revision', async () => {
+    const { client, commands } = fakeClient();
+    const next = storedProduct({ version: 2, shipping: 500, updatedBy: 'seed' });
+    const migration = { at: entry.at, action: 'update' as const, by: 'seed', fromVersion: 1, toVersion: 2, changed: ['shipping'] };
+    expect(await seedStore(client, 't').updateProduct(next, 1, migration)).toBe('ok');
+    const items = commands[0].input.TransactItems as Array<Record<string, Record<string, unknown>>>;
+    expect(items[0].Put).toMatchObject({ Item: { PK: 'PRODUCT', SK: 'sup-board-lock', version: 2, shipping: 500 }, ConditionExpression: '#version = :v', ExpressionAttributeValues: { ':v': 1 } });
+    expect(items[1].Put.Item).toMatchObject({ PK: 'PRODUCTLOG#sup-board-lock', action: 'update', by: 'seed', changed: ['shipping'] });
+    expect(items[2].Update).toMatchObject({ UpdateExpression: 'ADD #revision :one' });
+    const conflict = fakeClient(() => {
+      throw cancelled();
+    });
+    expect(await seedStore(conflict.client, 't').updateProduct(next, 1, migration)).toBe('conflict');
+  });
+
   it('the product sources never scan and never touch ORDER# keys', () => {
     for (const file of ['products-store.ts', 'products-admin.ts', 'products-seed.ts', 'catalog.ts']) {
       const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');

@@ -1,5 +1,7 @@
 // Confirmation /de/shop/bestaetigung/, /en/shop/confirmation/ (E04-REQ-20, -45, -53, -54): shows the
 // answer of POST /api/orders from sessionStorage; there is no public read endpoint (AD-8).
+// Story 2.6 (E04-REQ-99): subtotal, shipping and total incl. shipping; the Twint amount is the total. An answer
+// without shipping (order stored before 2.6) shows only its total, without shipping row.
 // Pure functions first (tested in site/test/checkout.test.ts), DOM code below; nothing runs on import.
 import { formatLongDate, formatShortDate, paymentDeadline } from '../../../shared/src/dates.ts';
 import { formatChf } from '../../../shared/src/products.ts';
@@ -33,6 +35,9 @@ export function confirmationView(stored: StoredConfirmation, lang: Lang, names: 
   const { order } = stored;
   return {
     orderNumber: order.orderNumber,
+    /** Subtotal and shipping rows, only when the answer has shipping (Story 2.6). */
+    subtotal: order.shipping !== undefined ? formatChf(order.subtotal ?? order.total - order.shipping) : undefined,
+    shipping: order.shipping !== undefined ? formatChf(order.shipping) : undefined,
     total: formatChf(order.total),
     /** Plain amount for copying into Twint: «107.00». */
     amountPlain: (order.total / 100).toFixed(2),
@@ -88,6 +93,9 @@ export function initConfirmation(): void {
   const set = (selector: string, text: string) => root.querySelectorAll(selector).forEach((node) => (node.textContent = text));
   set('[data-order-number]', v.orderNumber);
   set('[data-order-total]', v.total);
+  set('[data-order-subtotal]', v.subtotal ?? '');
+  set('[data-order-shipping]', v.shipping ?? '');
+  root.querySelectorAll<HTMLElement>('[data-order-subtotal-row], [data-order-shipping-row]').forEach((row) => (row.hidden = v.shipping === undefined));
   set('[data-ordered-on]', v.orderedOn);
   set('[data-step-amount]', fill(t.stepAmount, { amount: v.total }));
   set('[data-step-reference]', fill(t.stepReference, { number: v.orderNumber }));

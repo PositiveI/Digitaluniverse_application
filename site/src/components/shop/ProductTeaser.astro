@@ -45,7 +45,7 @@ const status = t.viewProduct.replace(/\s*→\s*$/, '');
         <span class="sold-out label" data-sold-out hidden>{t.soldOut}</span>
         <span class="name" data-live-name />
         <span class="short" data-live-short />
-        <Price price={null} lang={lang} vatNote={settings.vatNote[lang]} />
+        <Price price={null} shipping={null} lang={lang} vatNote={settings.vatNote[lang]} />
         <span class="status" data-teaser-status>
           {status} <span aria-hidden="true">→</span>
         </span>
@@ -71,7 +71,7 @@ const status = t.viewProduct.replace(/\s*→\s*$/, '');
         <span class="sold-out label" data-sold-out hidden={!soldOut}>{t.soldOut}</span>
         <span class="name" data-live-name>{product.name[lang]}</span>
         <span class="short" data-live-short>{product.short[lang]}</span>
-        <Price price={product.price} lang={lang} vatNote={settings.vatNote[lang]} />
+        <Price price={product.price} shipping={product.shipping} lang={lang} vatNote={settings.vatNote[lang]} />
         <span class="status" data-teaser-status>
           {status} <span aria-hidden="true">→</span>
         </span>

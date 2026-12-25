@@ -38,6 +38,7 @@ const product = (over: Partial<StoredProduct> = {}): StoredProduct => ({
   order: 10,
   status: 'visible',
   price: 3900,
+  shipping: 500,
   name: { de: 'SUP Board Lock', en: 'SUP Board Lock' },
   short: { de: 'Kurz', en: 'Short' },
   description: { de: ['Absatz'], en: ['Paragraph'] },

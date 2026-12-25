@@ -22,6 +22,7 @@ const stored = (over: Partial<StoredProduct> = {}): StoredProduct => ({
   order: 10,
   status: 'visible',
   price: 4250,
+  shipping: 500,
   name: { de: 'SUP Board Lock', en: 'SUP Board Lock' },
   short: { de: 'Kurz', en: 'Short' },
   description: { de: ['Absatz'], en: ['Paragraph'] },
@@ -40,6 +41,7 @@ const stored = (over: Partial<StoredProduct> = {}): StoredProduct => ({
 const form = (p: StoredProduct = stored()) => ({
   status: p.status,
   price: p.price,
+  shipping: p.shipping,
   name: { ...p.name },
   short: { ...p.short },
   description: { de: [...p.description.de], en: [...p.description.en] },
@@ -75,6 +77,11 @@ describe('checkProductInput', () => {
     ['nine paragraphs', { description: { de: Array(9).fill('x'), en: ['x'] } }, ['description.de']],
     ['an unknown status', { status: 'sichtbar' }, ['status']],
     ['an order below 0', { order: -1 }, ['order']],
+    ['shipping -1 (Story 2.6)', { shipping: -1 }, ['shipping']],
+    ['shipping in francs', { shipping: 5.5 }, ['shipping']],
+    ['shipping as text', { shipping: '5' }, ['shipping']],
+    ['shipping over 10000 francs', { shipping: 1_000_001 }, ['shipping']],
+    ['no shipping key', { shipping: undefined }, ['shipping']],
   ])('rejects %s', (_case, patch, fields) => {
     expect(checkProductInput({ ...form(), ...patch }, stored())).toEqual({ ok: false, code: 'invalid_product', fields });
   });
@@ -129,6 +136,13 @@ describe('checkProductInput', () => {
     expect(checkProductInput(form()).ok).toBe(true);
   });
 
+  it('shipping (Story 2.6): integer Rappen 0..1000000 or null, taken into the value', () => {
+    for (const shipping of [0, 500, 800, 1_000_000, null]) {
+      const result = checkProductInput({ ...form(), shipping }, stored());
+      expect(result.ok && result.value.shipping).toBe(shipping);
+    }
+  });
+
   it.each([
     ['not an object', null],
     ['an unknown key', { ...form(), prize: 1 }],
@@ -164,6 +178,15 @@ describe('listingBlockers (AD-38, Story 2.4)', () => {
     expect(listingBlockers(alt, { wwwRules: true })).toEqual(['images[0].alt.en']);
   });
 
+  it('listed needs a shipping amount (Story 2.6, E04-REQ-104); hidden may lack it; no attribute counts as 500', () => {
+    expect(listingBlockers(stored({ shipping: null }), { wwwRules: false })).toEqual(['shipping']);
+    expect(listingBlockers(stored({ shipping: null, status: 'sold-out' }), { wwwRules: false })).toEqual(['shipping']);
+    expect(listingBlockers(stored({ shipping: null, status: 'hidden' }), { wwwRules: true })).toEqual([]);
+    const { shipping: _, ...old } = stored();
+    expect(listingBlockers(old, { wwwRules: false })).toEqual([]);
+    expect(listingBlockers(stored({ shipping: 0 }), { wwwRules: false })).toEqual([]);
+  });
+
   it('isOrderableOn applies the stage rules (E04-REQ-76)', () => {
     expect(isOrderableOn(stored(), { wwwRules: false })).toBe(true);
     expect(isOrderableOn(stored(), { wwwRules: true })).toBe(false);
@@ -173,7 +196,7 @@ describe('listingBlockers (AD-38, Story 2.4)', () => {
 
 describe('public catalogue (AD-34)', () => {
   const products = [
-    stored({ slug: 'b', order: 20 }),
+    stored({ slug: 'b', order: 20, shipping: 800 }),
     stored({ slug: 'a', order: 30, status: 'sold-out', price: null }),
     stored({ slug: 'c', order: 10, status: 'hidden' }),
   ];
@@ -184,6 +207,12 @@ describe('public catalogue (AD-34)', () => {
     expect(catalog.hidden).toEqual(['c']);
     expect(catalog.revision).toBe(7);
     expect(catalog.generatedAt).toBe('2026-12-25T10:00:00.000Z');
+  });
+
+  it('carries the shipping of each product (Story 2.6); a record without it gets 500', () => {
+    expect(catalog.products.map((p) => p.shipping)).toEqual([800, 500]);
+    const { shipping: _, ...old } = stored({ slug: 'old' });
+    expect(toPublicCatalog([old as StoredProduct], 1, new Date()).products[0].shipping).toBe(500);
   });
 
   it('never contains version, updatedBy, rendering or image keys', () => {
@@ -202,6 +231,10 @@ describe('public catalogue (AD-34)', () => {
   it('parsePublicCatalog accepts its own output and rejects anything else', () => {
     expect(parsePublicCatalog(JSON.parse(JSON.stringify(catalog)))).toEqual(catalog);
     expect(parsePublicCatalog({ ...catalog, hidden: undefined })?.hidden).toEqual([]);
+    // Story 2.6: a catalogue published before 2.6 has no shipping: 500.
+    const { shipping: _, ...old } = catalog.products[0];
+    expect(parsePublicCatalog({ ...catalog, products: [old] })?.products[0].shipping).toBe(500);
+    expect(parsePublicCatalog({ ...catalog, products: [{ ...old, shipping: 0 }] })?.products[0].shipping).toBe(0);
     const product = catalog.products[0];
     for (const bad of [
       null,
@@ -213,6 +246,11 @@ describe('public catalogue (AD-34)', () => {
       { ...catalog, products: [{ ...product, images: [{ ...product.images[0], src: 'https://evil.example/x.png' }] }] },
       { ...catalog, products: [{ ...product, images: [{ ...product.images[0], src: 'javascript:alert(1)' }] }] },
       { ...catalog, hidden: ['Not A Slug'] },
+      { ...catalog, products: [{ ...product, shipping: null }] },
+      { ...catalog, products: [{ ...product, shipping: -1 }] },
+      { ...catalog, products: [{ ...product, shipping: 5.5 }] },
+      { ...catalog, products: [{ ...product, shipping: '500' }] },
+      { ...catalog, products: [{ ...product, shipping: 1_000_001 }] },
     ]) {
       expect(parsePublicCatalog(bad)).toBeUndefined();
     }
@@ -239,7 +277,7 @@ describe('seed mapping (AD-40)', () => {
       const { products, images } = seedProducts(content, { wwwRules, now });
       expect(products.map((p) => p.slug).sort()).toEqual(['action-cam-hardcase', 'ebike-chain-butler', 'sup-board-lock', 'windsurf-nose-guard']);
       for (const p of products) {
-        expect(p).toMatchObject({ status: 'hidden', version: 1, updatedBy: SEED_ACTOR, createdAt: now.toISOString(), price: null });
+        expect(p).toMatchObject({ status: 'hidden', version: 1, updatedBy: SEED_ACTOR, createdAt: now.toISOString(), price: null, shipping: 500 });
         for (const image of p.images) {
           expect(image.id).toMatch(IMAGE_ID);
           expect(image.ext).toBe('png');

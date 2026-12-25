@@ -1,5 +1,5 @@
 // Page «Artikel» of the admin (Stories 2.4 and 2.5, EXPERIENCE «Artikel», mockup artikel.html): list with order
-// mode, «+ Artikel anlegen» and the section «Gelöscht»; editor with status, price, texts DE/EN, three image
+// mode, «+ Artikel anlegen» and the section «Gelöscht»; editor with status, price, shipping (Story 2.6), texts DE/EN, three image
 // slots (upload straight to S3 with a presigned POST, replace, remove, order, alt texts, 3D checkbox), change
 // log, delete with inline confirmation, save bar; /admin/artikel/neu creates a hidden draft. Saving publishes
 // at once (status «Ausgeblendet» is the draft). Every node comes from el(); product texts only ever as text
@@ -31,6 +31,7 @@ import {
   orderItems,
   parsePrice,
   parseProductDraft,
+  parseShipping,
   priceInputText,
   positionAnnouncement,
   productPath,
@@ -294,6 +295,7 @@ function listPage(ctx: ProductsContext, data: ProductList, options: { orderMode?
         note ? el('span', { class: 'moved-note' }, note) : null,
       ),
       el('td', { class: 'r price' }, r.price),
+      el('td', { class: 'r price shipping' }, r.shipping),
       el('td', { class: 'state' }, productPill(r.status), r.check ? el('span', { class: 'due' }, r.check) : null),
       el('td', { class: 'hide-m muted changed' }, r.changed),
       mode === 'order'
@@ -334,7 +336,7 @@ function listPage(ctx: ProductsContext, data: ProductList, options: { orderMode?
               el(
                 'tr',
                 {},
-                ...productText.columns.map((c, i) => el('th', { class: i === 3 ? 'r' : i === 5 ? 'hide-m' : undefined }, c)),
+                ...productText.columns.map((c, i) => el('th', { class: i === 3 || i === 4 ? 'r' : i === 6 ? 'hide-m' : undefined }, c)),
                 mode === 'order' ? el('th', {}, el('span', { class: 'visually-hidden' }, productText.moveColumn)) : null,
               ),
             ),
@@ -456,6 +458,16 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, in
   fields.set('f-price', priceInput);
   const priceBox = el('div', { class: 'prefix' }, el('span', {}, productText.currency), priceInput);
   const priceChange = el('span', { class: 'hint', id: 'f-price-change' });
+  // Story 2.6: shipping of the product next to the price, same form of input (CHF prefix, decimal keyboard).
+  const shippingInput = el('input', {
+    id: 'f-shipping',
+    name: 'shipping',
+    inputmode: 'decimal',
+    autocomplete: 'off',
+    'aria-describedby': 'f-shipping-err f-shipping-hint',
+  }) as HTMLInputElement;
+  fields.set('f-shipping', shippingInput);
+  const shippingBox = el('div', { class: 'prefix' }, el('span', {}, productText.currency), shippingInput);
 
   const radios = new Map<ProductStatus, HTMLInputElement>();
   const radioLabels = new Map<ProductStatus, HTMLElement>();
@@ -518,6 +530,7 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, in
   const readForm = (): ProductForm => ({
     status: checkedStatus(),
     price: priceInput.value,
+    shipping: shippingInput.value,
     slug: slugInput ? slugInput.value : saved!.slug,
     name: { de: value('name.de'), en: value('name.en') },
     short: { de: value('short.de'), en: value('short.en') },
@@ -526,6 +539,7 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, in
   });
   const setForm = (form: ProductForm) => {
     priceInput.value = form.price;
+    shippingInput.value = form.shipping;
     for (const s of productStatuses) radios.get(s)!.checked = s === form.status;
     if (slugInput) slugInput.value = form.slug;
     for (const field of ['name', 'short', 'description'] as const) {
@@ -1021,7 +1035,8 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, in
     for (const span of errSpans.values()) span.textContent = '';
     for (const node of fields.values()) if (node.classList.contains('slot')) node.classList.remove('invalid');
     priceBox.classList.remove('invalid');
-    radioLabels.get('visible')!.classList.remove('invalid');
+    shippingBox.classList.remove('invalid');
+    for (const label of radioLabels.values()) label.classList.remove('invalid');
     for (const e of errors) {
       const id = fieldId(e.path === 'images' ? 'images[0]' : e.path);
       const node = fields.get(id) ?? (e.path === 'images' ? fields.get('f-img-0') : undefined);
@@ -1029,11 +1044,14 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, in
       if (node?.classList.contains('slot')) node.classList.add('invalid');
       const span = errSpans.get(id);
       if (span) span.textContent = span.textContent ? `${span.textContent} ${e.message}` : e.message;
-      if (e.path === 'price') {
-        priceBox.classList.add('invalid');
+      if (e.path === 'price' || e.path === 'shipping') {
+        (e.path === 'price' ? priceBox : shippingBox).classList.add('invalid');
         if (e.kind === 'product_not_listable') {
-          radios.get('visible')!.setAttribute('aria-invalid', 'true');
-          radioLabels.get('visible')!.classList.add('invalid');
+          // Price blocks «Verfügbar»; missing shipping blocks the status that is checked (also «Ausverkauft»).
+          const checked = [...radios].find(([, input]) => input.checked)?.[0];
+          const status: ProductStatus = e.path === 'shipping' && checked ? checked : 'visible';
+          radios.get(status)!.setAttribute('aria-invalid', 'true');
+          radioLabels.get(status)!.classList.add('invalid');
         }
       }
     }
@@ -1092,7 +1110,7 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, in
     const kept = marked.filter((e) => {
       if (now.some((n) => n.path === e.path)) return false;
       // Errors only the API knows (www blockers, a taken address) stay until the value changes.
-      const serverOnly = (e.kind === 'product_not_listable' && e.path !== 'price') || e.path === 'slug';
+      const serverOnly = (e.kind === 'product_not_listable' && e.path !== 'price' && e.path !== 'shipping') || e.path === 'slug';
       return serverOnly && fieldValue(e.path) === errorValues.get(e.path);
     });
     errors = [...errors.filter((e) => fieldId(e.path) !== id), ...now, ...kept];
@@ -1420,12 +1438,24 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, in
     el('h2', { id: 'h-st' }, productText.sectionStatus),
     el(
       'div',
-      { class: 'field' },
-      el('label', { for: 'f-price' }, productText.price),
-      priceBox,
-      errSpan('f-price'),
-      el('span', { class: 'hint', id: 'f-price-hint' }, productText.priceHint),
-      priceChange,
+      { class: 'amounts' },
+      el(
+        'div',
+        { class: 'field' },
+        el('label', { for: 'f-price' }, productText.price),
+        priceBox,
+        errSpan('f-price'),
+        el('span', { class: 'hint', id: 'f-price-hint' }, productText.priceHint),
+        priceChange,
+      ),
+      el(
+        'div',
+        { class: 'field' },
+        el('label', { for: 'f-shipping' }, productText.shipping),
+        shippingBox,
+        errSpan('f-shipping'),
+        el('span', { class: 'hint', id: 'f-shipping-hint' }, productText.shippingHint),
+      ),
     ),
     isNew
       ? el('div', { class: 'field' }, el('span', { class: 'label' }, productText.statusLegend), productPill('hidden'), el('p', { class: 'small muted' }, productText.newStatusHint))
@@ -1465,7 +1495,7 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, in
 
   // Saved values, or the changes kept over a new login (EXPERIENCE «Sitzung abgelaufen»).
   const rawDraft = sessionStorage.getItem(DRAFT_KEY);
-  const draft = parseProductDraft(rawDraft, draftSlug, saved ? version : 0, saved?.images ?? []);
+  const draft = parseProductDraft(rawDraft, draftSlug, saved ? version : 0, saved?.images ?? [], baseForm().shipping);
   if (rawDraft && rawDraft.includes(`"slug":${JSON.stringify(draftSlug)}`)) sessionStorage.removeItem(DRAFT_KEY);
   setForm(draft ?? baseForm());
   if (draft) {
@@ -1473,7 +1503,7 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, in
     slugTouched = isNew && draft.slug !== slugFromName(draft.name.de);
   }
 
-  for (const node of [priceInput, ...texts.values(), ...radios.values(), ...(slugInput ? [slugInput] : [])]) {
+  for (const node of [priceInput, shippingInput, ...texts.values(), ...radios.values(), ...(slugInput ? [slugInput] : [])]) {
     node.addEventListener('input', () => update());
     node.addEventListener('change', () => update());
   }
@@ -1493,6 +1523,13 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, in
     const price = parsePrice(priceInput.value);
     if (price.ok && price.value !== null && priceInput.value !== priceInputText(price.value)) {
       priceInput.value = priceInputText(price.value);
+      update();
+    }
+  });
+  shippingInput.addEventListener('blur', () => {
+    const shipping = parseShipping(shippingInput.value);
+    if (shipping.ok && shipping.value !== null && shippingInput.value !== priceInputText(shipping.value)) {
+      shippingInput.value = priceInputText(shipping.value);
       update();
     }
   });

@@ -98,6 +98,11 @@ describe('computeMetrics (AD-22)', () => {
   it('refuses a launchDate that is no date', () => {
     expect(() => computeMetrics([], '2027-13-40', NOW)).toThrow(/launchDate/);
   });
+
+  it('Story 2.6: KPIs do not change with the order field shipping (no revenue metric)', () => {
+    const withShipping = orders.map((x, i) => ({ ...x, shipping: i % 2 === 0 ? 500 : 800, subtotal: 3900, total: 4400 })) as MetricOrder[];
+    expect(computeMetrics(withShipping, LAUNCH, NOW)).toEqual(m);
+  });
 });
 
 describe('dueLine (E04-REQ-56)', () => {

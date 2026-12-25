@@ -60,11 +60,19 @@ export function realTemplates(): MailTemplates {
 }
 
 /** A product record as orders-public reads it (Story 2.4: from the table, not bundled). */
-export function orderProduct(slug: string, status: OrderProduct['status'], price: number | null, de: string, en: string): OrderProduct {
+export function orderProduct(
+  slug: string,
+  status: OrderProduct['status'],
+  price: number | null,
+  de: string,
+  en: string,
+  shipping: number | null = 500,
+): OrderProduct {
   return {
     slug,
     status,
     price,
+    shipping,
     name: { de, en },
     short: { de: 'Kurz', en: 'Short' },
     description: { de: ['Absatz'], en: ['Paragraph'] },
@@ -101,6 +109,7 @@ export function storedProduct(over: Partial<StoredProduct> = {}): StoredProduct 
     order: 10,
     status: 'visible',
     price: 3900,
+    shipping: 500,
     name: { de: 'SUP Board Lock', en: 'SUP Board Lock' },
     short: { de: 'Ein Schloss für dein Board.', en: 'A lock for your board.' },
     description: { de: ['Absatz eins.', 'Absatz zwei.'], en: ['Paragraph one.', 'Paragraph two.'] },

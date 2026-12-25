@@ -1,6 +1,6 @@
 // Paths and image attributes of the shop that the build and the browser share (Story 2.5): shop.ts (build only)
 // re-exports them, scripts/catalog-live.ts uses them for cards, teasers and the detail route made in the browser.
-import { IMAGE_EDGE, type PublicImage } from '../../shared/src/products.ts';
+import { formatChf, IMAGE_EDGE, type PublicImage } from '../../shared/src/products.ts';
 import { detailSlugs, type Lang } from './i18n';
 
 /** Path of the catalogue or of a product page: shopPath('de') -> '/de/shop/'. Same slug in both languages. */
@@ -27,4 +27,15 @@ export function imageSrcset(image: Pick<PublicImage, 'src' | 'srcSmall' | 'width
   const scale = SMALL_IMAGE_EDGE / Math.max(image.width, image.height);
   if (scale >= 1) return undefined;
   return `${image.srcSmall} ${Math.round(image.width * scale)}w, ${image.src} ${image.width}w`;
+}
+
+/** Story 2.6, E04-REQ-92: words before the shipping amount at every product price, in the page language (INV-1). */
+export const SHIPPING_NOTE = { de: 'zzgl. Versand', en: 'plus shipping' } as const satisfies Record<Lang, string>;
+
+/**
+ * Story 2.6, E04-REQ-92: the shipping note of a product price, «zzgl. Versand CHF 5.00» / «plus shipping CHF 5.00»;
+ * empty without price (sold out without amount, template cards before the live catalogue fills them) or shipping.
+ */
+export function shippingNote(lang: Lang, price: number | null, shipping: number | null): string {
+  return price === null || shipping === null ? '' : `${SHIPPING_NOTE[lang]} ${formatChf(shipping)}`;
 }

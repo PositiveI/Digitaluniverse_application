@@ -245,6 +245,9 @@ export function detailView(order: AdminOrder, now: Date, h: DetailHandlers, flas
         ],
       ],
       [adminText.lines, lines(facts.lines)],
+      // Story 2.6 (E04-REQ-101): subtotal, shipping (amount or «inbegriffen» before 2.6), total incl. shipping.
+      [adminText.subtotal, [el('span', { class: 'mono' }, facts.subtotal)]],
+      [adminText.shipping, [el('span', { class: facts.shipping === adminText.shippingIncluded ? undefined : 'mono' }, facts.shipping)]],
       [adminText.total, [el('b', { class: 'mono' }, facts.total), ` ${adminText.inclShipping}`]],
       [adminText.twintMessage, [el('span', { class: 'mono' }, facts.twint)]],
       [adminText.language, [facts.language]],

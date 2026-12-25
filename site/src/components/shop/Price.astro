@@ -1,25 +1,30 @@
 ---
 // Price with the shipping note and the VAT note from content/shop.json in the page language
-// (E04-REQ-39, E04-REQ-43). Used in catalogue, product page and teaser. Without price (sold out, Story 2.4)
-// no amount is shown; the live catalogue script sets the amount (data-price-amount).
-import { formatPrice, shopUi } from '../../shop';
+// (E04-REQ-43; Story 2.6 E04-REQ-92: «zzgl. Versand CHF 5.00» with the shipping of the product, replaces the
+// «inkl. Versand» of E04-REQ-39). Used in catalogue, product page and teaser. Without price (sold out, Story 2.4)
+// no amount and no shipping note are shown; the live catalogue script sets both (data-price-amount,
+// data-price-shipping).
+import { formatPrice, shippingNote } from '../../shop';
 import type { Lang } from '../../i18n';
 
 interface Props {
   price: number | null;
+  /** Shipping of the product in Rappen (Story 2.6); null where the live catalogue fills it in (templates). */
+  shipping: number | null;
   lang: Lang;
   vatNote: string;
   /** Larger amount on the product page. */
   large?: boolean;
 }
 
-const { price, lang, vatNote, large = false } = Astro.props;
+const { price, shipping, lang, vatNote, large = false } = Astro.props;
+const note = shippingNote(lang, price, shipping);
 ---
 
 <span class:list={['price', { large }]} data-price>
   <span class="amount" data-price-amount>{formatPrice(price)}</span>
   <span class="notes">
-    <span class="shipping">{shopUi[lang].shipping}</span>
+    <span class="shipping" data-price-shipping hidden={note === ''}>{note}</span>
     <span class="vat">{vatNote}</span>
   </span>
 </span>
@@ -48,5 +53,8 @@ const { price, lang, vatNote, large = false } = Astro.props;
     font-size: var(--text-small);
     line-height: 1.5;
     color: var(--ink-muted);
+  }
+  .shipping[hidden] {
+    display: none;
   }
 </style>

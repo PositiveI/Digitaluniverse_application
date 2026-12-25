@@ -46,7 +46,7 @@ export function slugProblem(slug: string): 'format' | 'reserved' | undefined {
 
 export const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** Keys of a product file and of an image entry; any other key (typo, unsupported field) fails the build. */
-export const PRODUCT_KEYS = ['slug', 'order', 'status', 'price', 'name', 'short', 'description', 'images'];
+export const PRODUCT_KEYS = ['slug', 'order', 'status', 'price', 'shipping', 'name', 'short', 'description', 'images'];
 export const IMAGE_KEYS = ['file', 'alt', 'rendering'];
 /** At most this many images per product (one large, two small on the product page). */
 export const MAX_IMAGES = 3;
@@ -67,8 +67,10 @@ export interface ProductData {
   readonly slug: string;
   readonly order: number;
   readonly status: ProductStatus;
-  /** Price in Rappen incl. shipping in Switzerland; null = not delivered yet. */
+  /** Price in Rappen without shipping (Story 2.6); null = not delivered yet. */
   readonly price: number | null;
+  /** Shipping in Rappen (Story 2.6); optional in the file, DEFAULT_SHIPPING when left out. */
+  readonly shipping: number;
   readonly name: Record<Lang, string>;
   readonly short: Record<Lang, string>;
   readonly description: Record<Lang, readonly string[]>;
@@ -80,7 +82,29 @@ export interface CatalogEntry {
   readonly slug: string;
   readonly status: ProductStatus;
   readonly price: number | null;
+  /** Shipping in Rappen (Story 2.6); null = none set (hidden product only, not orderable). */
+  readonly shipping: number | null;
   readonly name: Record<Lang, string>;
+}
+
+/**
+ * Story 2.6: shipping of a product in Rappen when nothing else is set (new products, products of the seed
+ * files, the one-off migration of records stored before 2.6). Each order pays the highest shipping of its
+ * products once.
+ */
+export const DEFAULT_SHIPPING = 500;
+
+/**
+ * Shipping of a product record: a record without the attribute (stored before Story 2.6 and not yet migrated)
+ * counts as DEFAULT_SHIPPING, so ordering never breaks between a code deploy and the migration; null stays null.
+ */
+export function shippingOf(product: { readonly shipping?: number | null }): number | null {
+  return product.shipping === undefined ? DEFAULT_SHIPPING : product.shipping;
+}
+
+/** A valid shipping amount: integer Rappen 0..LIMITS.shippingMax (Story 2.6). */
+export function isShippingAmount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= LIMITS.shippingMax;
 }
 
 export function productFail(file: string, message: string): never {
@@ -117,7 +141,7 @@ export function validateProductData(fileName: string, data: unknown): ProductDat
   const file = `${fileName}.json`;
   if (!isRecord(data)) productFail(file, 'must be a JSON object');
   onlyKeys(file, 'the file', data, PRODUCT_KEYS);
-  const { slug, order, status, price } = data;
+  const { slug, order, status, price, shipping } = data;
   if (typeof slug !== 'string' || !SLUG.test(slug)) productFail(file, 'slug must be lower case letters, digits and dashes');
   if (slug !== fileName) productFail(file, `slug "${slug}" must equal the file name "${fileName}"`);
   if ((RESERVED_SLUGS as readonly string[]).includes(slug)) {
@@ -129,6 +153,9 @@ export function validateProductData(fileName: string, data: unknown): ProductDat
   }
   if (price !== null && (typeof price !== 'number' || !Number.isInteger(price) || price <= 0)) {
     productFail(file, 'price must be a positive integer in Rappen, or null');
+  }
+  if (shipping !== undefined && !isShippingAmount(shipping)) {
+    productFail(file, `shipping must be an integer in Rappen from 0 to ${LIMITS.shippingMax}, or left out (${DEFAULT_SHIPPING})`);
   }
   const name = langTexts(file, 'name', data.name);
   const short = langTexts(file, 'short', data.short);
@@ -153,17 +180,40 @@ export function validateProductData(fileName: string, data: unknown): ProductDat
     return { file: entry.file, alt: langTexts(file, `images[${i}].alt`, entry.alt), ...(entry.rendering ? { rendering: true as const } : {}) };
   });
 
-  return { slug, order, status: status as ProductStatus, price: price as number | null, name, short, description, images };
+  return {
+    slug,
+    order,
+    status: status as ProductStatus,
+    price: price as number | null,
+    shipping: shipping === undefined ? DEFAULT_SHIPPING : (shipping as number),
+    name,
+    short,
+    description,
+    images,
+  };
 }
 
-/** A product can be ordered when it is visible and has a price (AD-15, E04-REQ-14). */
-export function isOrderable(product: { readonly status: ProductStatus; readonly price: number | null }): boolean {
-  return product.status === 'visible' && product.price !== null;
+/**
+ * A product can be ordered when it is visible and has a price (AD-15, E04-REQ-14) and a shipping amount
+ * (Story 2.6; a missing attribute counts as DEFAULT_SHIPPING, see shippingOf).
+ */
+export function isOrderable(product: {
+  readonly status: ProductStatus;
+  readonly price: number | null;
+  readonly shipping?: number | null;
+}): boolean {
+  return product.status === 'visible' && product.price !== null && shippingOf(product) !== null;
 }
 
 /** The catalogue entry of a product (what the API bundles and the checkout reads). */
-export function catalogEntry(product: CatalogEntry): CatalogEntry {
-  return { slug: product.slug, status: product.status, price: product.price, name: { de: product.name.de, en: product.name.en } };
+export function catalogEntry(product: Omit<CatalogEntry, 'shipping'> & { readonly shipping?: number | null }): CatalogEntry {
+  return {
+    slug: product.slug,
+    status: product.status,
+    price: product.price,
+    shipping: shippingOf(product),
+    name: { de: product.name.de, en: product.name.en },
+  };
 }
 
 /** Amount in Rappen as francs with two decimals and «'» as thousands separator: 123450 -> '1'234.50'. */
@@ -187,7 +237,10 @@ export function formatChf(rappen: number): string {
 // check:release, checkout and the admin pre-check.
 // ---------------------------------------------------------------------------------------------------
 
-/** Limits from contract.yaml (ProductInput, ProductImage). Price in Rappen: CHF 1.00 to 10'000.00. */
+/**
+ * Limits from contract.yaml (ProductInput, ProductImage). Price in Rappen: CHF 1.00 to 10'000.00; shipping
+ * (Story 2.6): CHF 0.00 to 10'000.00.
+ */
 export const LIMITS = {
   name: 80,
   short: 200,
@@ -196,6 +249,7 @@ export const LIMITS = {
   paragraph: 1500,
   priceMin: 100,
   priceMax: 1_000_000,
+  shippingMax: 1_000_000,
   orderMax: 100_000,
   products: 50,
 } as const;
@@ -306,8 +360,13 @@ export interface StoredImage {
 export interface ProductInput {
   readonly order?: number;
   readonly status: ProductStatus;
-  /** Rappen incl. shipping in Switzerland; null = no price yet (only allowed while not visible). */
+  /** Rappen without shipping (Story 2.6); null = no price yet (only allowed while not visible). */
   readonly price: number | null;
+  /**
+   * Shipping in Rappen (Story 2.6); null = none yet (only allowed while hidden). A record stored before 2.6
+   * lacks the attribute until the seed migration sets DEFAULT_SHIPPING: read it with shippingOf.
+   */
+  readonly shipping: number | null;
   readonly name: Record<Lang, string>;
   readonly short: Record<Lang, string>;
   readonly description: Record<Lang, readonly string[]>;
@@ -336,7 +395,7 @@ export type InputCheck =
     }
   | { readonly ok: false; readonly code: 'invalid_request' | 'invalid_product'; readonly fields: string[] };
 
-const INPUT_KEYS = ['slug', 'order', 'status', 'price', 'name', 'short', 'description', 'images'];
+const INPUT_KEYS = ['slug', 'order', 'status', 'price', 'shipping', 'name', 'short', 'description', 'images'];
 const STORED_IMAGE_KEYS = ['id', 'ext', 'width', 'height', 'alt', 'rendering'];
 
 function unknownKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
@@ -380,6 +439,9 @@ export function checkProductInput(input: unknown, stored?: StoredProduct): Input
   if (price !== null && (typeof price !== 'number' || !Number.isInteger(price) || price < LIMITS.priceMin || price > LIMITS.priceMax)) {
     fields.push('price');
   }
+  // Story 2.6: the key is required (a form without it is an old client), null or 0..shippingMax Rappen.
+  const shipping = input.shipping;
+  if (shipping !== null && !isShippingAmount(shipping)) fields.push('shipping');
 
   const texts = (field: string, value: unknown, max: number): Record<Lang, string> => {
     const out = { de: '', en: '' };
@@ -459,6 +521,7 @@ export function checkProductInput(input: unknown, stored?: StoredProduct): Input
       ...(order !== undefined ? { order: order as number } : {}),
       status: status as ProductStatus,
       price: price as number | null,
+      shipping: shipping as number | null,
       name,
       short,
       description,
@@ -473,6 +536,8 @@ export function checkProductInput(input: unknown, stored?: StoredProduct): Input
 export interface ListingCandidate {
   readonly status: ProductStatus;
   readonly price: number | null;
+  /** Story 2.6; left out counts as DEFAULT_SHIPPING (shippingOf). */
+  readonly shipping?: number | null;
   readonly name: Record<Lang, string>;
   readonly short: Record<Lang, string>;
   readonly description: Record<Lang, readonly string[]>;
@@ -489,6 +554,7 @@ export const PLACEHOLDER_MARKER = Array.from('RETLAHZTALP').reverse().join('');
 /**
  * Field paths that keep a product from being listed (status visible or sold-out, AD-38 as cut by Story 2.4):
  * - `price`: visible without price (a sold-out product may stay without price, the shop shows no amount);
+ * - `shipping`: listed without shipping amount (Story 2.6, E04-REQ-104);
  * - `description.de` / `description.en` without a paragraph and `images` without an image (Story 2.5,
  *   E04-REQ-90: a hidden draft may lack both, a listed product may not);
  * - with wwwRules (stage prod only): the marker PLATZHALTER in a text or alt text (`name.de`,
@@ -499,6 +565,7 @@ export function listingBlockers(product: ListingCandidate, options: { readonly w
   if (product.status === 'hidden') return [];
   const fields: string[] = [];
   if (product.status === 'visible' && product.price === null) fields.push('price');
+  if (shippingOf(product) === null) fields.push('shipping');
   for (const lang of langs) if (product.description[lang].length === 0) fields.push(`description.${lang}`);
   if (product.images.length === 0) fields.push('images');
   if (!options.wwwRules) return fields;
@@ -543,8 +610,10 @@ export interface PublicProduct {
   readonly slug: string;
   readonly order: number;
   readonly status: 'visible' | 'sold-out';
-  /** Rappen, or null for a sold-out product without price (Story 2.4 deviation 2). */
+  /** Rappen without shipping, or null for a sold-out product without price (Story 2.4 deviation 2). */
   readonly price: number | null;
+  /** Shipping in Rappen (Story 2.6), always a number for a listed product. */
+  readonly shipping: number;
   readonly name: Record<Lang, string>;
   readonly short: Record<Lang, string>;
   readonly description: Record<Lang, readonly string[]>;
@@ -579,6 +648,7 @@ export function toPublicCatalog(products: readonly StoredProduct[], revision: nu
         order: p.order,
         status: p.status,
         price: p.price,
+        shipping: shippingOf(p) ?? DEFAULT_SHIPPING,
         name: { de: p.name.de, en: p.name.en },
         short: { de: p.short.de, en: p.short.en },
         description: { de: [...p.description.de], en: [...p.description.en] },
@@ -619,6 +689,8 @@ export function parsePublicCatalog(json: unknown): PublicCatalog | undefined {
     if (typeof p.order !== 'number' || !Number.isInteger(p.order)) return undefined;
     if (p.status !== 'visible' && p.status !== 'sold-out') return undefined;
     if (p.price !== null && !(typeof p.price === 'number' && Number.isInteger(p.price) && p.price > 0)) return undefined;
+    // Story 2.6: a catalogue published before 2.6 has no shipping; it counts as DEFAULT_SHIPPING.
+    if (p.shipping !== undefined && !isShippingAmount(p.shipping)) return undefined;
     if (!textPair(p.name) || !textPair(p.short)) return undefined;
     const d = p.description;
     if (!isRecord(d) || !langs.every((lang) => Array.isArray(d[lang]) && (d[lang] as unknown[]).every((x) => typeof x === 'string'))) {
@@ -637,6 +709,7 @@ export function parsePublicCatalog(json: unknown): PublicCatalog | undefined {
       order: p.order,
       status: p.status,
       price: p.price as number | null,
+      shipping: p.shipping === undefined ? DEFAULT_SHIPPING : p.shipping,
       name: { de: p.name.de, en: p.name.en },
       short: { de: p.short.de, en: p.short.en },
       description: { de: [...(d.de as string[])], en: [...(d.en as string[])] },

@@ -31,6 +31,7 @@ function form(p: StoredProduct = storedProduct(), patch: Record<string, unknown>
   return {
     status: p.status,
     price: p.price,
+    shipping: p.shipping,
     name: p.name,
     short: p.short,
     description: p.description,
@@ -102,6 +103,61 @@ describe('PUT /api/admin/products/{slug}', () => {
     expect(entry).toEqual({ at: NOW.toISOString(), action: 'update', by: USER, fromVersion: 1, toVersion: 2, changed: ['price'], before: storedProduct() });
     expect(t.catalog().products[0]).toMatchObject({ slug: 'sup-board-lock', price: 4250 });
     expect(t.meta.publishedRevision).toBe(1);
+  });
+
+  it('Story 2.6, E04-REQ-105, Änderung protokolliert: shipping 800 is stored, logged as changed shipping, in the catalogue', async () => {
+    const t = setup();
+    const r = await t.put('sup-board-lock', form(undefined, { shipping: 800 }));
+    expect(r.statusCode).toBe(200);
+    expect(json(r).product.shipping).toBe(800);
+    expect(t.products.get('sup-board-lock')!.shipping).toBe(800);
+    expect(t.entries.get('sup-board-lock')![0]).toMatchObject({ changed: ['shipping'], before: storedProduct() });
+    expect(t.catalog().products[0]).toMatchObject({ slug: 'sup-board-lock', price: 3900, shipping: 800 });
+  });
+
+  it('Story 2.6: a record stored before 2.6 (no shipping) gets the shipping of the form; the log names shipping', async () => {
+    const { shipping: _, ...old } = storedProduct();
+    const t = setup([old as StoredProduct]);
+    const r = await t.put('sup-board-lock', form(undefined, { shipping: 500, price: 4250 }));
+    expect(r.statusCode).toBe(200);
+    expect(t.products.get('sup-board-lock')!.shipping).toBe(500);
+    expect(t.entries.get('sup-board-lock')![0].changed).toEqual(['price', 'shipping']);
+  });
+
+  it.each([
+    ['-1', -1],
+    ['5.5', 5.5],
+    ['text', '5'],
+    ['1000001', 1_000_001],
+    ['missing', undefined],
+  ])('Story 2.6, Ungültiger Versandbetrag: shipping %s is 400 invalid_product [shipping], nothing written', async (_case, shipping) => {
+    const t = setup();
+    const r = await t.put('sup-board-lock', form(undefined, { shipping }));
+    expect(r.statusCode).toBe(400);
+    expect(json(r).error).toMatchObject({ code: 'invalid_product', fields: ['shipping'] });
+    expect(t.products.get('sup-board-lock')!.version).toBe(1);
+    expect(t.meta.revision).toBe(0);
+  });
+
+  it('Story 2.6, E04-REQ-104: visible or sold-out with shipping null is 400 product_not_listable [shipping]; hidden is 200', async () => {
+    for (const status of ['visible', 'sold-out']) {
+      const t = setup();
+      const r = await t.put('sup-board-lock', form(undefined, { shipping: null, status }));
+      expect(r.statusCode).toBe(400);
+      expect(json(r).error).toMatchObject({ code: 'product_not_listable', fields: ['shipping'] });
+      expect(t.products.get('sup-board-lock')!.version).toBe(1);
+    }
+    const t = setup();
+    const r = await t.put('sup-board-lock', form(undefined, { shipping: null, status: 'hidden' }));
+    expect(r.statusCode).toBe(200);
+    expect(t.products.get('sup-board-lock')!.shipping).toBeNull();
+  });
+
+  it('Story 2.6: a shipping change with a stale If-Match is 409 version_conflict', async () => {
+    const t = setup([storedProduct({ version: 2 })]);
+    const r = await t.put('sup-board-lock', form(undefined, { shipping: 800 }), '"1"');
+    expect(r.statusCode).toBe(409);
+    expect(json(r).error.code).toBe('version_conflict');
   });
 
   it('clears the price for hidden and sold-out', async () => {
@@ -381,6 +437,7 @@ function newProduct(patch: Record<string, unknown> = {}) {
     slug: 'test-halter',
     status: 'hidden',
     price: null,
+    shipping: 500,
     name: { de: 'Test-Halter', en: 'Test holder' },
     short: { de: 'Hält den Test.', en: 'Holds the test.' },
     description: { de: [], en: [] },
@@ -411,7 +468,7 @@ describe('Story 2.5: POST /api/admin/products', () => {
     expect(r.statusCode).toBe(201);
     expect(r.headers.etag).toBe('"1"');
     const body = json(r);
-    expect(body.product).toMatchObject({ slug: 'test-halter', status: 'hidden', order: 50, version: 1, price: null, createdAt: NOW.toISOString(), updatedBy: USER, images: [] });
+    expect(body.product).toMatchObject({ slug: 'test-halter', status: 'hidden', order: 50, version: 1, price: null, shipping: 500, createdAt: NOW.toISOString(), updatedBy: USER, images: [] });
     expect(body.publish).toEqual({ ok: true, revision: 1 });
     expect(t.entries.get('test-halter')).toEqual([{ at: NOW.toISOString(), action: 'create', by: USER, toVersion: 1 }]);
     expect(t.meta.revision).toBe(1);

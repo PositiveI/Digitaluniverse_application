@@ -104,8 +104,9 @@ export const checkoutUi = {
     summary: 'Zusammenfassung',
     parts: '{n} Teile',
     partsOne: '1 Teil',
+    /** Story 2.6, E04-REQ-94: subtotal of the lines, shipping with its amount, total incl. shipping. */
+    subtotal: 'Zwischensumme',
     shippingSwiss: 'Versand in der Schweiz',
-    shippingIncluded: 'inbegriffen',
     total: 'Total',
     payWithTwint: 'Bezahlen mit Twint, QR-Code nach dem Bestellen',
     placeOrder: 'Verbindlich bestellen',
@@ -210,8 +211,8 @@ export const checkoutUi = {
     summary: 'Summary',
     parts: '{n} parts',
     partsOne: '1 part',
+    subtotal: 'Subtotal',
     shippingSwiss: 'Shipping within Switzerland',
-    shippingIncluded: 'included',
     total: 'Total',
     payWithTwint: 'Pay with Twint, QR code after ordering',
     placeOrder: 'Place binding order',
@@ -284,7 +285,7 @@ export function fill(text: string, values: Record<string, string | number>): str
   return text.replace(/\{(\w+)\}/g, (match, key: string) => (Object.hasOwn(values, key) ? String(values[key]) : match));
 }
 
-/** Product data for the browser: slug, status, price, names and an optional thumbnail. */
+/** Product data for the browser: slug, status, price, shipping (Story 2.6), names and an optional thumbnail. */
 export function clientProducts(
   products: ReadonlyArray<CatalogEntry>,
   images: Readonly<Record<string, string>> = {},
@@ -293,6 +294,7 @@ export function clientProducts(
     slug: p.slug,
     status: p.status,
     price: p.price,
+    shipping: p.shipping,
     name: { de: p.name.de, en: p.name.en },
     ...(images[p.slug] ? { image: images[p.slug] } : {}),
   }));
@@ -323,6 +325,7 @@ export function catalogClientProducts(
         slug,
         status: 'hidden',
         price: null,
+        shipping: null,
         name: built ? { de: built.name.de, en: built.name.en } : { de: slug, en: slug },
         ...(built?.image ? { image: built.image } : {}),
       };

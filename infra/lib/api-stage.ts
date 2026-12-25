@@ -39,6 +39,12 @@ export const SEED_KEY_PREFIXES = ['PRODUCT', 'PRODUCTLOG#*', 'CATALOG', 'SEED'];
 export const PUBLIC_PRODUCT_PREFIXES = ['PRODUCT'];
 /** Version of the seed data (custom resource property); a higher one seeds again, without overwriting (AD-40). */
 export const SEED_RESOURCE_VERSION = 1;
+/**
+ * Data migrations of the seed custom resource (Story 2.6, AD-40 extended). A new name changes the property
+ * `migrations` and so triggers one Update of ProductsSeed, which runs every migration (each idempotent):
+ * shipping-default-500 sets 500 Rappen shipping on every product record without shipping.
+ */
+export const SEED_MIGRATIONS = ['shipping-default-500'] as const;
 /** Routes of products-admin (contract.yaml, Stories 2.4 and 2.5), each behind the JWT authorizer. */
 export const PRODUCT_ROUTES: ReadonlyArray<{ path: string; method: apigwv2.HttpMethod }> = [
   { path: '/api/admin/products', method: apigwv2.HttpMethod.GET },
@@ -392,7 +398,7 @@ export class ApiStage {
     const seed = new CustomResource(this.stack, 'ProductsSeed', {
       serviceToken: seedProvider.serviceToken,
       resourceType: 'Custom::ProductsSeed',
-      properties: { seedVersion: SEED_RESOURCE_VERSION },
+      properties: { seedVersion: SEED_RESOURCE_VERSION, migrations: [...SEED_MIGRATIONS] },
     });
     seed.node.addDependency(this.table, this.bucket);
 

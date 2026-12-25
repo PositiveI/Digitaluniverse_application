@@ -62,6 +62,10 @@ import {
 } from '../src/admin';
 import {
   checkImageFile,
+  DEFAULT_SHIPPING_TEXT,
+  parseShipping,
+  productText,
+  shippingMessages,
   emptyForm,
   formFieldErrors,
   imageSaveBlock,
@@ -245,6 +249,9 @@ describe('detail', () => {
       mailto: 'mailto:lea@beispiel.ch',
       address: ['Lea Muster', 'Seestrasse 12', '8820 Wädenswil'],
       lines: ['2 × SUP Board Lock · CHF 78.00', '1 × EBike Chain Butler · CHF 29.00'],
+      // Story 2.6: an order stored before 2.6 has no shipping: «inbegriffen», its stored total (E04-REQ-97/98).
+      subtotal: 'CHF 107.00',
+      shipping: 'inbegriffen',
       total: 'CHF 107.00',
       twint: 'DU-2027-0004',
       language: 'Deutsch',
@@ -366,6 +373,7 @@ function product(fields: Partial<StoredProduct> = {}): StoredProduct {
     order: 10,
     status: 'visible',
     price: 3900,
+    shipping: 500,
     name: { de: 'SUP Board Lock', en: 'SUP Board Lock' },
     short: { de: 'Ein Schloss für dein SUP-Board.', en: 'A lock for your SUP board.' },
     description: { de: ['Erster Absatz.', 'Zweiter Absatz.'], en: ['First paragraph.'] },
@@ -456,6 +464,7 @@ describe('Artikel: list', () => {
       nameEn: 'SUP Board Lock',
       thumb: '/data/shop/img/sup-board-lock/01JFA00000000000000000000A-s.png',
       price: 'CHF 39.00',
+      shipping: 'CHF 5.00',
       status: 'visible',
       statusLabel: 'Verfügbar',
       check: '3D-Darstellung statt Foto',
@@ -464,6 +473,9 @@ describe('Artikel: list', () => {
     });
     expect(productRow(product({ status: 'hidden', price: null, images: [] }), 0)).toMatchObject({ price: '–', statusLabel: 'Ausgeblendet', hidden: true });
     expect(productRow(product({ images: [] }), 0).thumb).toBeUndefined();
+    // Story 2.6 «Liste mit Versand»: the shipping column, «–» without.
+    expect(productRow(product({ shipping: 800 }), 0).shipping).toBe('CHF 8.00');
+    expect(productRow(product({ status: 'hidden', shipping: null }), 0).shipping).toBe('–');
   });
 
   it('footer, stale catalogue, deleted line', () => {
@@ -507,6 +519,7 @@ describe('Artikel: editor', () => {
     expect(form).toEqual({
       status: 'visible',
       price: '39.00',
+      shipping: '5.00',
       slug: 'sup-board-lock',
       name: { de: 'SUP Board Lock', en: 'SUP Board Lock' },
       short: { de: 'Ein Schloss für dein SUP-Board.', en: 'A lock for your SUP board.' },
@@ -520,8 +533,9 @@ describe('Artikel: editor', () => {
       { ...form.images[0], rendering: false },
       { ...form.images[1], rendering: true },
     ];
-    const body = formBody({ ...form, images, name: { de: ' Lock ', en: 'Lock' } }, p, 4250);
-    expect(Object.keys(body).sort()).toEqual(['description', 'images', 'name', 'price', 'short', 'status']);
+    const body = formBody({ ...form, images, name: { de: ' Lock ', en: 'Lock' } }, p, 4250, 800);
+    expect(Object.keys(body).sort()).toEqual(['description', 'images', 'name', 'price', 'shipping', 'short', 'status']);
+    expect(body.shipping).toBe(800);
     expect(body.name).toEqual({ de: 'Lock', en: 'Lock' });
     expect(body.price).toBe(4250);
     expect(body.images).toEqual([
@@ -726,10 +740,11 @@ describe('Artikel anlegen (Story 2.5)', () => {
   it('new form: hidden, empty; POST body with slug, status hidden and no images; address errors by kind', () => {
     const form = { ...emptyForm(), slug: 'action-cam-hardcase', name: { de: 'Action Cam Hardcase', en: 'Action cam hard case' }, short: { de: 'Koffer.', en: 'Case.' } };
     expect(emptyForm().status).toBe('hidden');
-    expect(formBody(form, undefined, null)).toEqual({
+    expect(formBody(form, undefined, null, 500)).toEqual({
       slug: 'action-cam-hardcase',
       status: 'hidden',
       price: null,
+      shipping: 500,
       name: { de: 'Action Cam Hardcase', en: 'Action cam hard case' },
       short: { de: 'Koffer.', en: 'Case.' },
       description: { de: [], en: [] },
@@ -798,7 +813,7 @@ describe('Bildplätze (Story 2.5, Flow 7)', () => {
     const form = formFromProduct(p);
     const added = slot({ id: '01JNEWS0000000000000000000', ext: 'webp', width: 1400, height: 1050, alt: { de: 'Koffer', en: 'Case' }, rendering: true });
     const next = { ...form, images: [{ kind: 'lost', key: 'lost-0', alt: { de: '', en: '' }, rendering: false } as FormImage, form.images[1], added] };
-    const body = formBody(next, p, 3900);
+    const body = formBody(next, p, 3900, 500);
     expect(body.images).toEqual([
       { id: '01JFA00000000000000000000B', ext: 'webp', width: 700, height: 525, alt: { de: 'Am Board', en: 'On the board' } },
       { id: '01JNEWS0000000000000000000', ext: 'webp', width: 1400, height: 1050, alt: { de: 'Koffer', en: 'Case' } },
@@ -959,5 +974,102 @@ describe('AD-21: customer text only as text', () => {
       expect(due?.attrs.class).toBe('due warn');
       expect(due?.children[0].data).toBe('wartet auf Zahlung seit 15 Tagen · Storno fällig');
     });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// Story 2.6 «Versand pro Bestellung»
+
+describe('Story 2.6: orders with shipping (E04-REQ-101)', () => {
+  // 2 × A (3900) + 1 × B (2400), shipping 800: 10200 + 800 = 11000.
+  const withShipping = order({
+    orderNumber: 'DU-2027-0009',
+    items: [
+      { slug: 'a', name: { de: 'Teil A', en: 'Part A' }, unitPrice: 3900, quantity: 2, lineTotal: 7800 },
+      { slug: 'b', name: { de: 'Teil B', en: 'Part B' }, unitPrice: 2400, quantity: 1, lineTotal: 2400 },
+    ],
+    shipping: 800,
+    total: 11000,
+  });
+
+  it('Twint prüfen, Liste mit Total: list 110.00; detail subtotal / shipping / total; check hint names 110.00', () => {
+    expect(listRow(withShipping, now).total).toBe('CHF 110.00');
+    expect(orderFacts(withShipping)).toMatchObject({ subtotal: 'CHF 102.00', shipping: 'CHF 8.00', total: 'CHF 110.00' });
+    expect(nextStepPanel(withShipping, now).hints).toEqual(['Prüf in Twint: CHF 110.00 mit Mitteilung DU-2027-0009.']);
+  });
+
+  it('E04-REQ-97/98: an order without shipping shows «inbegriffen» and its stored total', () => {
+    const old = order({ orderNumber: 'DU-2027-0010', items: [withShipping.items[0]], total: 3900 });
+    expect(orderFacts({ ...old, items: [{ ...old.items[0], quantity: 1, lineTotal: 3900 }] })).toMatchObject({ shipping: 'inbegriffen', total: 'CHF 39.00' });
+    expect(listRow(old, now).total).toBe('CHF 39.00');
+  });
+});
+
+describe('Story 2.6: shipping of a product in the editor', () => {
+  it('parseShipping like the price: «5», «8.5», «8,50», «CHF 8.50», «0»; empty → null; format and maximum', () => {
+    expect(parseShipping('5')).toEqual({ ok: true, value: 500 });
+    expect(parseShipping('8.5')).toEqual({ ok: true, value: 850 });
+    expect(parseShipping('8,50')).toEqual({ ok: true, value: 850 });
+    expect(parseShipping(' CHF 8.50 ')).toEqual({ ok: true, value: 850 });
+    expect(parseShipping('0')).toEqual({ ok: true, value: 0 });
+    expect(parseShipping('')).toEqual({ ok: true, value: null });
+    expect(parseShipping("10'000.00")).toEqual({ ok: true, value: 1_000_000 });
+    expect(parseShipping('10000.01')).toEqual({ ok: false, message: shippingMessages.max });
+    for (const bad of ['-1', '5.555', 'fünf', '5.-']) expect(parseShipping(bad)).toEqual({ ok: false, message: shippingMessages.format });
+  });
+
+  it('E04-REQ-107: a new product starts with shipping 5.00; the POST body sends 500', () => {
+    expect(emptyForm().shipping).toBe('5.00');
+    expect(DEFAULT_SHIPPING_TEXT).toBe('5.00');
+    const form = { ...emptyForm(), slug: 'test-halter', name: { de: 'Halter', en: 'Holder' }, short: { de: 'Hält.', en: 'Holds.' } };
+    const check = checkForm(form);
+    expect(check.ok).toBe(true);
+    expect(check.body.shipping).toBe(500);
+  });
+
+  it('form of a stored product: its shipping; a record without shipping (before the migration) shows 5.00; changes count', () => {
+    expect(formFromProduct(product({ shipping: 800 })).shipping).toBe('8.00');
+    const { shipping: _, ...old } = product();
+    expect(formFromProduct(old as StoredProduct).shipping).toBe('5.00');
+    const form = formFromProduct(product());
+    expect(sameForm(form, { ...form, shipping: '5' })).toBe(true);
+    expect(sameForm(form, { ...form, shipping: '8' })).toBe(false);
+    expect(checkForm({ ...form, shipping: '8' }, product()).body.shipping).toBe(800);
+  });
+
+  it('E04-REQ-103: the price hint says the price is without shipping; the field has a hint on the rule', () => {
+    expect(productText.priceHint).toBe('Ohne Versand. Leer lassen, wenn der Preis noch fehlt.');
+    expect(productText.shippingHint).toBe('Pro Bestellung zählt der höchste Versandbetrag der bestellten Artikel einmal.');
+    expect(productText.columns).toContain('Versand');
+  });
+
+  it('Fehler am Feld: errors sit at «Versand» (f-shipping): format, maximum, listed without shipping', () => {
+    expect(fieldId('shipping')).toBe('f-shipping');
+    const form = formFromProduct(product());
+    const format = checkForm({ ...form, shipping: 'fünf' }, product());
+    expect(!format.ok && format.errors).toEqual([{ path: 'shipping', kind: 'invalid_product', label: 'Versand', message: shippingMessages.format }]);
+    const missing = checkForm({ ...form, shipping: '' }, product());
+    expect(!missing.ok && missing.errors).toEqual([{ path: 'shipping', kind: 'product_not_listable', label: 'Versand', message: 'Braucht einen Versandbetrag.' }]);
+    expect(checkForm({ ...form, status: 'hidden', shipping: '' }, product()).ok).toBe(true);
+    // The API's answers name the same field and texts.
+    expect(fieldErrors(['shipping'], 'product_not_listable', { shipping: null })[0]).toMatchObject({ label: 'Versand', message: 'Braucht einen Versandbetrag.' });
+    expect(fieldErrors(['shipping'], 'invalid_product', { shipping: 1_000_001 })[0].message).toBe(shippingMessages.max);
+    expect(fieldErrors(['shipping'], 'invalid_product', { shipping: 5.5 as number })[0].message).toBe(shippingMessages.format);
+  });
+
+  it('a kept draft without the field gets the shipping of the product, or 5.00 for a new one; the check line names a missing shipping', () => {
+    const p = product({ shipping: 800 });
+    const form = formFromProduct(p);
+    const { shipping: _, ...oldForm } = form;
+    const text = draftText(p.slug, p.version, oldForm as typeof form);
+    expect(parseProductDraft(text, p.slug, p.version, p.images, '8.00')?.shipping).toBe('8.00');
+    expect(parseProductDraft(draftText('neu', 0, { ...emptyForm(), shipping: undefined } as unknown as typeof form), 'neu', 0, [])?.shipping).toBe('5.00');
+    expect(parseProductDraft(draftText(p.slug, p.version, { ...form, shipping: '9' }), p.slug, p.version, p.images, '8.00')?.shipping).toBe('9');
+    expect(checkLine(product({ shipping: null, images: [product().images[1]] }))).toBe('Kein Versand');
+  });
+
+  it('the change log names «Versand»', () => {
+    const me = { username: 'op', email: 'op@x.ch' };
+    expect(logLine({ at: '2027-01-08T08:14:00Z', action: 'update', by: 'seed', fromVersion: 1, toVersion: 2, changed: ['shipping'] }, me).what).toBe('Geändert: Versand · Version 1 → 2');
   });
 });

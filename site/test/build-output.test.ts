@@ -15,7 +15,7 @@ import { areaStatus, areas } from '../src/areas';
 import { consulting, consultingMailto, consultingPath, portraitPending, referenceLine, references, type Reference } from '../src/consulting';
 import { alternatePath, languages, pagePath, termsSlugs, ui, type Lang } from '../src/i18n';
 import { operator } from '../src/imprint';
-import { detailPath, formatPrice, launchDate, listedProducts, products, shopEnabled, shopPath, shopSettings, shopUi } from '../src/shop';
+import { detailPath, formatPrice, launchDate, listedProducts, products, shippingNote, shopEnabled, shopPath, shopSettings, shopUi } from '../src/shop';
 import { checkoutPath, confirmationPath, termsPath, TWINT_QR_PATH } from '../src/checkout';
 
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
@@ -169,12 +169,16 @@ describe('build output', () => {
       const t = shopUi[lang];
       const read = (path: string) => readFileSync(join(dist, ...path.split('/').filter(Boolean), 'index.html'), 'utf8');
       const main = (html: string) => /<main\b[^>]*>([\s\S]*)<\/main>/.exec(html)?.[1] ?? '';
-      const expectPrice = (fragment: string, price: number | null, where: string) => {
+      // Story 2.6 (E04-REQ-92): «zzgl. Versand» only next to an amount; never «inkl. Versand».
+      const expectPrice = (fragment: string, price: number | null, shipping: number | null, where: string) => {
         const prices = [...fragment.matchAll(/<span\b[^>]*data-price[^>]*>([\s\S]*?)<\/span><\/span><\/span>/g)];
         expect(prices.length, where).toBeGreaterThan(0);
         for (const p of prices) {
           expect(p[1], where).toContain(formatPrice(price));
-          expect(p[1], where).toContain(t.shipping);
+          const note = shippingNote(lang, price, shipping);
+          if (note === '') expect(p[1], where).toMatch(/data-price-shipping[^>]*hidden/);
+          else expect(p[1], where).toContain(note);
+          expect(p[1], where).not.toMatch(/inkl. Versand|incl. shipping/);
           expect(p[1], where).toContain(shopSettings.vatNote[lang]);
         }
       };
@@ -193,7 +197,7 @@ describe('build output', () => {
           expect(card[3]).toContain(product.name[lang]);
           expect(card[3]).toContain(product.short[lang]);
           expect(card[3]).toMatch(/<img\b[^>]*src="\/data\/shop\/img\/[^"]+"[^>]*alt="[^"]+"/);
-          expectPrice(card[3], product.price, product.slug);
+          expectPrice(card[3], product.price, product.shipping, product.slug);
           expect(shown(card[3], 'data-sold-out')).toBe(product.status === 'sold-out');
         });
         // Story 2.4: the empty note is there for the live catalogue, shown only without a listed product.
@@ -215,7 +219,7 @@ describe('build output', () => {
           expect(html.match(/<img\b[^>]*src="\/data\/shop\/img\/[^"]+"/g)).toHaveLength(product.images.length);
           // The first photo loads the large variant, the others the small one (src), the large one via srcset.
           product.images.forEach((image, i) => expect(html).toContain(`src="${i === 0 ? image.src : image.srcSmall}"`));
-          expectPrice(html, product.price, product.slug);
+          expectPrice(html, product.price, product.shipping, product.slug);
           // Story 2.2/2.4, INV-2: no delivery promise on a sold-out part; the cart button only on an orderable one.
           expect(html).toContain(t.delivery);
           expect(shown(html, 'data-delivery-promise')).toBe(product.status !== 'sold-out');
@@ -257,13 +261,15 @@ describe('build output', () => {
         expect(css).toMatch(/@media \(pointer:\s?coarse\) and \((max-width:\s?|width\s?<=\s?)899\.98px\)/);
       });
 
-      it(`E04-REQ-42: ${termsPath(lang)} names order, prices with shipping, Twint in 14 days, Switzerland in 7 days, returns, warranty`, () => {
+      it(`E04-REQ-42: ${termsPath(lang)} names order, prices without shipping (Story 2.6), Twint in 14 days, Switzerland in 7 days, returns, warranty`, () => {
         const html = main(read(termsPath(lang))).replace(/\s+/g, ' ');
         const terms = {
-          de: ['<h2>Bestellung</h2>', '<h2>Preise</h2>', 'enthalten den Versand', '<h2>Zahlung mit Twint</h2>', 'innert 14 Tagen', '<h2>Lieferung</h2>', 'nur in die Schweiz', 'innert 7 Tagen', '<h2>Rückgabe</h2>', '<h2>Gewährleistung</h2>'],
-          en: ['<h2>Order</h2>', '<h2>Prices</h2>', 'include shipping', '<h2>Payment with Twint</h2>', 'within 14 days', '<h2>Delivery</h2>', 'only deliver within Switzerland', 'within 7 days', '<h2>Returns</h2>', '<h2>Warranty</h2>'],
+          de: ['<h2>Bestellung</h2>', '<h2>Preise</h2>', 'gelten ohne Versand', 'höchste Versandbetrag', 'Den Versand erstatte ich nur, wenn das Teil defekt ist oder ich dir ein falsches Teil geschickt habe.', '<h2>Zahlung mit Twint</h2>', 'innert 14 Tagen', '<h2>Lieferung</h2>', 'nur in die Schweiz', 'innert 7 Tagen', '<h2>Rückgabe</h2>', '<h2>Gewährleistung</h2>'],
+          en: ['<h2>Order</h2>', '<h2>Prices</h2>', 'do not include shipping', 'highest shipping amount', 'I refund the shipping only if the part is defective or I sent you the wrong part.', '<h2>Payment with Twint</h2>', 'within 14 days', '<h2>Delivery</h2>', 'only deliver within Switzerland', 'within 7 days', '<h2>Returns</h2>', '<h2>Warranty</h2>'],
         }[lang];
         for (const term of terms) expect(html, term).toContain(term);
+        // Story 2.6: the old «shipping included» sentences are gone.
+        for (const old of ['enthalten den Versand', 'Weitere Kosten kommen nicht dazu', 'and include shipping', 'There are no further costs']) expect(html, old).not.toContain(old);
         // The only PLATZHALTER is the release mark of the operator while not approved; none after approval.
         expect(html.match(/PLATZHALTER/g)?.length ?? 0).toBe(html.includes('PLATZHALTER: Entwurf, vom Betreiber zu prüfen und freizugeben') ? 1 : 0);
         expect(html).toContain(`href="${pagePath(lang, 'imprint')}"`);

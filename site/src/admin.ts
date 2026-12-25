@@ -1,11 +1,14 @@
 // Admin /admin/ (Story 2.3, AD-21, EXPERIENCE «Verwaltung», mockup verwaltung.html): German texts and the
 // pure view logic of list, detail and metrics. No DOM here: site/src/scripts/admin/ builds the page from
 // these values with textContent only. Rules for deadlines and metrics come from shared/src/metrics.ts.
+// Story 2.6: orders show subtotal, shipping (amount, or «inbegriffen» for orders stored before 2.6) and the total
+// incl. shipping; products get the field «Versand» next to the price (Rappen, default CHF 5.00).
 import { addZurichDays, formatDateTime, formatDayMonth, formatWeekdayDayMonth, PAYMENT_DAYS, SHIPPING_DAYS, zurichDate } from '../../shared/src/dates.ts';
 import { computeMetrics, dueLine, formatRate, monthName, OKR2_TARGETS, waitingDays, type DueLine, type Metrics } from '../../shared/src/metrics.ts';
 import type { OrderStatus } from '../../shared/src/order-status.ts';
 import {
   checkProductInput,
+  DEFAULT_SHIPPING,
   formatAmount,
   formatChf,
   imageUrl,
@@ -15,6 +18,7 @@ import {
   MAX_UPLOAD_BYTES,
   NEW_PRODUCT_SLUG,
   PLACEHOLDER_MARKER,
+  shippingOf,
   SLUG,
   SLUG_MAX,
   slugProblem,
@@ -38,6 +42,9 @@ export interface AdminOrder {
   readonly customer: { readonly name: string; readonly email: string };
   readonly address: { readonly street: string; readonly extra?: string; readonly zip: string; readonly city: string; readonly country: string };
   readonly items: ReadonlyArray<{ readonly slug: string; readonly name: { readonly de: string; readonly en: string }; readonly unitPrice: number; readonly quantity: number; readonly lineTotal: number }>;
+  /** Shipping charged once (Story 2.6); missing on orders stored before 2.6 (shipping was in the prices). */
+  readonly shipping?: number;
+  /** Total incl. shipping: what the buyer pays with Twint. */
   readonly total: number;
   readonly timestamps: { readonly ordered: string; readonly paid?: string; readonly production?: string; readonly shipped?: string; readonly cancelled?: string };
   readonly trackingNumber?: string;
@@ -93,6 +100,10 @@ export const adminText = {
   lines: 'Positionen',
   total: 'Total',
   inclShipping: 'inkl. Versand',
+  subtotal: 'Zwischensumme',
+  shipping: 'Versand in der Schweiz',
+  /** Orders stored before Story 2.6: shipping was in the prices (E04-REQ-98). */
+  shippingIncluded: 'inbegriffen',
   twintMessage: 'Twint-Mitteilung',
   language: 'Sprache',
   tracking: 'Sendungsnummer',
@@ -363,6 +374,10 @@ export interface Facts {
   readonly mailto: string;
   readonly address: string[];
   readonly lines: string[];
+  /** Sum of the lines (Story 2.6). */
+  readonly subtotal: string;
+  /** Shipping amount, or «inbegriffen» for an order without shipping (Story 2.6, E04-REQ-98). */
+  readonly shipping: string;
   readonly total: string;
   readonly twint: string;
   readonly language: string;
@@ -375,6 +390,8 @@ export function orderFacts(order: AdminOrder): Facts {
     mailto: `mailto:${encodeURIComponent(order.customer.email).replace(/%40/g, '@')}`,
     address: addressLines(order),
     lines: lineTexts(order, true),
+    subtotal: formatChf(order.items.reduce((sum, line) => sum + line.lineTotal, 0)),
+    shipping: order.shipping !== undefined ? formatChf(order.shipping) : adminText.shippingIncluded,
     total: formatChf(order.total),
     twint: order.orderNumber,
     language: adminText.languages[order.lang],
@@ -604,6 +621,8 @@ export interface ProductBody {
   readonly slug?: string;
   readonly status: ProductStatus;
   readonly price: number | null;
+  /** Shipping in Rappen (Story 2.6); null only for a hidden product. */
+  readonly shipping: number | null;
   readonly name: Record<Lang, string>;
   readonly short: Record<Lang, string>;
   readonly description: Record<Lang, string[]>;
@@ -613,7 +632,7 @@ export interface ProductBody {
 export const productText = {
   title: 'Artikel',
   lead: 'Was du hier speicherst, ist sofort im Shop live. Ausgeblendete Artikel sieht nur du.',
-  columns: ['Pos.', 'Bild', 'Artikel', 'Preis', 'Status', 'Geändert'],
+  columns: ['Pos.', 'Bild', 'Artikel', 'Preis', 'Versand', 'Status', 'Geändert'],
   moveColumn: 'Verschieben',
   reorder: 'Reihenfolge ändern',
   reorderSave: 'Reihenfolge speichern',
@@ -677,7 +696,10 @@ export const productText = {
   descriptionHint: 'Absätze mit einer leeren Zeile trennen.',
   price: 'Preis',
   currency: 'CHF',
-  priceHint: 'Inklusive Versand in der Schweiz. Leer lassen, wenn der Preis noch fehlt.',
+  priceHint: 'Ohne Versand. Leer lassen, wenn der Preis noch fehlt.',
+  /** Story 2.6: shipping of the product, next to the price. */
+  shipping: 'Versand',
+  shippingHint: 'Pro Bestellung zählt der höchste Versandbetrag der bestellten Artikel einmal.',
   priceChanged: 'Der neue Preis gilt nach dem Speichern für neue Bestellungen. Bestehende Bestellungen behalten ihren Preis.',
   statusLegend: 'Status im Shop',
   statusHint: 'Speichern veröffentlicht sofort. Nur «Ausgeblendet» bleibt unsichtbar.',
@@ -742,11 +764,26 @@ export function smallImageUrl(slug: string, image: Pick<StoredImage, 'id' | 'ext
   return imageUrl(slug, image, 's');
 }
 
-// --- Price -------------------------------------------------------------------------------------------------
+// --- Price and shipping -------------------------------------------------------------------------------------
 
 export type PriceParse = { readonly ok: true; readonly value: number | null } | { readonly ok: false; readonly message: string };
 
 const chf = (rappen: number) => `CHF ${formatAmount(rappen)}`;
+
+/**
+ * Amount field → Rappen (price and shipping): «39», «39.5», «39.50», «39,50», «CHF 39.50», «1'234.50» → integer
+ * Rappen; empty → null. At most two decimals, within min..max. No floating point on the way.
+ */
+function parseAmount(text: string, limits: { readonly min: number; readonly max: number }, messages: { readonly format: string; readonly min: string; readonly max: string }): PriceParse {
+  const cleaned = text.trim().replace(/^chf\s*/i, '').replace(/['’\s]/g, '');
+  if (cleaned === '') return { ok: true, value: null };
+  const m = /^(\d+)(?:[.,](\d{1,2}))?$/.exec(cleaned);
+  if (!m) return { ok: false, message: messages.format };
+  const rappen = Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0'));
+  if (!Number.isSafeInteger(rappen) || rappen > limits.max) return { ok: false, message: messages.max };
+  if (rappen < limits.min) return { ok: false, message: messages.min };
+  return { ok: true, value: rappen };
+}
 
 export const priceMessages = {
   format: 'Gib den Preis in Franken ein, zum Beispiel 39 oder 39.50.',
@@ -760,14 +797,23 @@ export const priceMessages = {
  * (no price). At most two decimals; CHF 1.00 to 10'000.00 (contract). No floating point on the way.
  */
 export function parsePrice(text: string): PriceParse {
-  const cleaned = text.trim().replace(/^chf\s*/i, '').replace(/['’\s]/g, '');
-  if (cleaned === '') return { ok: true, value: null };
-  const m = /^(\d+)(?:[.,](\d{1,2}))?$/.exec(cleaned);
-  if (!m) return { ok: false, message: priceMessages.format };
-  const rappen = Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0'));
-  if (!Number.isSafeInteger(rappen) || rappen > LIMITS.priceMax) return { ok: false, message: priceMessages.max };
-  if (rappen < LIMITS.priceMin) return { ok: false, message: priceMessages.min };
-  return { ok: true, value: rappen };
+  return parseAmount(text, { min: LIMITS.priceMin, max: LIMITS.priceMax }, priceMessages);
+}
+
+
+export const shippingMessages = {
+  format: 'Gib den Versand in Franken ein, zum Beispiel 5 oder 8.50.',
+  min: 'Gib den Versand in Franken ein, zum Beispiel 5 oder 8.50.',
+  max: `Der Versand ist ungewöhnlich hoch. Prüf ihn; erlaubt sind höchstens ${chf(LIMITS.shippingMax)}.`,
+  required: 'Braucht einen Versandbetrag.',
+} as const;
+
+/**
+ * Story 2.6: shipping field → Rappen, like the price («5», «8.5», «8,50», «CHF 8.50»), CHF 0.00 to 10'000.00;
+ * empty → null (no shipping: allowed only while hidden).
+ */
+export function parseShipping(text: string): PriceParse {
+  return parseAmount(text, { min: 0, max: LIMITS.shippingMax }, shippingMessages);
 }
 
 /** Value of the price field: 3950 → «39.50», 123450 → «1234.50», null → «». */
@@ -776,7 +822,10 @@ export function priceInputText(rappen: number | null): string {
   return `${Math.floor(rappen / 100)}.${String(rappen % 100).padStart(2, '0')}`;
 }
 
-/** Price column of the list: «CHF 42.50», «–» without price. */
+/** Story 2.6: shipping a new product starts with (E04-REQ-107), as the field shows it («5.00»). */
+export const DEFAULT_SHIPPING_TEXT = priceInputText(DEFAULT_SHIPPING);
+
+/** Price and shipping columns of the list: «CHF 42.50», «–» without amount. */
 export function priceCell(rappen: number | null): string {
   return rappen === null ? '–' : formatChf(rappen);
 }
@@ -801,6 +850,7 @@ export function textToParagraphs(text: string): string[] {
 
 export const checkLineText = {
   price: 'Kein Preis',
+  shipping: 'Kein Versand',
   image: 'Kein Bild',
   rendering: '3D-Darstellung statt Foto',
   placeholder: `Text mit ${PLACEHOLDER_MARKER}`,
@@ -811,7 +861,7 @@ export const checkLineText = {
  * description (Story 2.5 blocks those for every stage; the check line names «Kein Bild» on its own).
  */
 function placeholderBlocker(candidate: ListingCandidate, field: string): boolean {
-  if (field === 'price' || field === 'images' || field.endsWith('.rendering')) return false;
+  if (field === 'price' || field === 'shipping' || field === 'images' || field.endsWith('.rendering')) return false;
   const description = /^description\.(de|en)$/.exec(field);
   return !(description && candidate.description[description[1] as Lang].length === 0);
 }
@@ -825,6 +875,7 @@ export function checkLine(product: ListingCandidate): string {
   const blockers = listingBlockers({ ...product, status: 'visible' }, { wwwRules: true });
   const parts: string[] = [];
   if (blockers.includes('price')) parts.push(checkLineText.price);
+  if (blockers.includes('shipping')) parts.push(checkLineText.shipping);
   if (product.images.length === 0) parts.push(checkLineText.image);
   if (blockers.some((f) => f.endsWith('.rendering'))) parts.push(checkLineText.rendering);
   if (blockers.some((f) => placeholderBlocker(product, f))) parts.push(checkLineText.placeholder);
@@ -845,6 +896,8 @@ export interface ProductRow {
   readonly nameEn: string;
   readonly thumb?: string;
   readonly price: string;
+  /** Shipping column (Story 2.6): «CHF 8.00», «–» without. */
+  readonly shipping: string;
   readonly status: ProductStatus;
   readonly statusLabel: string;
   readonly check: string;
@@ -861,6 +914,7 @@ export function productRow(product: StoredProduct, index: number): ProductRow {
     nameEn: product.name.en,
     ...(product.images[0] ? { thumb: smallImageUrl(product.slug, product.images[0]) } : {}),
     price: priceCell(product.price),
+    shipping: priceCell(shippingOf(product)),
     status: product.status,
     statusLabel: productStatusLabel[product.status],
     check: checkLine(product),
@@ -953,6 +1007,8 @@ export interface FormImage {
 export interface ProductForm {
   readonly status: ProductStatus;
   readonly price: string;
+  /** Shipping as typed (Story 2.6); «5.00» for a new product. */
+  readonly shipping: string;
   /** Address in the shop; editable only before the first save. */
   readonly slug: string;
   readonly name: Record<Lang, string>;
@@ -978,6 +1034,7 @@ export function formFromProduct(product: StoredProduct): ProductForm {
   return {
     status: product.status,
     price: priceInputText(product.price),
+    shipping: priceInputText(shippingOf(product)),
     slug: product.slug,
     name: { de: product.name.de, en: product.name.en },
     short: { de: product.short.de, en: product.short.en },
@@ -986,11 +1043,12 @@ export function formFromProduct(product: StoredProduct): ProductForm {
   };
 }
 
-/** Form of /admin/artikel/neu: everything empty, status «Ausgeblendet» (Flow 6). */
+/** Form of /admin/artikel/neu: everything empty, status «Ausgeblendet» (Flow 6); shipping CHF 5.00 (E04-REQ-107). */
 export function emptyForm(): ProductForm {
   return {
     status: 'hidden',
     price: '',
+    shipping: DEFAULT_SHIPPING_TEXT,
     slug: '',
     name: { de: '', en: '' },
     short: { de: '', en: '' },
@@ -1003,9 +1061,11 @@ const trimPair = (r: Record<Lang, string>): Record<Lang, string> => ({ de: r.de.
 
 function normalizedForm(form: ProductForm) {
   const price = parsePrice(form.price);
+  const shipping = parseShipping(form.shipping);
   return {
     status: form.status,
     price: price.ok ? price.value : form.price.trim(),
+    shipping: shipping.ok ? shipping.value : form.shipping.trim(),
     slug: form.slug.trim(),
     name: trimPair(form.name),
     short: trimPair(form.short),
@@ -1026,10 +1086,11 @@ const sentImages = (form: ProductForm) => form.images.filter((i) => i.kind === '
  * The body of a form. With the stored product: PUT (no slug, no order; stored images by id with alt and
  * rendering, new ones with id/ext/size and without rendering). Without: POST create (slug, no images).
  */
-export function formBody(form: ProductForm, product: StoredProduct | undefined, price: number | null): ProductBody {
+export function formBody(form: ProductForm, product: StoredProduct | undefined, price: number | null, shipping: number | null): ProductBody {
   const common = {
     status: form.status,
     price,
+    shipping,
     name: trimPair(form.name),
     short: trimPair(form.short),
     description: { de: textToParagraphs(form.description.de), en: textToParagraphs(form.description.en) },
@@ -1110,6 +1171,7 @@ export function fieldLabel(path: string): string {
   }
   if (path === 'images') return productText.sectionImages;
   if (path === 'price') return productText.price;
+  if (path === 'shipping') return productText.shipping;
   if (path === 'status') return productText.statusLegend;
   if (path === 'slug') return productText.address;
   if (path === 'order') return 'Position';
@@ -1125,6 +1187,7 @@ export function fieldId(path: string): string {
   const image = /^images\[(\d+)\](\.rendering)?/.exec(path);
   if (image) return image[2] ? `f-img-${image[1]}-rendering` : `f-img-${image[1]}`;
   if (path === 'price') return 'f-price';
+  if (path === 'shipping') return 'f-shipping';
   if (path === 'status') return 'f-status-visible';
   if (path === 'slug') return 'f-slug';
   return 'f-images';
@@ -1163,6 +1226,13 @@ export function fieldErrorMessage(path: string, kind: ProductErrorKind, body?: P
     if (typeof price === 'number' && price < LIMITS.priceMin) return priceMessages.min;
     if (typeof price === 'number' && price > LIMITS.priceMax) return priceMessages.max;
     return priceMessages.format;
+  }
+  if (path === 'shipping') {
+    if (kind === 'product_not_listable') return shippingMessages.required;
+    const shipping = body?.shipping;
+    if (typeof shipping === 'number' && shipping > LIMITS.shippingMax) return shippingMessages.max;
+    // A form without shipping (null) that is not listable is the API's «missing»; anything else is the format.
+    return shipping === null || shipping === undefined ? shippingMessages.required : shippingMessages.format;
   }
   if (path === 'slug') return slugMessage(body?.slug ?? '');
   const text = /^(name|short)\.(de|en)$/.exec(path);
@@ -1241,13 +1311,16 @@ export type FormCheck =
  */
 export function checkForm(form: ProductForm, product?: StoredProduct): FormCheck {
   const price = parsePrice(form.price);
-  const body = formBody(form, product, price.ok ? price.value : null);
+  const shipping = parseShipping(form.shipping);
+  const body = formBody(form, product, price.ok ? price.value : null, shipping.ok ? shipping.value : null);
   const errors: FieldError[] = [];
   if (!price.ok) errors.push({ path: 'price', kind: 'invalid_product', label: productText.price, message: price.message });
+  if (!shipping.ok) errors.push({ path: 'shipping', kind: 'invalid_product', label: productText.shipping, message: shipping.message });
   const checked = checkProductInput(body, product);
   if (!checked.ok) {
-    errors.push(...formFieldErrors(form, checked.fields.filter((f) => !(f === 'price' && !price.ok)), 'invalid_product', body));
-  } else if (price.ok) {
+    const own = (f: string) => (f === 'price' && !price.ok) || (f === 'shipping' && !shipping.ok);
+    errors.push(...formFieldErrors(form, checked.fields.filter((f) => !own(f)), 'invalid_product', body));
+  } else if (price.ok && shipping.ok) {
     errors.push(...formFieldErrors(form, listingBlockers(checked.value, { wwwRules: false }), 'product_not_listable', body));
   }
   return errors.length > 0 ? { ok: false, errors, body } : { ok: true, body };
@@ -1408,7 +1481,14 @@ export function draftText(slug: string, version: number, form: ProductForm): str
  * the kept alt texts and 3D mark; every other slot (an upload not saved) comes back empty as «lost»
  * («Bitte nochmals hochladen»), with its alt texts.
  */
-export function parseProductDraft(text: string | null, slug: string, version: number, images: readonly StoredImage[]): ProductForm | undefined {
+export function parseProductDraft(
+  text: string | null,
+  slug: string,
+  version: number,
+  images: readonly StoredImage[],
+  /** Story 2.6: shipping of a draft kept before the field existed: the product's, or «5.00» for a new one. */
+  shipping: string = DEFAULT_SHIPPING_TEXT,
+): ProductForm | undefined {
   if (!text) return undefined;
   try {
     const d = JSON.parse(text) as { slug?: unknown; version?: unknown; form?: Record<string, unknown> };
@@ -1417,6 +1497,7 @@ export function parseProductDraft(text: string | null, slug: string, version: nu
     const pair = (v: unknown): v is Record<Lang, string> =>
       typeof v === 'object' && v !== null && typeof (v as Record<string, unknown>).de === 'string' && typeof (v as Record<string, unknown>).en === 'string';
     if (!['visible', 'sold-out', 'hidden'].includes(f.status as string) || typeof f.price !== 'string' || typeof f.slug !== 'string') return undefined;
+    if (f.shipping !== undefined && typeof f.shipping !== 'string') return undefined;
     if (!pair(f.name) || !pair(f.short) || !pair(f.description)) return undefined;
     if (!Array.isArray(f.images) || f.images.length > MAX_IMAGES) return undefined;
     const slots: FormImage[] = [];
@@ -1432,6 +1513,7 @@ export function parseProductDraft(text: string | null, slug: string, version: nu
     return {
       status: f.status as ProductStatus,
       price: f.price,
+      shipping: typeof f.shipping === 'string' ? f.shipping : shipping,
       slug: f.slug,
       name: { de: f.name.de, en: f.name.en },
       short: { de: f.short.de, en: f.short.en },
@@ -1479,6 +1561,7 @@ export function actorName(by: string, me: AdminUser): string {
 export const changedFieldLabel: Readonly<Record<string, string>> = {
   status: 'Status',
   price: 'Preis',
+  shipping: 'Versand',
   name: 'Name',
   short: 'Kurztext',
   description: 'Beschreibung',

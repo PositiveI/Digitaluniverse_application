@@ -77,6 +77,7 @@ export function seedProducts(contentDir: string, options: { wwwRules: boolean; n
       order: data.order,
       status: data.status,
       price: data.price,
+      shipping: data.shipping,
       name: data.name,
       short: data.short,
       description: { de: [...data.description.de], en: [...data.description.en] },

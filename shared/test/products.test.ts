@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   catalogEntry,
+  DEFAULT_SHIPPING,
   formatAmount,
   formatChf,
   IMAGE_EDGE,
@@ -11,6 +12,7 @@ import {
   MAX_VARIANT_BYTES,
   NEW_PRODUCT_SLUG,
   RESERVED_SLUGS,
+  shippingOf,
   slugProblem,
   sniffImage,
   UPLOAD_TYPES,
@@ -34,8 +36,30 @@ describe('validateProductData', () => {
     [{ status: 'gone' }, /unknown status/],
     [{ slug: 'Other' }, /slug/],
     [{ extra: 1 }, /extra/],
+    [{ shipping: -1 }, /shipping/],
+    [{ shipping: 5.5 }, /shipping/],
+    [{ shipping: null }, /shipping/],
+    [{ shipping: 1_000_001 }, /shipping/],
   ])('rejects %o', (patch, message) => {
     expect(() => validateProductData('sup-board-lock', { ...real, ...patch })).toThrow(message);
+  });
+});
+
+describe('shipping in the product file (Story 2.6)', () => {
+  it('is optional with default 500 and takes 0..1000000', () => {
+    expect(validateProductData('sup-board-lock', real).shipping).toBe(real.shipping ?? DEFAULT_SHIPPING);
+    const { shipping: _, ...without } = real;
+    expect(validateProductData('sup-board-lock', without).shipping).toBe(500);
+    expect(validateProductData('sup-board-lock', { ...real, shipping: 0 }).shipping).toBe(0);
+    expect(validateProductData('sup-board-lock', { ...real, shipping: 800 }).shipping).toBe(800);
+  });
+
+  it('shippingOf: a record without the attribute counts as 500, null stays null', () => {
+    expect(DEFAULT_SHIPPING).toBe(500);
+    expect(shippingOf({})).toBe(500);
+    expect(shippingOf({ shipping: 800 })).toBe(800);
+    expect(shippingOf({ shipping: 0 })).toBe(0);
+    expect(shippingOf({ shipping: null })).toBeNull();
   });
 });
 
@@ -68,8 +92,15 @@ describe('isOrderable (AD-15)', () => {
     expect(isOrderable({ status: 'hidden', price: 3900 })).toBe(false);
   });
 
-  it('catalogEntry keeps slug, status, price and names only', () => {
-    expect(Object.keys(catalogEntry({ ...real, status: 'visible' })).sort()).toEqual(['name', 'price', 'slug', 'status']);
+  it('Story 2.6: not orderable with shipping null; a missing attribute counts as 500', () => {
+    expect(isOrderable({ status: 'visible', price: 3900, shipping: null })).toBe(false);
+    expect(isOrderable({ status: 'visible', price: 3900, shipping: 0 })).toBe(true);
+  });
+
+  it('catalogEntry keeps slug, status, price, shipping and names only', () => {
+    expect(Object.keys(catalogEntry({ ...real, status: 'visible' })).sort()).toEqual(['name', 'price', 'shipping', 'slug', 'status']);
+    expect(catalogEntry({ ...real, status: 'visible', shipping: undefined }).shipping).toBe(500);
+    expect(catalogEntry({ ...real, status: 'visible', shipping: 800 }).shipping).toBe(800);
   });
 });
 

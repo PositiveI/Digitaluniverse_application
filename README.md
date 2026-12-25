@@ -225,8 +225,8 @@ release mark). The footer of every shop page links the terms of the page languag
 on the home page links to the shop.
 
 - **Products (Story 2.4):** each product is a record `PRODUCT/<slug>` in the table `du-<stage>-orders`
-  with `order`, `status`, `price`, `name`, `short`, `description` (paragraphs) and `images`, texts in
-  `de` and `en`, and a `version`. The operator edits price, status, texts and order in the admin
+  with `order`, `status`, `price`, `shipping`, `name`, `short`, `description` (paragraphs) and `images`, texts in
+  `de` and `en`, and a `version`. The operator edits price, shipping, status, texts and order in the admin
   `/admin/artikel` (see «Admin»); every change is written to a history (`PRODUCTLOG#<slug>`, kept 2 years)
   and publishes the public catalogue `/data/shop/products.json` (shop bucket, output `ShopBucketName` of
   `du-<stage>-api`, CloudFront `/data/shop/*`, `Cache-Control: public, max-age=0, must-revalidate`).
@@ -243,6 +243,11 @@ on the home page links to the shop.
   into the table and the bucket (custom resource `ProductsSeed`, marker `SEED/products`); existing
   products are never overwritten, a later deploy changes nothing. A product without price is seeded
   `hidden` (on `www` also one with `PLATZHALTER` or a rendering), so the shop starts empty.
+- **Migrations (Story 2.6):** the custom resource also gets the property `migrations` (list in
+  `SEED_MIGRATIONS`, `infra/lib/api-stage.ts`); a new entry makes the next deploy run the seed function
+  again. `shipping-default-500` gives every product record without `shipping` the value `500`
+  (version-conditioned, logged in `PRODUCTLOG#<slug>` with actor `seed`, then the catalogue is republished);
+  it never changes a record that has `shipping` (also `0` or `null`), so a second run changes nothing.
 - **Built state and live catalogue:** `npm run build` first runs `site/scripts/fetch-catalog.mjs`: with
   `DU_CATALOG_URL` (set by the deploy workflows) it reads the published catalogue of the stage and builds
   exactly its listed products as pages; without it, or on 404 (first deploy), it falls back to
@@ -254,9 +259,14 @@ on the home page links to the shop.
   with the next deploy** (re-run the workflow).
 - **Status:** `visible` (listed), `sold-out` (listed with «Ausverkauft» / «Sold out»), `hidden`
   (no catalogue entry, no page, no teaser).
-- **Price:** integer in Rappen incl. shipping within Switzerland, VAT as stated in the VAT note of
+- **Price:** integer in Rappen without shipping, VAT as stated in the VAT note of
   `content/shop.json` (`3900` = CHF 39.00), 100 to 1'000'000; required for `visible`, optional for
   `sold-out` and `hidden` (shown without amount).
+- **Shipping (Story 2.6):** integer in Rappen per product, `0` to 1'000'000, default `500` (CHF 5.00;
+  a seed file without `shipping` and a public catalogue without it mean 500); `null` only for
+  `hidden`. Shown as «zzgl. Versand CHF 5.00» / «plus shipping CHF 5.00» next to every amount. An order
+  pays the highest shipping of its ordered lines once (no sum, no threshold, Switzerland only); the
+  operator changes it in `/admin/artikel` (column and field «Versand»).
 - **Settings:** `content/shop.json` holds `launchDate` (start of the shop on `www`, `YYYY-MM-DD`, provisional
   `2027-01-15`; the metrics count from it; a missing or invalid date fails the build), the VAT note shown
   with every price and the absence text.
@@ -293,6 +303,10 @@ on `test` and (since Story 2.3) on `www`. Logs hold only order number, error cod
 - **Prices (Story 2.4):** `orders-public` reads the products of an order from the table
   (`GetItem`/`BatchGetItem` on `PRODUCT/*` only, strongly consistent), so the price of an order is always
   the current one of the admin; each order line copies name and price.
+- **Order amounts (Story 2.6):** the order record stores `shipping` (highest shipping of the lines) and
+  `total` = sum of the lines + `shipping`, both computed on the server; the answer adds `subtotal`.
+  Confirmation, mails and the admin show Zwischensumme, Versand and Total. Orders from before Story 2.6
+  have no `shipping`: they keep their total and show the shipping as «inbegriffen» / «included».
 - **Data in the Lambda:** mail templates (`content/mail/*.json`) and the Twint QR
   (`content/shop/twint-qr.png`) are bundled at synth time; the seed function gets `content/products/`.
   Change one of them and deploy. The generated module

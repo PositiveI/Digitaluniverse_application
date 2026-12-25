@@ -185,11 +185,18 @@ export function validateOrderRequest(body: unknown, catalog: readonly CatalogEnt
   };
 }
 
-/** Order lines with prices from the catalogue (E04-REQ-11); call only on a validated order. */
+/**
+ * Order lines with prices and shipping from the catalogue (E04-REQ-11, Story 2.6); call only on a validated
+ * order. subtotal = sum of the lines; shipping = the highest shipping of the ordered products, once per order
+ * whatever the quantities (E04-REQ-93); total = subtotal + shipping (E04-REQ-95). All in Rappen.
+ */
 export function priceLines(items: readonly OrderLineInput[], catalog: readonly CatalogEntry[]) {
+  let shipping = 0;
   const lines = items.map((item) => {
     const entry = catalog.find((p) => p.slug === item.slug);
     if (!entry || entry.price === null) throw new Error(`product ${item.slug} has no price`);
+    if (entry.shipping === null) throw new Error(`product ${item.slug} has no shipping`);
+    shipping = Math.max(shipping, entry.shipping);
     return {
       slug: item.slug,
       name: { de: entry.name.de, en: entry.name.en },
@@ -198,5 +205,6 @@ export function priceLines(items: readonly OrderLineInput[], catalog: readonly C
       lineTotal: entry.price * item.quantity,
     };
   });
-  return { lines, total: lines.reduce((sum, line) => sum + line.lineTotal, 0) };
+  const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
+  return { lines, subtotal, shipping, total: subtotal + shipping };
 }
