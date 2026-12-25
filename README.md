@@ -76,9 +76,16 @@ It is deployed by `.github/workflows/deploy-prod.yml` when a tag `v*` is pushed:
 `npm ci` → typecheck → `npm test` (builds) → `npm run check:release -w site` → OIDC login →
 `cdk deploy 'du-prod-*'`. The `du-test-*` stacks are not touched.
 
-`check:release` fails and names the files while `site/dist` contains `PLATZHALTER`. The operator data
-of the imprint and the privacy policy lives in `site/src/imprint.ts`; fields not delivered yet are
-marked `PLATZHALTER`, so no release can go to www before the imprint is complete.
+`check:release` fails and names the files while `site/dist` contains `PLATZHALTER`. Placeholders live in:
+
+- `site/src/imprint.ts`: operator data of the imprint and the privacy policy;
+- `site/src/consulting.ts`: facts of the consulting microsite Enterprise Architektur (role, profile,
+  experience, references) and the portrait flag `portraitPending`; while it is `true` the page shows
+  `site/src/assets/portrait-placeholder.svg`, which is marked `PLATZHALTER` too;
+- `site/src/pages/de/datenschutz.astro`, `site/src/pages/en/privacy.astro`: the retention period of
+  contact e-mails (2 years), not yet confirmed by the operator.
+
+No release can go to www before all of them are filled in.
 
 ```sh
 npm run build && npm run check:release -w site   # locally: exit 1 while a PLATZHALTER is left
@@ -89,17 +96,25 @@ git tag v1.0.0 && git push origin v1.0.0         # release
 
 1. Deliver the imprint data (name, postal address, e-mail, UID if any) and enter it in
    `site/src/imprint.ts`; check the texts on `test.digitaluniverse.ch`.
-2. Set the tag `v1.0.0` (see above). The first run creates `du-prod-cert`; the wildcard certificate
+2. For the consulting microsite: deliver the portrait (replace the import in
+   `site/src/components/Consulting.astro`, set `portraitPending = false`, write the real alt text),
+   the profile, the experience and the references in `site/src/consulting.ts`; set a reference's
+   `client` only with the client's written approval.
+3. Confirm the retention period of contact e-mails in the privacy pages (DE/EN) and remove its
+   `PLATZHALTER`.
+4. Send a test mail via the contact link of the microsite on `test.digitaluniverse.ch` and check that
+   it arrives in the `info@digitaluniverse.ch` mailbox.
+5. Set the tag `v1.0.0` (see above). The first run creates `du-prod-cert`; the wildcard certificate
    `*.digitaluniverse.ch` validates with the CNAME that is already at Hoststar.
-3. At Hoststar, set the CNAME `www` to the output `DistributionDomainName` of `du-prod-web`.
+6. At Hoststar, set the CNAME `www` to the output `DistributionDomainName` of `du-prod-web`.
    The old `www` record is replaced and the old site disappears.
-4. At Hoststar, first enable SSL (Let's Encrypt) for `digitaluniverse.ch`: the ACM wildcard
+7. At Hoststar, first enable SSL (Let's Encrypt) for `digitaluniverse.ch`: the ACM wildcard
    `*.digitaluniverse.ch` does not cover the apex, so without it `https://digitaluniverse.ch` fails
    with a certificate error instead of redirecting. Then upload `hoststar/.htaccess` to the web root of
    `digitaluniverse.ch`: it redirects
    `http(s)://digitaluniverse.ch/<path>` with 301 to `https://www.digitaluniverse.ch/<path>`.
    The apex record, MX and SPF stay unchanged; never set a CNAME on the apex (mail).
-5. Check: `curl -I http://digitaluniverse.ch/` and `curl -I https://digitaluniverse.ch/` (valid
+8. Check: `curl -I http://digitaluniverse.ch/` and `curl -I https://digitaluniverse.ch/` (valid
    certificate, no `-k`) → 301 to `https://www.digitaluniverse.ch/`;
    `curl -I https://www.digitaluniverse.ch/` → 302 to `/de/` or `/en/` (cookie `lang`, then `Accept-Language`).
 

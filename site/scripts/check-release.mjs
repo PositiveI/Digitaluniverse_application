@@ -1,5 +1,6 @@
-// E01-REQ-13: release gate for www. Fails (exit 1) while the built site still contains the
-// marker PLATZHALTER, e.g. undelivered operator data in src/imprint.ts, and names the files.
+// E01-REQ-13, E03-REQ-14: release gate for www. Fails (exit 1) while the built site still contains
+// the marker PLATZHALTER, e.g. undelivered operator data in src/imprint.ts or facts and portrait of
+// the consulting microsite in src/consulting.ts, and names the files.
 // Usage: npm run check:release -w site (after npm run build).
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -34,7 +35,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   if (hits.length > 0) {
     console.error(`check:release: ${MARKER} found in ${hits.length} file(s) of site/dist:`);
     for (const file of hits) console.error(`  - site/dist/${file}`);
-    console.error('Fill in the missing data (operator data: site/src/imprint.ts) before releasing to www.');
+    console.error(
+      'Fill in the missing data before releasing to www (operator data: site/src/imprint.ts; ' +
+        'consulting microsite texts and portrait: site/src/consulting.ts, site/src/assets/portrait-placeholder.svg).',
+    );
     process.exit(1);
   }
   console.log(`check:release: no ${MARKER} in site/dist, ready for www.`);

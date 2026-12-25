@@ -36,6 +36,11 @@ body {
   background-attachment: fixed;
 }
 
+/* Calm variant for the consulting microsite (E03-REQ-09): same tokens, plain surface, no light spots. */
+body.calm {
+  background: var(--surface);
+}
+
 main {
   flex: 1;
 }

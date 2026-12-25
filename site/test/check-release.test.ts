@@ -1,12 +1,16 @@
-// E01-REQ-13: the release gate finds PLATZHALTER in any text file of the build and names the files.
+// E01-REQ-13, E03-REQ-14/17: the release gate finds PLATZHALTER in any text file of the build and
+// names the files, including the consulting microsite while its facts or the portrait are missing.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { filesWithPlaceholder } from '../scripts/check-release.mjs';
+import { consulting, portraitPending, references } from '../src/consulting';
 import { operator } from '../src/imprint';
+
+const hasMarker = (value: unknown) => JSON.stringify(value).includes('PLATZHALTER');
 
 function site(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), 'du-release-'));
@@ -32,17 +36,33 @@ describe('check:release', () => {
     expect(filesWithPlaceholder(dir)).toEqual(['de/impressum/index.html', 'en/imprint/index.html']);
   });
 
-  it('blocks the release while the operator data has placeholders', () => {
-    const pending = Object.values(operator).some((v) => typeof v === 'string' && v.includes('PLATZHALTER'));
+  it('blocks the release while the operator data or the consulting microsite has placeholders', () => {
+    const operatorPending = Object.values(operator).some((v) => typeof v === 'string' && v.includes('PLATZHALTER'));
+    const consultingPending = portraitPending || hasMarker(consulting) || hasMarker(references);
     const result = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/check-release.mjs', import.meta.url))], {
       encoding: 'utf8',
     });
-    if (pending) {
-      expect(result.status).toBe(1);
+    if (operatorPending) {
       expect(result.stderr).toContain('site/dist/de/impressum/index.html');
       expect(result.stderr).toContain('site/dist/en/imprint/index.html');
+    }
+    if (consultingPending) {
+      expect(result.stderr).toContain('site/dist/de/enterprise-architektur/index.html');
+      expect(result.stderr).toContain('site/dist/en/enterprise-architecture/index.html');
+    }
+    if (operatorPending || consultingPending) {
+      expect(result.status).toBe(1);
     } else {
       expect(result.status, result.stderr).toBe(0);
+    }
+  });
+
+  it('E03-REQ-17: the portrait stand-in is marked PLATZHALTER while the portrait is pending', () => {
+    const svg = readFileSync(fileURLToPath(new URL('../src/assets/portrait-placeholder.svg', import.meta.url)), 'utf8');
+    expect(svg).toContain('>PLATZHALTER<');
+    for (const lang of ['de', 'en'] as const) {
+      expect(consulting[lang].portraitAlt.trim()).not.toBe('');
+      if (portraitPending) expect(consulting[lang].portraitAlt).toContain('PLATZHALTER');
     }
   });
 });

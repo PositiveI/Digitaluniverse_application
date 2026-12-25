@@ -10,8 +10,8 @@
 // The slug pairs must match site/src/i18n.ts (checked by infra/test/lang-redirect.test.ts).
 
 var SLUGS = {
-  de: { imprint: 'impressum', privacy: 'datenschutz' },
-  en: { impressum: 'imprint', datenschutz: 'privacy' },
+  de: { imprint: 'impressum', privacy: 'datenschutz', 'enterprise-architecture': 'enterprise-architektur' },
+  en: { impressum: 'imprint', datenschutz: 'privacy', 'enterprise-architektur': 'enterprise-architecture' },
 };
 
 function redirect(statusCode, location) {

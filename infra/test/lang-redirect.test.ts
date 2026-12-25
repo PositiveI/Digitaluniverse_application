@@ -121,6 +121,33 @@ describe('lang-redirect CloudFront Function', () => {
     expectPassThrough(run('/en/windsports/', { lang: 'de' }), '/en/windsports/index.html');
   });
 
+  describe('E03-REQ-02: consulting microsite without prefix', () => {
+    it.each(['/enterprise-architecture/', '/enterprise-architektur/', '/enterprise-architecture', '/enterprise-architektur'])(
+      '%s with a German browser -> /de/enterprise-architektur/',
+      (uri) => {
+        expectRedirect(run(uri, { acceptLanguage: 'de-CH' }), 302, '/de/enterprise-architektur/');
+      },
+    );
+
+    it.each(['/enterprise-architecture/', '/enterprise-architektur/'])(
+      '%s with another or no browser language -> /en/enterprise-architecture/',
+      (uri) => {
+        expectRedirect(run(uri, { acceptLanguage: 'en-US' }), 302, '/en/enterprise-architecture/');
+        expectRedirect(run(uri), 302, '/en/enterprise-architecture/');
+      },
+    );
+
+    it.each(['/enterprise-architecture/', '/enterprise-architektur/'])('%s: cookie lang beats the browser', (uri) => {
+      expectRedirect(run(uri, { acceptLanguage: 'de-CH', lang: 'en' }), 302, '/en/enterprise-architecture/');
+      expectRedirect(run(uri, { acceptLanguage: 'en-US', lang: 'de' }), 302, '/de/enterprise-architektur/');
+    });
+
+    it('prefixed microsite is served from index.html', () => {
+      expectPassThrough(run('/de/enterprise-architektur/'), '/de/enterprise-architektur/index.html');
+      expectPassThrough(run('/en/enterprise-architecture/'), '/en/enterprise-architecture/index.html');
+    });
+  });
+
   it('redirect keeps the query string', () => {
     expectRedirect(run('/', { acceptLanguage: 'de', query: { a: '1', b: '' } }), 302, '/de/?a=1&b');
   });

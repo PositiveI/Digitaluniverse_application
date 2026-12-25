@@ -2,12 +2,15 @@
 // links in the page language, and a language switch.
 // E01-REQ-08/09/10/11: home page with three area cards, legal pages with their required content,
 // no dead links and nothing loaded from other domains.
+// E03: consulting microsite Enterprise Architektur in both languages (person, experience, references,
+// mailto contact, calm background, diagram, no shop) and the privacy section on contact by e-mail.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { areaStatus, areas } from '../src/areas';
-import { alternatePath, pagePath, ui, type Lang } from '../src/i18n';
+import { consulting, consultingPath, portraitPending, referenceLine, references, type Reference } from '../src/consulting';
+import { alternatePath, languages, pagePath, ui, type Lang } from '../src/i18n';
 import { operator } from '../src/imprint';
 
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
@@ -64,9 +67,11 @@ describe('build output', () => {
         '/404.html',
         '/de/',
         '/de/datenschutz/',
+        '/de/enterprise-architektur/',
         '/de/impressum/',
         '/de/windsports/',
         '/en/',
+        '/en/enterprise-architecture/',
         '/en/imprint/',
         '/en/privacy/',
         '/en/windsports/',
@@ -194,10 +199,13 @@ describe('build output', () => {
     '/de/datenschutz/': [
       'Verantwortlicher', operator.name, 'AWS', 'Frankfurt', 'CloudFront', 'Zugriffsprotokoll', '13 Monaten',
       '<code>lang</code>', 'Kein Tracking', 'selbst gehostet', 'revDSG', 'EDÖB', operator.email,
+      // E03-REQ-13: contact by e-mail, mailbox at Hoststar, retention.
+      '<h2>Kontakt per E-Mail</h2>', 'Hoststar', 'Hoststar als Auftragsbearbeiter', '2 Jahren',
     ],
     '/en/privacy/': [
       'Controller', operator.name, 'AWS', 'Frankfurt', 'CloudFront', 'Access logs', '13 months',
       '<code>lang</code>', 'No tracking', 'self-hosted', 'FADP', 'revDSG', 'EDÖB', operator.email,
+      '<h2>Contact by e-mail</h2>', 'Hoststar', 'Hoststar as processor', '2 years',
     ],
   };
   for (const [path, terms] of Object.entries(required)) {
@@ -208,6 +216,145 @@ describe('build output', () => {
       expect(main).not.toMatch(/lorem|ipsum|Platzhalter:|Placeholder:/i);
     });
   }
+
+  describe('E03: consulting microsite', () => {
+    function page(path: string) {
+      const html = readFileSync(join(dist, ...path.split('/').filter(Boolean), 'index.html'), 'utf8');
+      const main = /<main\b[^>]*>([\s\S]*)<\/main>/.exec(html)?.[1] ?? '';
+      return { html, main };
+    }
+    /** Visible and assistive text of a fragment: text nodes plus alt and aria-label values. */
+    function words(fragment: string): string {
+      const attrs = [...fragment.matchAll(/\s(?:alt|aria-label)="([^"]*)"/g)].map((m) => m[1]);
+      return [fragment.replace(/<[^>]+>/g, ' '), ...attrs].join(' ');
+    }
+
+    for (const lang of languages) {
+      const path = consultingPath(lang);
+      const t = consulting[lang];
+
+      it(`E03-REQ-01: ${path} is built`, () => {
+        expect(existsSync(join(dist, ...path.split('/').filter(Boolean), 'index.html'))).toBe(true);
+      });
+
+      it(`E03-REQ-03/16/17: ${path} shows person, experience and references with a portrait`, () => {
+        const { main } = page(path);
+        for (const section of ['person', 'experience', 'references']) expect(main).toContain(`data-section="${section}"`);
+        for (const heading of [t.personHeading, t.experienceHeading, t.referencesHeading]) expect(main).toContain(heading);
+        expect(main).toContain(operator.name);
+        for (const fact of t.experience) expect(main).toContain(fact.value);
+        const images = [...main.matchAll(/<img\b[^>]*>/g)].map((m) => m[0]);
+        expect(images).toHaveLength(1);
+        expect(images[0]).toContain('data-portrait');
+        const alt = /\salt="([^"]*)"/.exec(images[0])?.[1] ?? '';
+        expect(alt.trim()).not.toBe('');
+        expect(alt).toBe(t.portraitAlt);
+        if (portraitPending) expect(alt).toContain('PLATZHALTER');
+      });
+
+      it(`E03-REQ-18: ${path} lists the references as «industry · task» unless approved`, () => {
+        const { main } = page(path);
+        const items = [...main.matchAll(/<li\b[^>]*data-reference[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1].trim());
+        expect(items).toEqual(references.map((r) => referenceLine(r, lang)));
+      });
+
+      it(`E03-REQ-04/06: ${path} has the mailto button and the address as plain text`, () => {
+        const { main } = page(path);
+        expect(operator.email).toBe('info@digitaluniverse.ch');
+        const mail = links(main).filter((l) => l.href === 'mailto:info@digitaluniverse.ch');
+        expect(mail.some((l) => /class="[^"]*\bbutton-primary\b/.test(l.attrs))).toBe(true);
+        const outsideLinks = main.replace(/<a\b[^>]*>[\s\S]*?<\/a>/g, '');
+        expect(outsideLinks).toContain('>info@digitaluniverse.ch<');
+      });
+
+      it(`E03-REQ-07, INV-7: ${path} has no shop, cart, price or teaser`, () => {
+        const { html } = page(path);
+        for (const l of links(html)) expect(l.href, l.href).not.toMatch(/shop/i);
+        expect(html).not.toContain('CHF');
+        expect(html).not.toContain('data-area-card');
+        expect(html).not.toMatch(/Warenkorb|\bcart\b/i);
+      });
+
+      it(`E03-REQ-09/19: ${path} has the calm background and no gradient highlight`, () => {
+        const { html } = page(path);
+        expect(html).toMatch(/<body\b[^>]*\sclass="calm"/);
+        expect(html).not.toMatch(/class="[^"]*\bgrad\b/);
+      });
+
+      it(`E03-REQ-10: ${path} illustrates with an inline diagram, no image but the portrait`, () => {
+        const { main } = page(path);
+        const figure = /<figure\b[^>]*>([\s\S]*?)<\/figure>/.exec(main)?.[1] ?? '';
+        const svgs = [...figure.matchAll(/<svg\b[^>]*>/g)].map((m) => m[0]);
+        expect(svgs.length).toBeGreaterThanOrEqual(1);
+        for (const svg of svgs) {
+          expect(svg).toContain('role="img"');
+          expect(svg).toContain(`aria-label="${t.diagramLabel}"`);
+        }
+        expect(figure).toContain('<figcaption');
+        for (const step of t.steps) expect(figure).toContain(step.label);
+        expect(main.match(/<img\b/g)).toHaveLength(1);
+      });
+
+      it(`E03-REQ-11: ${path} has its own title and meta description`, () => {
+        const { html } = page(path);
+        expect(html).toContain(`<title>${t.title} – ${ui[lang].siteName}</title>`);
+        expect(html).toContain(`<meta name="description" content="${t.description}">`);
+      });
+
+      it(`E03-REQ-20: ${path} links into the lab with a text link`, () => {
+        const { main } = page(path);
+        const lab = links(main).filter((l) => l.href === pagePath(lang, 'home'));
+        expect(lab.length).toBeGreaterThanOrEqual(1);
+        for (const l of lab) expect(l.attrs).not.toMatch(/button/);
+      });
+    }
+
+    it('E03-REQ-11: title and description differ between DE and EN', () => {
+      expect(consulting.de.title).not.toBe(consulting.en.title);
+      expect(consulting.de.description).not.toBe(consulting.en.description);
+    });
+
+    it('E03-REQ-08: the German page addresses the reader with «Sie», never «du»', () => {
+      const text = words(page(consultingPath('de')).main);
+      expect(text).not.toMatch(/(?<![\p{L}\p{N}])(du|dich|dir|dein\p{L}*)(?![\p{L}\p{N}])/iu);
+      expect(text).toMatch(/(?<![\p{L}\p{N}])Sie(?![\p{L}\p{N}])/u);
+    });
+
+    it('E03-REQ-09/19: the light spots and the gradient stay on the home pages only', () => {
+      for (const lang of languages) {
+        const { html } = page(pagePath(lang, 'home'));
+        const body = /<body\b[^>]*>/.exec(html)?.[0] ?? '';
+        expect(body).not.toBe('');
+        expect(body).not.toMatch(/\bcalm\b/);
+        expect(html.match(/class="grad"/g)).toHaveLength(1);
+      }
+      const css = readdirSync(join(dist, '_astro'))
+        .filter((f) => f.endsWith('.css'))
+        .map((f) => readFileSync(join(dist, '_astro', f), 'utf8').replace(/\s+/g, ''))
+        .join('\n');
+      expect(css).toMatch(/body\{[^}]*radial-gradient/);
+      const calm = /body\.calm\{([^}]*)\}/.exec(css)?.[1];
+      expect(calm).toBeDefined();
+      expect(calm).toMatch(/background:var\(--surface\)/);
+      expect(calm).not.toContain('gradient');
+    });
+  });
+});
+
+describe('referenceLine (E03-REQ-18)', () => {
+  const reference: Reference = {
+    industry: { de: 'Versicherung', en: 'Insurance' },
+    task: { de: 'Zielbild Integration', en: 'Integration target state' },
+  };
+
+  it('without approval: industry and task only, no client name', () => {
+    expect(referenceLine(reference, 'de')).toBe('Versicherung · Zielbild Integration');
+    expect(referenceLine({ ...reference, client: '  ' }, 'en')).toBe('Insurance · Integration target state');
+  });
+
+  it('with written approval: the client name comes first', () => {
+    expect(referenceLine({ ...reference, client: 'Muster AG' }, 'en')).toBe('Muster AG · Insurance · Integration target state');
+  });
 });
 
 describe('alternatePath', () => {
@@ -220,6 +367,8 @@ describe('alternatePath', () => {
     ['/en/privacy/', '/de/datenschutz/'],
     ['/de/other/page/', '/en/other/page/'],
     ['/de', '/en/'],
+    ['/de/enterprise-architektur/', '/en/enterprise-architecture/'],
+    ['/en/enterprise-architecture/', '/de/enterprise-architektur/'],
   ])('%s -> %s', (from, to) => {
     expect(alternatePath(from)).toBe(to);
   });
