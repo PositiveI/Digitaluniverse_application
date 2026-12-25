@@ -1,6 +1,6 @@
 ---
 // Teaser of one product for other pages, e.g. the Windsports microsite (E04-REQ-07, embedded by E02):
-// name, image and price, one link to the product page in the same language.
+// name, image and price (and «Ausverkauft» / «Sold out»), one link to the product page in the same language.
 // Renders nothing for an unknown or hidden product (E04-REQ-06) and on prod.
 import { Image } from 'astro:assets';
 import Price from './Price.astro';
@@ -23,9 +23,17 @@ const image = product?.images[0];
 {
   product && image && (
     <a class="teaser" href={shopPath(lang, product.slug)} data-product-teaser={product.slug} data-product-status={product.status}>
-      <Image class="photo" src={image.image} alt={image.alt[lang]} width={Math.min(240, image.image.width)} />
+      <Image
+        class="photo"
+        src={image.image}
+        alt={image.alt[lang]}
+        width={Math.min(240, image.image.width)}
+        widths={[120, 240]}
+        sizes="120px"
+      />
       <span class="body">
         <span class="label">{shopUi[lang].productLabel}</span>
+        {product.status === 'sold-out' && <span class="sold-out label">{shopUi[lang].soldOut}</span>}
         <span class="name">{product.name[lang]}</span>
         <Price price={product.price} lang={lang} vatNote={settings.vatNote[lang]} />
       </span>
@@ -61,6 +69,13 @@ const image = product?.images[0];
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
+  }
+  .sold-out {
+    align-self: flex-start;
+    border: 1px solid var(--outline);
+    border-radius: var(--rounded-full);
+    padding: 2px 10px;
+    color: var(--ink);
   }
   .name {
     font: 600 var(--text-body-lg) / 1.3 var(--font-display);

@@ -33,6 +33,9 @@ const t = shopUi[lang];
               src={image.image}
               alt={image.alt[lang]}
               width={Math.min(i === 0 ? 1200 : 600, image.image.width)}
+              widths={i === 0 ? [400, 800, 1200] : [300, 600]}
+              sizes={i === 0 ? '(min-width: 900px) 45vw, 90vw' : '(min-width: 900px) 22vw, 45vw'}
+              loading={i === 0 ? 'eager' : 'lazy'}
             />
           ))
         }

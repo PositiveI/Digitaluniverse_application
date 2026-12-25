@@ -1,4 +1,6 @@
 import { Tags, type App } from 'aws-cdk-lib';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { SharedStack } from './shared-stack.ts';
 import { WebStage } from './web-stage.ts';
 
@@ -11,6 +13,23 @@ export const PROJECT_TAGS = { project: 'digitaluniverse' };
 export interface DuAppOptions {
   /** Directory with the built site. */
   readonly siteDir: string;
+  /**
+   * True when this run deploys prod (deploy-prod.yml sets DU_STAGE=prod on the job): the prod stage
+   * then refuses a site build that contains shop pages (E04 Decision prod). False for test deploys
+   * and local synth, because `cdk deploy 'du-test-*'` synthesises the whole app, prod included.
+   */
+  readonly prodRelease?: boolean;
+}
+
+/** E04 Decision prod: throws when the site build contains shop pages (no shop on www until Story 2.3). */
+export function assertNoShopPages(siteDir: string): void {
+  const found = ['de', 'en'].map((lang) => join(siteDir, lang, 'shop')).filter((dir) => existsSync(dir));
+  if (found.length > 0) {
+    throw new Error(
+      `Prod release blocked: the site build contains shop pages (${found.join(', ')}). ` +
+        'Build the site with DU_STAGE=prod (no shop on www until Story 2.3).',
+    );
+  }
 }
 
 /** All stacks of the project (AD-11): names start with du-, everything tagged project=digitaluniverse. */
@@ -39,6 +58,8 @@ export function buildDuApp(app: App, options: DuAppOptions) {
     tags: PROJECT_TAGS,
     siteDir: options.siteDir,
   });
+
+  if (options.prodRelease) assertNoShopPages(options.siteDir);
 
   // E01-REQ-13: production at www, deployed by release tags v* (.github/workflows/deploy-prod.yml).
   // Own certificate stack with the same wildcard name: ACM validates it with the CNAME that is

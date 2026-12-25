@@ -1,5 +1,6 @@
 // E01-REQ-13, E03-REQ-14/17: the release gate finds PLATZHALTER in any text file of the build and
-// names the files, including the consulting microsite while its facts or the portrait are missing.
+// names the files, including the consulting microsite while its facts or the portrait are missing,
+// and the shop pages while the shop is built (not on prod until Story 2.3) and its content has placeholders.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { filesWithPlaceholder } from '../scripts/check-release.mjs';
 import { consulting, portraitPending, references } from '../src/consulting';
 import { operator } from '../src/imprint';
+import { products, shopEnabled, shopSettings } from '../src/shop';
 
 const hasMarker = (value: unknown) => JSON.stringify(value).includes('PLATZHALTER');
 
@@ -39,6 +41,7 @@ describe('check:release', () => {
   it('blocks the release while the operator data or the consulting microsite has placeholders', () => {
     const operatorPending = Object.values(operator).some((v) => typeof v === 'string' && v.includes('PLATZHALTER'));
     const consultingPending = portraitPending || hasMarker(consulting) || hasMarker(references);
+    const shopPending = shopEnabled() && (hasMarker(products) || hasMarker(shopSettings));
     const result = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/check-release.mjs', import.meta.url))], {
       encoding: 'utf8',
     });
@@ -50,7 +53,14 @@ describe('check:release', () => {
       expect(result.stderr).toContain('site/dist/de/enterprise-architektur/index.html');
       expect(result.stderr).toContain('site/dist/en/enterprise-architecture/index.html');
     }
-    if (operatorPending || consultingPending) {
+    if (shopPending) {
+      expect(result.stderr).toContain('site/dist/de/shop/');
+      expect(result.stderr).toContain('site/dist/en/shop/');
+    } else {
+      expect(result.stderr).not.toContain('site/dist/de/shop/');
+      expect(result.stderr).not.toContain('site/dist/en/shop/');
+    }
+    if (operatorPending || consultingPending || shopPending) {
       expect(result.status).toBe(1);
     } else {
       expect(result.status, result.stderr).toBe(0);

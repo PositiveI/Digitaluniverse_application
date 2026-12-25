@@ -35,7 +35,15 @@ jobs:
 
       - run: npm run typecheck
 
-      # Builds the site, then runs all Vitest suites (function matrix, CDK assertions, build output).
+      # E04 Decision prod: builds the prod variant (DU_STAGE=prod, no shop) and runs all suites on it,
+      # so a broken prod gate shows up on every push and not only on a release tag.
+      - name: npm test (prod build)
+        run: npm test
+        env:
+          DU_STAGE: prod
+
+      # Builds the site for test (with the shop), then runs all Vitest suites (function matrix,
+      # CDK assertions, build output). This build is the one deployed below.
       - run: npm test
 
       - uses: aws-actions/configure-aws-credentials@v6

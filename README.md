@@ -142,10 +142,12 @@ so the language switch leads to the same product. There is no cart or order form
 - **Products:** one file per product in `content/products/<slug>.json` (file name = `slug`) with
   `order`, `status`, `price`, `name`, `short`, `description` (paragraphs) and `images`, texts in `de` and `en`.
   Images live in `content/products/images/`. The build fails with a clear error on a broken file
-  (file name ≠ slug, unknown status, empty text, missing image).
+  (file name ≠ slug, unknown key, unknown status, empty text, missing image, more than 3 images,
+  the same `order` in two files).
 - **Status:** `visible` (listed), `sold-out` (listed with «Ausverkauft» / «Sold out»), `hidden`
   (no catalogue entry, no page, no teaser).
-- **Price:** integer in Rappen incl. shipping within Switzerland and VAT (`3900` = CHF 39.00);
+- **Price:** integer in Rappen incl. shipping within Switzerland, VAT as stated in the VAT note of
+  `content/shop.json` (`3900` = CHF 39.00);
   `null` while not delivered (shown as `CHF PLATZHALTER`).
 - **Settings:** `content/shop.json` holds the VAT note shown with every price and the absence text.
   A text in `absence.de` / `absence.en` appears on the catalogue and every product page; an empty
@@ -153,10 +155,17 @@ so the language switch leads to the same product. There is no cart or order form
 - **Teaser:** `site/src/components/shop/ProductTeaser.astro` (`slug`, `lang`) shows name, image and price
   with one link to the product page; it renders nothing for an unknown or hidden product.
 - **Stage:** with `DU_STAGE=prod` (set on the job in `deploy-prod.yml`) no shop page and no teaser is
-  built, so `www` has no shop until it goes live. `DU_STAGE=prod npm test` checks that locally.
+  built, so `www` has no shop until it goes live. Unset, `test` or `dev` build the shop; any other
+  value fails the build (fail-closed). `deploy-test.yml` runs `DU_STAGE=prod npm test` before the test
+  build, and the CDK app refuses a prod deploy (`DU_STAGE=prod`) whose `site/dist` contains
+  `de/shop` or `en/shop`. Local `npx cdk synth` without `DU_STAGE` is not guarded.
 - **Placeholders:** missing facts (prices, material and dimensions, VAT note) are marked `PLATZHALTER`
-  in the product files and in `content/shop.json`; `check:release` names them.
-- **Images:** PNG or JPEG files in `content/products/images/` (at most ~1400 px wide); the build
+  in the product files and in `content/shop.json`. `check:release` scans the built site, and the prod
+  build has no shop: it names the shop placeholders only once the shop is built for prod (go-live,
+  Story 2.3). Until then run it after a test build (`npm run build && npm run check:release -w site`)
+  to see them.
+- **Images:** PNG, JPEG or WebP files in `content/products/images/` (at most ~1400 px wide, at most 3
+  per product); the build
   delivers them as webp under `/_astro/`. The current images are 3D renderings from the operator;
   BRAND.md «Bildwelt» asks for photos of the real parts in use, to be added before go-live.
 

@@ -149,7 +149,9 @@ describe('build output', () => {
 
     it('Decision prod: no shop image and no shop PLATZHALTER asset in /_astro/ with DU_STAGE=prod', () => {
       const images = Object.keys(productImages).map((name) => name.replace(/\.[^.]+$/, ''));
-      for (const asset of readdirSync(join(dist, '_astro'))) {
+      const astroDir = join(dist, '_astro');
+      if (!existsSync(astroDir)) return;
+      for (const asset of readdirSync(astroDir)) {
         expect(images.some((name) => asset.startsWith(`${name}.`)), asset).toBe(false);
         // The consulting portrait placeholder blocks the release on purpose until the portrait is delivered (E03-REQ-17).
         if (asset.startsWith('portrait-placeholder.')) continue;

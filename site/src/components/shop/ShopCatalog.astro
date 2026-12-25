@@ -30,6 +30,7 @@ const listed = listedProducts(products);
   </div>
   <section class="products wrap" aria-label={t.productsLabel}>
     {listed.map((product) => <ProductCard product={product} lang={lang} vatNote={settings.vatNote[lang]} />)}
+    {listed.length === 0 && <p class="empty" data-shop-empty>{t.empty}</p>}
   </section>
 </Base>
 
@@ -60,6 +61,12 @@ const listed = listedProducts(products);
     grid-template-columns: 1fr;
     gap: 18px;
     padding-bottom: var(--section-gap);
+  }
+  .empty {
+    grid-column: 1 / -1;
+    margin: 0;
+    text-align: center;
+    color: var(--ink-muted);
   }
   @media (min-width: 900px) {
     .products {

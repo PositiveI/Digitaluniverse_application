@@ -10,6 +10,7 @@ import ProductPage from '../src/components/shop/ProductPage.astro';
 import AbsenceNote from '../src/components/shop/AbsenceNote.astro';
 import {
   catalogPaths,
+  checkOrder,
   formatPrice,
   hasAbsence,
   listedProducts,
@@ -110,8 +111,21 @@ describe('validateProduct', () => {
     ['missing image file', 'my-part', { images: [{ file: 'nope.jpg', alt: { de: 'a', en: 'b' } }] }, /"nope\.jpg" is missing/],
     ['no images', 'my-part', { images: [] }, /at least one image/],
     ['price in francs', 'my-part', { price: 39.5 }, /price must be a positive integer/],
+    ['an empty alt text', 'my-part', { images: [{ file: 'ebike-chain-butler.png', alt: { de: ' ', en: 'Image' } }] }, /images\[0\]\.alt\.de must not be empty/],
+    ['a slug with a dot', 'my.part', { slug: 'my.part' }, /slug must be lower case/],
+    ['a slug with capitals', 'My-Part', { slug: 'My-Part' }, /slug must be lower case/],
+    ['an unknown key (typo)', 'my-part', { prize: 3900 }, /unknown key\(s\) "prize"/],
+    ['an unknown image key', 'my-part', { images: [{ file: 'ebike-chain-butler.png', alt: { de: 'a', en: 'b' }, title: 'x' }] }, /images\[0\] has unknown key\(s\) "title"/],
+    ['more than 3 images', 'my-part', { images: Array.from({ length: 4 }, () => ({ file: 'ebike-chain-butler.png', alt: { de: 'a', en: 'b' } })) }, /at most 3 images/],
+    ['an image name inherited from Object', 'my-part', { images: [{ file: 'constructor', alt: { de: 'a', en: 'b' } }] }, /"constructor" is missing/],
   ])('rejects %s', (_case, fileName, patch, message) => {
     expect(() => validateProduct(fileName, { ...raw(), ...patch }, productImages)).toThrow(message);
+  });
+
+  it('checkOrder rejects the same order in two files and accepts unique ones', () => {
+    expect(() => checkOrder([visible, { ...soldOut, order: visible.order }])).toThrow(/order 1 is already used by test-visible\.json/);
+    expect(() => checkOrder(testProducts)).not.toThrow();
+    expect(() => checkOrder(products)).not.toThrow();
   });
 
   it('validateSettings rejects a missing VAT note', () => {
@@ -120,6 +134,12 @@ describe('validateProduct', () => {
 });
 
 describe('status logic (E04-REQ-05/06)', () => {
+  it('sorts listed products by order, then by slug like products', () => {
+    const a = { ...visible, slug: 'b-part', order: 5 };
+    const b = { ...visible, slug: 'a-part', order: 5 };
+    expect(listedProducts([a, b]).map((p) => p.slug)).toEqual(['a-part', 'b-part']);
+  });
+
   it('lists visible and sold-out products by order, never hidden ones', () => {
     expect(listedProducts(testProducts).map((p) => p.slug)).toEqual(['test-visible', 'test-sold-out']);
     expect(productBySlug('test-sold-out', testProducts)?.status).toBe('sold-out');
@@ -160,13 +180,28 @@ describe('hasAbsence (E04-REQ-46)', () => {
 });
 
 describe('prod lock (Decision prod)', () => {
-  it('the shop is enabled without DU_STAGE and on test, disabled on prod', () => {
+  it('the shop is enabled without DU_STAGE and on test or dev, disabled on prod', () => {
     vi.stubEnv('DU_STAGE', '');
     expect(shopEnabled()).toBe(true);
     vi.stubEnv('DU_STAGE', 'test');
     expect(shopEnabled()).toBe(true);
+    vi.stubEnv('DU_STAGE', 'dev');
+    expect(shopEnabled()).toBe(true);
     vi.stubEnv('DU_STAGE', 'prod');
     expect(shopEnabled()).toBe(false);
+    delete process.env.DU_STAGE;
+    expect(shopEnabled()).toBe(true);
+  });
+
+  it.each([' prod', 'PROD', 'Prod\n'])('trims and ignores case: %j disables the shop', (value) => {
+    vi.stubEnv('DU_STAGE', value);
+    expect(shopEnabled()).toBe(false);
+  });
+
+  it.each(['production', 'www', 'prd'])('fails closed on an unknown stage %j', (value) => {
+    vi.stubEnv('DU_STAGE', value);
+    expect(() => shopEnabled()).toThrow(/DU_STAGE="[^"]*" is unknown/);
+    expect(() => catalogPaths()).toThrow();
   });
 
   it('getStaticPaths are empty on prod', () => {
@@ -201,6 +236,13 @@ describe('components', () => {
       expect(html).toContain('CHF 39.00');
       expect(html).toContain(shopUi[lang].shipping);
       expect(html).toContain(settings.vatNote[lang]);
+    });
+
+    it.each(['de', 'en'] as const)('shows the sold-out label on a sold-out product (%s)', async (lang) => {
+      const html = await render({ slug: 'test-sold-out', lang });
+      expect(html).toContain('data-product-status="sold-out"');
+      expect(html).toContain(shopUi[lang].soldOut);
+      expect(await render({ slug: 'test-visible', lang })).not.toContain(shopUi[lang].soldOut);
     });
 
     it('renders the real products by default', async () => {
@@ -238,6 +280,26 @@ describe('components', () => {
       expect(html.match(/Ausverkauft/g)).toHaveLength(1);
       expect(html.match(/data-price/g)).toHaveLength(2);
       expect(html).toContain('<html lang="de"');
+    });
+
+    it.each(['de', 'en'] as const)('shows a notice when no product is listed (%s)', async (lang) => {
+      const html = await (await container()).renderToString(ShopCatalog, {
+        props: { lang, products: [hidden], settings },
+        request: new Request(`https://test.digitaluniverse.ch/${lang}/shop/`),
+      });
+      expect(html).toContain('data-shop-empty');
+      expect(html).toContain(shopUi[lang].empty);
+      expect(html).not.toContain('data-product-card');
+      expect(await render(lang)).not.toContain('data-shop-empty');
+    });
+
+    it('renders a card for a product without images', async () => {
+      const html = await (await container()).renderToString(ShopCatalog, {
+        props: { lang: 'de', products: [{ ...visible, images: [] }], settings },
+        request: new Request('https://test.digitaluniverse.ch/de/shop/'),
+      });
+      expect(html).toContain('data-product-card="test-visible"');
+      expect(html).not.toMatch(/<img\b[^>]*class="[^"]*photo/);
     });
 
     it('E04-REQ-05: shows «Sold out» in English', async () => {
@@ -281,6 +343,17 @@ describe('components', () => {
       expect(html).toContain(settings.vatNote[lang]);
       expect(html).toContain(`href="/${lang === 'de' ? 'en' : 'de'}/shop/test-visible/"`);
       expect(html).not.toContain('data-shop-absence');
+    });
+
+    it.each(['de', 'en'] as const)('every image has a non-empty alt text, the first loads eagerly (%s)', async (lang) => {
+      const product = { ...visible, images: products.flatMap((p) => p.images).slice(0, 3) };
+      const html = await render(lang, product);
+      const imgs = [...html.matchAll(/<img\b[^>]*>/g)].map((m) => m[0]).filter((img) => /class="[^"]*\bphoto\b/.test(img));
+      expect(imgs).toHaveLength(3);
+      for (const img of imgs) expect(img).toMatch(/\balt="[^"]*\S[^"]*"/);
+      expect(imgs[0]).toContain('loading="eager"');
+      for (const img of imgs.slice(1)) expect(img).toContain('loading="lazy"');
+      for (const img of imgs) expect(img).toMatch(/\bsizes="[^"]+"/);
     });
 
     it('E04-REQ-05: a sold-out product says so', async () => {

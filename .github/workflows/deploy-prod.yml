@@ -25,7 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # E04 (Decision prod): no shop pages on www until Story 2.3. The site build and the build output
-    # test read DU_STAGE; deploy-test.yml does not set it, so test gets the shop.
+    # test read DU_STAGE; deploy-test.yml does not set it on the job, so test gets the shop. With
+    # DU_STAGE=prod the CDK app (infra/bin/app.ts) also refuses a site build that has shop pages.
     env:
       DU_STAGE: prod
     steps:

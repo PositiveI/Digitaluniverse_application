@@ -9,5 +9,8 @@ if (!existsSync(siteDir)) {
 }
 
 const app = new App();
-buildDuApp(app, { siteDir });
+// E04 Decision prod: deploy-prod.yml sets DU_STAGE=prod on the job, so a prod deploy refuses a site
+// build with shop pages. Test deploys and local synth (DU_STAGE unset) synthesise the whole app unguarded.
+const prodRelease = (process.env.DU_STAGE ?? '').trim().toLowerCase() === 'prod';
+buildDuApp(app, { siteDir, prodRelease });
 app.synth();

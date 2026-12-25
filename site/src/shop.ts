@@ -21,7 +21,7 @@ export interface Product {
   readonly slug: string;
   readonly order: number;
   readonly status: ProductStatus;
-  /** Price in Rappen incl. shipping in Switzerland and VAT; null = not delivered yet. */
+  /** Price in Rappen incl. shipping in Switzerland, VAT as stated in content/shop.json (vatNote); null = not delivered yet. */
   readonly price: number | null;
   readonly name: Record<Lang, string>;
   readonly short: Record<Lang, string>;
@@ -54,6 +54,7 @@ export const shopUi = {
     delivery: 'Lieferung innert 7 Tagen ab Zahlungseingang',
     swissOnly: 'Lieferung nur Schweiz',
     soldOut: 'Ausverkauft',
+    empty: 'Zurzeit sind keine Teile im Shop. Schau bald wieder vorbei.',
     notesLabel: 'Lieferung',
     absenceLabel: 'Hinweis',
   },
@@ -74,14 +75,25 @@ export const shopUi = {
     delivery: 'Delivery within 7 days of payment',
     swissOnly: 'Delivery within Switzerland only',
     soldOut: 'Sold out',
+    empty: 'There are no parts in the shop right now. Check back soon.',
     notesLabel: 'Delivery',
     absenceLabel: 'Notice',
   },
 } as const satisfies Record<Lang, Record<string, string>>;
 
-/** Shop pages exist only outside prod (until Story 2.3). Read at call time so tests can set it. */
+/** DU_STAGE values that build the shop; empty or unset = local build. */
+const SHOP_STAGES = ['', 'test', 'dev'];
+
+/**
+ * Shop pages exist only outside prod (until Story 2.3). Read at call time so tests can set it.
+ * Fail-closed: DU_STAGE is trimmed and lower-cased; 'prod' disables the shop, any unknown value
+ * (e.g. 'production') throws and fails the build instead of shipping the shop to www.
+ */
 export function shopEnabled(): boolean {
-  return process.env.DU_STAGE !== 'prod';
+  const stage = (process.env.DU_STAGE ?? '').trim().toLowerCase();
+  if (stage === 'prod') return false;
+  if (SHOP_STAGES.includes(stage)) return true;
+  throw new Error(`DU_STAGE="${process.env.DU_STAGE}" is unknown: use prod, test or dev, or leave it unset.`);
 }
 
 /** Path of the catalogue or of a product page: shopPath('de') -> '/de/shop/'. Same slug in both languages. */
@@ -102,6 +114,11 @@ export function hasAbsence(settings: ShopSettings, lang: Lang): boolean {
 // --- Loading and validation -------------------------------------------------------------------
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** Keys of a product file and of an image entry; any other key (typo, unsupported field) fails the build. */
+const PRODUCT_KEYS = ['slug', 'order', 'status', 'price', 'name', 'short', 'description', 'images'];
+const IMAGE_KEYS = ['file', 'alt'];
+/** At most this many images per product (one large, two small on the product page). */
+export const MAX_IMAGES = 3;
 
 function fail(file: string, message: string): never {
   throw new Error(`content/products/${file}: ${message}`);
@@ -109,6 +126,13 @@ function fail(file: string, message: string): never {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function onlyKeys(file: string, field: string, value: Record<string, unknown>, allowed: readonly string[]) {
+  const unknown = Object.keys(value).filter((key) => !allowed.includes(key));
+  if (unknown.length > 0) {
+    fail(file, `${field} has unknown key(s) ${unknown.map((k) => `"${k}"`).join(', ')}, allowed: ${allowed.join(', ')}`);
+  }
 }
 
 function texts(file: string, field: string, value: unknown): Record<Lang, string> {
@@ -122,12 +146,14 @@ function texts(file: string, field: string, value: unknown): Record<Lang, string
 
 /**
  * Checks one product file and resolves its images. Throws a clear error, which fails the build
- * (file name ≠ slug, unknown status, empty text, image missing in content/products/images/).
+ * (file name ≠ slug, unknown key, unknown status, empty text, more than MAX_IMAGES images, image
+ * missing in content/products/images/). Duplicate order values across files are caught by checkOrder.
  * fileName is the base name of the file, images maps file names to their image.
  */
 export function validateProduct(fileName: string, data: unknown, images: Record<string, ImageMetadata>): Product {
   const file = `${fileName}.json`;
   if (!isRecord(data)) fail(file, 'must be a JSON object');
+  onlyKeys(file, 'the file', data, PRODUCT_KEYS);
   const { slug, order, status, price } = data;
   if (typeof slug !== 'string' || !SLUG.test(slug)) fail(file, 'slug must be lower case letters, digits and dashes');
   if (slug !== fileName) fail(file, `slug "${slug}" must equal the file name "${fileName}"`);
@@ -153,9 +179,11 @@ export function validateProduct(fileName: string, data: unknown, images: Record<
   }
 
   if (!Array.isArray(data.images) || data.images.length === 0) fail(file, 'images must list at least one image');
+  if (data.images.length > MAX_IMAGES) fail(file, `images must list at most ${MAX_IMAGES} images`);
   const resolved = data.images.map((entry: unknown, i: number): ProductImage => {
     if (!isRecord(entry) || typeof entry.file !== 'string') fail(file, `images[${i}].file is missing`);
-    const image = images[entry.file];
+    onlyKeys(file, `images[${i}]`, entry, IMAGE_KEYS);
+    const image = Object.hasOwn(images, entry.file) ? images[entry.file] : undefined;
     if (!image) fail(file, `image "${entry.file}" is missing in content/products/images/`);
     return { image, file: entry.file, alt: texts(file, `images[${i}].alt`, entry.alt) };
   });
@@ -190,7 +218,7 @@ export function validateSettings(data: unknown): ShopSettings {
 const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '');
 const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
-const imageModules = import.meta.glob<ImageMetadata>('../../content/products/images/*', {
+const imageModules = import.meta.glob<ImageMetadata>('../../content/products/images/*.{png,jpg,jpeg,webp}', {
   eager: true,
   import: 'default',
 });
@@ -201,16 +229,30 @@ export const productImages: Record<string, ImageMetadata> = Object.fromEntries(
   Object.entries(imageModules).map(([path, image]) => [fileName(path), image]),
 );
 
+/** Catalogue order: by order, then by slug. */
+const byOrder = (a: Product, b: Product) => a.order - b.order || a.slug.localeCompare(b.slug);
+
+/** Throws a clear error when two products share an order value (the catalogue order would be ambiguous). */
+export function checkOrder(all: readonly Product[]): void {
+  const seen = new Map<number, string>();
+  for (const p of all) {
+    const other = seen.get(p.order);
+    if (other !== undefined) fail(`${p.slug}.json`, `order ${p.order} is already used by ${other}.json, each product needs its own order`);
+    seen.set(p.order, p.slug);
+  }
+}
+
 /** All product files, hidden ones included, sorted by order. */
 export const products: readonly Product[] = Object.entries(productModules)
   .map(([path, data]) => validateProduct(baseName(path), data, productImages))
-  .sort((a, b) => a.order - b.order || a.slug.localeCompare(b.slug));
+  .sort(byOrder);
+checkOrder(products);
 
 export const shopSettings: ShopSettings = validateSettings(shopFile);
 
 /** Products in catalogue, product pages and teasers: visible and sold out, never hidden (E04-REQ-06). */
 export function listedProducts(all: readonly Product[] = products): Product[] {
-  return all.filter((p) => p.status !== 'hidden').sort((a, b) => a.order - b.order);
+  return all.filter((p) => p.status !== 'hidden').sort(byOrder);
 }
 
 /** A listed product by slug; undefined when unknown or hidden. */
