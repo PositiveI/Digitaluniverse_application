@@ -152,7 +152,11 @@ prefix `cloudfront/`) and kept 395 days.
 
 The shop (3D-printed parts) is built on `test` only for now: `/de/shop/` (catalogue) and
 `/de/shop/<slug>/` (product page), the same paths under `/en/`. Slugs are equal in both languages,
-so the language switch leads to the same product. There is no cart or order form yet.
+so the language switch leads to the same product. Orderable products (status `visible` with a price)
+have «In den Warenkorb»; the cart lives in `localStorage` (`du-cart`, never in a cookie), the checkout
+is `/de/shop/kasse/` / `/en/shop/checkout/`, the confirmation with the Twint QR code
+`/de/shop/bestaetigung/` / `/en/shop/confirmation/`, the terms `/de/agb/` / `/en/terms/` (PLATZHALTER
+until Story 2.3). Product slugs `kasse`, `checkout`, `bestaetigung` and `confirmation` are reserved.
 
 - **Products:** one file per product in `content/products/<slug>.json` (file name = `slug`) with
   `order`, `status`, `price`, `name`, `short`, `description` (paragraphs) and `images`, texts in `de` and `en`.
@@ -187,3 +191,39 @@ so the language switch leads to the same product. There is no cart or order form
 Steps of the operator: (1) deliver the prices in CHF, material, dimensions and what is in the box,
 and photos of the parts in use; (2) check the drafted product texts and the VAT note in
 `content/shop.json`; (3) review the shop on `test.digitaluniverse.ch` and approve it.
+
+## Order API and mails
+
+Ordering on `test` (Story 2.2): the checkout sends `POST /api/orders`; CloudFront on `test` forwards `/api/*`
+uncached to the HTTP API of the stage. `du-prod-api` is deployed too, but `www` gets no `/api/*` route
+until the shop goes live (Story 2.3). Logs hold only order number, error code and status.
+
+- **Stacks:** `du-test-api` / `du-prod-api` (table `du-<stage>-orders` with PITR, deletion protection and
+  Retain; Lambda `du-<stage>-orders-public`; HTTP API with throttling 10/s, burst 20). The web stacks
+  read the API host as a stack output; `du-<stage>-api` does not depend on `du-shared`. The SES domain
+  identity `digitaluniverse.ch` (Easy DKIM 2048, no MAIL FROM domain) lives in `du-shared`.
+- **Workspaces:** `shared/` holds the rules used by checkout, API and CDK (products, order input, status,
+  dates); `api/` the Lambda (core in `api/src/orders.ts`, tested without AWS).
+- **Data in the Lambda:** catalogue (`content/products/*.json`), mail templates (`content/mail/*.json`)
+  and the Twint QR (`content/shop/twint-qr.png`) are bundled at synth time. Change one of them and
+  deploy; the price in the API is always the one of the deployed product files. The generated module
+  is written to `infra/cdk.out/api-data/` and injected by esbuild (a `define` of that size exceeds the
+  Windows command line).
+- **Mails:** «ordered» to the buyer (DE/EN, QR inline) and «Neue Bestellung» to info@digitaluniverse.ch,
+  both from and with reply to info@digitaluniverse.ch. A failed mail never fails the order; it is noted
+  in the order's `mailLog`.
+- **Release gate:** `check:release` also searches PNG files, so the placeholder QR
+  (`shop/twint-qr.png`) and the AGB placeholder block `www` as long as the shop is built.
+
+Steps of the operator (once, locally, profile `du`):
+
+1. `npx cdk deploy du-shared --profile du` (adds the SES identity).
+2. Add the three DKIM CNAMEs at Hoststar: names and values are the outputs `DkimRecord1Name` …
+   `DkimRecord3Value` of `du-shared`. Do not change MX, SPF or DMARC.
+3. Request SES production access for eu-central-1. **Until then SES is in the sandbox:** mails go only
+   to verified addresses; orders still succeed and the failure is noted in `mailLog`.
+4. Replace `content/shop/twint-qr.png` with the real Twint QR code (PNG, about 240–600 px, without the
+  word PLATZHALTER).
+5. Enter the prices in `content/products/*.json`; without a price a product cannot be ordered.
+6. Push to `main`: `deploy-test.yml` deploys `du-test-api` and `du-test-web`.
+

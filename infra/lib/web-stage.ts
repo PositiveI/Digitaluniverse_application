@@ -28,6 +28,11 @@ export interface WebStageProps {
   readonly tags: Record<string, string>;
   /** Directory with the built site (site/dist). */
   readonly siteDir: string;
+  /**
+   * Host name of the HTTP API of the stage (du-<stage>-api, AD-16): CloudFront forwards /api/* to it,
+   * uncached, with every viewer header except Host.
+   */
+  readonly apiDomainName?: string;
   /** Raw data of the Windsports app, read by the usage-figures job only (AD-24). */
   readonly windsportsRaw: WindsportsRawSource;
   /** Address of the alarm e-mails of the usage-figures job (AD-30). */
@@ -133,12 +138,24 @@ export class WebStage {
         functionAssociations: [{ function: langRedirect, eventType: cloudfront.FunctionEventType.VIEWER_REQUEST }],
       },
       // AD-25, E02-REQ-29: /data/* from the DataBucket, without the language function.
+      // AD-4, AD-16: the order API under the same domain (no CORS); no cache, no language redirect.
       additionalBehaviors: {
         '/data/*': {
           origin: origins.S3BucketOrigin.withOriginAccessControl(this.dataBucket),
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
           cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
         },
+        ...(props.apiDomainName
+          ? {
+              '/api/*': {
+                origin: new origins.HttpOrigin(props.apiDomainName, { protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY }),
+                viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
+                allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+                cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+                originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+              },
+            }
+          : {}),
       },
       // Private bucket with OAC answers 403 for missing keys; both become the 404 page.
       errorResponses: [notFound(403), notFound(404)],

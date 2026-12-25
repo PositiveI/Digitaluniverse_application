@@ -17,6 +17,8 @@ let cert: Template;
 let web: Template;
 let prodCert: Template;
 let prodWeb: Template;
+let testApi: Template;
+let prodApi: Template;
 
 beforeAll(() => {
   const siteDir = mkdtempSync(join(tmpdir(), 'du-site-'));
@@ -30,12 +32,14 @@ beforeAll(() => {
   web = Template.fromStack(stacks.test.webStack);
   prodCert = Template.fromStack(stacks.prod.certStack);
   prodWeb = Template.fromStack(stacks.prod.webStack);
+  testApi = Template.fromStack(stacks.testApi.stack);
+  prodApi = Template.fromStack(stacks.prodApi.stack);
 });
 
 describe('stack layout (AD-1, AD-11)', () => {
   it('only du-* stacks, in eu-central-1 except the certificate', () => {
     const all = app.node.findAll().filter((c): c is Stack => Stack.isStack(c));
-    expect(all.map((s) => s.stackName).sort()).toEqual(['du-prod-cert', 'du-prod-web', 'du-shared', 'du-test-cert', 'du-test-web']);
+    expect(all.map((s) => s.stackName).sort()).toEqual(['du-prod-api', 'du-prod-cert', 'du-prod-web', 'du-shared', 'du-test-api', 'du-test-cert', 'du-test-web']);
     for (const s of all) {
       expect(s.account).toBe('386691060292');
       expect(s.region).toBe(s.stackName.endsWith('-cert') ? 'us-east-1' : 'eu-central-1');
@@ -43,13 +47,19 @@ describe('stack layout (AD-1, AD-11)', () => {
   });
 
   it('every stack and taggable resource carries project=digitaluniverse', () => {
-    for (const stack of [stacks.shared, stacks.test.certStack, stacks.test.webStack, stacks.prod.certStack, stacks.prod.webStack]) {
+    for (const stack of [stacks.shared, stacks.test.certStack, stacks.test.webStack, stacks.prod.certStack, stacks.prod.webStack, stacks.testApi.stack, stacks.prodApi.stack]) {
       expect(stack.tags.tagValues()).toMatchObject({ project: 'digitaluniverse' });
     }
-    for (const template of [web, cert, shared, prodWeb, prodCert]) {
-      for (const type of ['AWS::S3::Bucket', 'AWS::CloudFront::Distribution', 'AWS::CloudFront::Function', 'AWS::IAM::Role', 'AWS::IAM::OIDCProvider', 'AWS::Lambda::Function', 'AWS::CertificateManager::Certificate']) {
+    for (const template of [web, cert, shared, prodWeb, prodCert, testApi, prodApi]) {
+      for (const type of ['AWS::DynamoDB::Table', 'AWS::Logs::LogGroup', 'AWS::SES::EmailIdentity', 'AWS::S3::Bucket', 'AWS::CloudFront::Distribution', 'AWS::CloudFront::Function', 'AWS::IAM::Role', 'AWS::IAM::OIDCProvider', 'AWS::Lambda::Function', 'AWS::CertificateManager::Certificate']) {
         for (const resource of Object.values(template.findResources(type))) {
-          expect(resource.Properties.Tags).toEqual(expect.arrayContaining([{ Key: 'project', Value: 'digitaluniverse' }]));
+          expect(resource.Properties.Tags, type).toEqual(expect.arrayContaining([{ Key: 'project', Value: 'digitaluniverse' }]));
+        }
+      }
+      // HTTP API and stage take tags as a map.
+      for (const type of ['AWS::ApiGatewayV2::Api', 'AWS::ApiGatewayV2::Stage']) {
+        for (const resource of Object.values(template.findResources(type))) {
+          expect(resource.Properties.Tags, type).toMatchObject({ project: 'digitaluniverse' });
         }
       }
     }
@@ -111,7 +121,7 @@ describe('du-prod-cert and du-prod-web (E01-REQ-13)', () => {
 
   it('prod stacks do not depend on the test stacks', () => {
     const names = (s: Stack) => s.dependencies.map((d) => d.stackName);
-    for (const s of [stacks.prod.certStack, stacks.prod.webStack]) {
+    for (const s of [stacks.prod.certStack, stacks.prod.webStack, stacks.prodApi.stack]) {
       expect(names(s).filter((n) => !n.startsWith('du-prod-'))).toEqual([]);
     }
   });

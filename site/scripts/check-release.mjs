@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 export const MARKER = 'PLATZHALTER';
 const TEXT_FILE = /\.(html?|css|js|mjs|json|xml|txt|svg|webmanifest)$/i;
+/** Images searched byte-wise (marker in a text chunk), e.g. the Twint QR placeholder content/shop/twint-qr.png. */
+const BYTE_FILE = /\.png$/i;
 
 /** Files below dir (relative, with /) whose content contains the marker. */
 export function filesWithPlaceholder(dir) {
@@ -16,7 +18,10 @@ export function filesWithPlaceholder(dir) {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
       const full = join(current, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (TEXT_FILE.test(entry.name) && readFileSync(full, 'utf8').includes(MARKER)) {
+      else if (
+        (TEXT_FILE.test(entry.name) && readFileSync(full, 'utf8').includes(MARKER)) ||
+        (BYTE_FILE.test(entry.name) && readFileSync(full).includes(MARKER, 0, 'latin1'))
+      ) {
         hits.push(relative(dir, full).split(sep).join('/'));
       }
     }
@@ -38,7 +43,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.error(
       'Fill in the missing data before releasing to www (operator data: site/src/imprint.ts; ' +
         'consulting microsite texts and portrait: site/src/consulting.ts, site/src/assets/portrait-placeholder.svg; ' +
-        'shop: content/products/*.json, content/shop.json).',
+        'shop: content/products/*.json, content/shop.json, content/shop/twint-qr.png, ' +
+        'AGB text: site/src/components/shop/TermsPage.astro).',
     );
     process.exit(1);
   }

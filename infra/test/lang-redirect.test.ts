@@ -101,6 +101,19 @@ describe('lang-redirect CloudFront Function', () => {
     expectRedirect(run('/some/page/'), 302, '/en/some/page/');
   });
 
+  it('Story 2.2: translates every path segment (checkout, confirmation, terms)', () => {
+    expectRedirect(run('/shop/kasse/', { acceptLanguage: 'en' }), 302, '/en/shop/checkout/');
+    expectRedirect(run('/shop/checkout/', { acceptLanguage: 'de' }), 302, '/de/shop/kasse/');
+    expectRedirect(run('/shop/confirmation/', { acceptLanguage: 'de' }), 302, '/de/shop/bestaetigung/');
+    expectRedirect(run('/agb/', { acceptLanguage: 'en' }), 302, '/en/terms/');
+    expectRedirect(run('/terms/', { lang: 'de' }), 302, '/de/agb/');
+    expectRedirect(run('/shop/sup-board-lock/', { acceptLanguage: 'de' }), 302, '/de/shop/sup-board-lock/');
+  });
+
+  it('Story 2.2: the QR file goes to S3 unchanged', () => {
+    expectPassThrough(run('/shop/twint-qr.png'), '/shop/twint-qr.png');
+  });
+
   it('E02-REQ-02: store link /windsports/ with a German browser -> 302 /de/windsports/', () => {
     expectRedirect(run('/windsports/', { acceptLanguage: 'de-CH,de;q=0.9' }), 302, '/de/windsports/');
     expectRedirect(run('/windsports', { acceptLanguage: 'de-CH' }), 302, '/de/windsports/');

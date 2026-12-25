@@ -1,20 +1,27 @@
 ---
-// Product pages /{de,en}/shop/<slug>/ for every visible or sold-out product (E04-REQ-02, E04-REQ-06).
-// Same slug in both languages (INV-8). No page on prod (DU_STAGE=prod) until Story 2.3.
+// /{de,en}/shop/<slug>/: product pages for every visible or sold-out product (E04-REQ-02, E04-REQ-06),
+// plus checkout (/de/shop/kasse/, /en/shop/checkout/) and confirmation (/de/shop/bestaetigung/,
+// /en/shop/confirmation/), D-10. One route: two dynamic routes of the same shape would collide.
+// Same product slug in both languages (INV-8). Nothing on prod (DU_STAGE=prod) until Story 2.3.
+import Checkout from '../../../components/shop/Checkout.astro';
+import Confirmation from '../../../components/shop/Confirmation.astro';
 import ProductPage from '../../../components/shop/ProductPage.astro';
-import { productPaths, shopSettings, type Product } from '../../../shop';
+import { products, shopSettings, shopSlugPaths, type Product, type ShopPageKind } from '../../../shop';
 import type { Lang } from '../../../i18n';
 
 export function getStaticPaths() {
-  return productPaths();
+  return shopSlugPaths();
 }
 
 interface Props {
-  product: Product;
+  product?: Product;
+  kind?: ShopPageKind;
 }
 
 const lang = Astro.params.lang as Lang;
-const { product } = Astro.props;
+const { product, kind } = Astro.props;
 ---
 
-<ProductPage lang={lang} product={product} settings={shopSettings} />
+{kind === 'checkout' && <Checkout lang={lang} products={products} settings={shopSettings} />}
+{kind === 'confirmation' && <Confirmation lang={lang} products={products} settings={shopSettings} />}
+{product && <ProductPage lang={lang} product={product} settings={shopSettings} />}

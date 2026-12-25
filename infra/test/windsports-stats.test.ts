@@ -231,7 +231,9 @@ describe.each(['test', 'prod'] as const)('du-%s-web: usage-figures job', (stage)
     );
     expect(origin).toBeDefined();
     expect(origin.OriginAccessControlId).toBeDefined();
-    expect(config.CacheBehaviors).toEqual([
+    // Story 2.2 adds /api/* on test (AD-16); /data/* stays the bucket behavior.
+    const dataBehaviors = config.CacheBehaviors.filter((b: { PathPattern: string }) => b.PathPattern === '/data/*');
+    expect(dataBehaviors).toEqual([
       expect.objectContaining({
         PathPattern: '/data/*',
         TargetOriginId: origin.Id,
@@ -240,7 +242,7 @@ describe.each(['test', 'prod'] as const)('du-%s-web: usage-figures job', (stage)
         Compress: true,
       }),
     ]);
-    expect(config.CacheBehaviors[0].FunctionAssociations).toBeUndefined();
+    expect(dataBehaviors[0].FunctionAssociations).toBeUndefined();
     expect(config.DefaultCacheBehavior.TargetOriginId).not.toBe(origin.Id);
     expect(config.DefaultCacheBehavior.FunctionAssociations).toHaveLength(1);
   });

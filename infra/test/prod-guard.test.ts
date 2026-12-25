@@ -29,6 +29,17 @@ describe('prod shop guard (E04 Decision prod)', () => {
   it('does not block test deploys or local synth with a test build (the whole app is synthesised)', () => {
     expect(() => buildDuApp(new App(), { siteDir: site('de') })).not.toThrow();
     expect(() => buildDuApp(new App(), { siteDir: site('en'), prodRelease: false })).not.toThrow();
+    // Two whole apps with Lambda bundling (orders API, usage figures) take longer than the default 5 s.
+  }, 60_000);
+
+  it.each([
+    ['dist/shop (Twint QR)', ['shop']],
+    ['dist/de/agb', ['de', 'agb']],
+    ['dist/en/terms', ['en', 'terms']],
+  ])('Story 2.2: blocks the prod synth when %s exists', (_, parts) => {
+    const dir = site(null);
+    mkdirSync(join(dir, ...parts), { recursive: true });
+    expect(() => assertNoShopPages(dir)).toThrow(join(dir, ...parts));
   });
 
   it('assertNoShopPages names the shop directory', () => {

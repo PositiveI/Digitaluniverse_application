@@ -1,0 +1,574 @@
+---
+// Checkout /de/shop/kasse/, /en/shop/checkout/ (E04-REQ-09/10/15/16/44/50/60, INV-1/2/5, mockup kasse.html).
+// Static frame; the script (scripts/checkout.ts) reads the cart, fills the lines, checks the form with the
+// rules of shared/src/order-input.ts and sends POST /api/orders. Without JavaScript a note explains why
+// ordering needs it. Absence text directly above the summary (EXPERIENCE «Abwesenheit»).
+import { getImage } from 'astro:assets';
+import Base from '../../layouts/Base.astro';
+import AbsenceNote from './AbsenceNote.astro';
+import CartLink from './CartLink.astro';
+import { checkoutUi, clientProducts, termsPath } from '../../checkout';
+import { pagePath, type Lang } from '../../i18n';
+import { listedProducts, shopPath, shopUi, type Product, type ShopSettings } from '../../shop';
+
+interface Props {
+  lang: Lang;
+  products: readonly Product[];
+  settings: ShopSettings;
+}
+
+const { lang, products, settings } = Astro.props;
+const t = checkoutUi[lang];
+const s = shopUi[lang];
+
+// Hidden products stay in the data, so a cart line of a product hidden after adding shows «Nicht mehr im Shop.».
+const thumbs: Record<string, string> = {};
+for (const product of products) {
+  const first = product.images[0];
+  if (first) thumbs[product.slug] = (await getImage({ src: first.image, width: 144, format: 'webp' })).src;
+}
+const data = JSON.stringify(clientProducts(products, thumbs)).replace(/</g, '\\u003c');
+const listed = listedProducts(products).length;
+
+const fields = [
+  { name: 'name', label: t.fullName, autocomplete: 'name', type: 'text' },
+  { name: 'email', label: t.email, autocomplete: 'email', type: 'email', hint: t.emailHint },
+  { name: 'street', label: t.street, autocomplete: 'address-line1', type: 'text' },
+  { name: 'extra', label: t.addressExtra, autocomplete: 'address-line2', type: 'text', optional: true },
+] as const;
+---
+
+<Base lang={lang} title={t.checkoutTitle} description={t.checkoutDescription} noindex>
+  <CartLink slot="header-extra" lang={lang} current />
+  <div class="wrap page" data-checkout data-lang={lang} data-listed={listed}>
+    <script is:inline type="application/json" data-checkout-products set:html={data} />
+    <a class="back" href={shopPath(lang)}>{t.continueShopping}</a>
+    <h1>{t.checkoutTitle}</h1>
+
+    <p class="notice" data-checkout-nojs>
+      {t.noJs} <a href="mailto:info@digitaluniverse.ch">info@digitaluniverse.ch</a>
+    </p>
+    <p class="notice" data-storage-note hidden>{t.storageBlocked}</p>
+
+    <div class="notice error" role="alert" tabindex="-1" data-checkout-alert hidden>
+      <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <circle cx="12" cy="12" r="9"></circle>
+        <path d="M12 8v5M12 16.5v.01"></path>
+      </svg>
+      <p><strong data-alert-title></strong> <span data-alert-text></span></p>
+    </div>
+
+    <div class="errsum" role="alert" tabindex="-1" data-error-summary hidden>
+      <h2></h2>
+      <ul></ul>
+    </div>
+
+    <div class="empty" data-checkout-empty hidden>
+      <p class="empty-title">{t.emptyCart}</p>
+      <p class="muted">{t.emptyHint}</p>
+      <a class="button-primary" href={shopPath(lang)}>{t.toShop}</a>
+    </div>
+
+    <div class="layout" data-checkout-main>
+      <div class="content">
+        <section aria-labelledby="h-cart">
+          <div class="sec-head"><span class="label">01</span><h2 id="h-cart">{t.cartHeading}</h2></div>
+          <ul class="lines" data-cart-lines>
+            <li class="line skeleton" aria-hidden="true"><div class="thumb"></div><div class="bar"></div></li>
+            <li class="line skeleton" aria-hidden="true"><div class="thumb"></div><div class="bar"></div></li>
+          </ul>
+          <p class="removed" role="status" aria-live="polite" data-removed-status></p>
+        </section>
+
+        <section aria-labelledby="h-addr">
+          <div class="sec-head"><span class="label">02</span><h2 id="h-addr">{t.yourDetails}</h2></div>
+          <form id="checkout-form" novalidate data-checkout-form hidden>
+            {
+              fields.map((f) => (
+                <div class="field">
+                  <label for={`co-${f.name}`}>
+                    {f.label}
+                    {'optional' in f && f.optional && <span class="muted"> {t.optional}</span>}
+                  </label>
+                  {'hint' in f && <span class="hint" id={`co-${f.name}-hint`}>{f.hint}</span>}
+                  <input
+                    id={`co-${f.name}`}
+                    name={f.name}
+                    type={f.type}
+                    autocomplete={f.autocomplete}
+                    maxlength={f.name === 'email' ? 254 : 100}
+                    aria-describedby={'hint' in f ? `co-${f.name}-hint` : undefined}
+                    data-hint={'hint' in f ? `co-${f.name}-hint` : undefined}
+                    required={!('optional' in f)}
+                  />
+                </div>
+              ))
+            }
+            <div class="grid-2">
+              <div class="field">
+                <label for="co-zip">{t.zip}</label>
+                <input id="co-zip" name="zip" type="text" inputmode="numeric" autocomplete="postal-code" required />
+              </div>
+              <div class="field">
+                <label for="co-city">{t.city}</label>
+                <input id="co-city" name="city" type="text" autocomplete="address-level2" maxlength="60" required />
+              </div>
+            </div>
+            <div class="field">
+              <span class="field-label">{t.country}</span>
+              <div class="static">
+                <svg class="flag" width="20" height="20" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+                  <rect width="32" height="32" rx="3" fill="#DA291C"></rect>
+                  <path d="M13 6h6v7h7v6h-7v7h-6v-7H6v-6h7z" fill="#FFFFFF"></path>
+                </svg>
+                <span>{t.countrySwiss}</span>
+              </div>
+            </div>
+            <div class="hp" aria-hidden="true">
+              <label for="co-website">{t.honeypot}</label>
+              <input id="co-website" name="website" type="text" tabindex="-1" autocomplete="off" />
+            </div>
+          </form>
+        </section>
+      </div>
+
+      <div class="side">
+        <AbsenceNote lang={lang} settings={settings} />
+        <aside class="summary" aria-labelledby="h-sum">
+          <h2 id="h-sum">{t.summary}</h2>
+          <div class="row"><span data-summary-count></span><span class="mono" data-summary-subtotal></span></div>
+          <div class="row"><span>{t.shippingSwiss}</span><span>{t.shippingIncluded}</span></div>
+          <div class="total"><span>{t.total}</span><b aria-live="polite" data-summary-total></b></div>
+          <p class="small muted vat">{settings.vatNote[lang]}</p>
+          <ul class="notes">
+            <li data-delivery-promise>
+              <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <circle cx="12" cy="12" r="9"></circle>
+                <path d="M12 7v5l3 2"></path>
+              </svg>
+              <span>{s.delivery}</span>
+            </li>
+            <li>
+              <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <rect x="4" y="4" width="16" height="16" rx="3"></rect>
+                <path d="M9 9h2v2H9zM13 13h2v2h-2z"></path>
+              </svg>
+              <span>{t.payWithTwint}</span>
+            </li>
+          </ul>
+          <div class="actions" data-summary-actions hidden>
+            <button type="submit" form="checkout-form" class="button-primary block" data-place-order>
+              <span class="spinner" aria-hidden="true" data-spinner hidden></span>
+              <span data-place-order-label>{t.placeOrder}</span>
+            </button>
+            <p id="checkout-blocked" class="blocked" data-blocked-hint hidden>{t.blockedHint}</p>
+          </div>
+          <p class="agb" data-agb>
+            {t.agbBefore}<a href={termsPath(lang)}>{t.agbLink}</a>{t.agbAfter}<a href={pagePath(lang, 'privacy')}>{t.privacyLink}</a>{t.agbEnd}
+          </p>
+        </aside>
+      </div>
+    </div>
+  </div>
+</Base>
+
+<script>
+  import { initCheckout } from '../../scripts/checkout';
+  initCheckout();
+</script>
+
+<style>
+  .page {
+    padding-top: var(--space-8);
+    padding-bottom: var(--section-gap);
+  }
+  .back {
+    font-size: var(--text-small);
+    color: var(--ink-muted);
+    text-decoration: none;
+  }
+  .back:hover {
+    color: var(--ink);
+  }
+  h1 {
+    margin: var(--space-4) 0 0;
+  }
+  .muted {
+    color: var(--ink-muted);
+  }
+  .small {
+    font-size: var(--text-small);
+  }
+  .mono {
+    font-family: var(--font-mono);
+  }
+  .notice {
+    display: flex;
+    gap: var(--space-3);
+    align-items: flex-start;
+    margin: var(--space-6) 0 0;
+    padding: var(--space-4) 20px;
+    background: var(--surface-raised);
+    border: 1px solid var(--outline);
+    border-radius: var(--rounded-md);
+  }
+  .notice p {
+    margin: 0;
+  }
+  .notice .icon {
+    flex: none;
+    stroke: var(--primary-hover);
+    margin-top: 3px;
+  }
+  .notice.error {
+    border-color: var(--error);
+  }
+  .notice.error .icon {
+    stroke: var(--error);
+  }
+  .errsum {
+    margin-top: var(--space-6);
+    padding: var(--space-4) 20px;
+    border: 2px solid var(--error);
+    border-radius: var(--rounded-md);
+  }
+  .errsum h2 {
+    margin: 0 0 var(--space-1);
+    font: 600 var(--text-body) / 1.4 var(--font-body);
+  }
+  .errsum ul {
+    margin: 0;
+    padding-left: 20px;
+  }
+  .empty {
+    display: grid;
+    gap: var(--space-4);
+    justify-items: center;
+    padding: var(--space-18) 0;
+    text-align: center;
+  }
+  .empty p {
+    margin: 0;
+  }
+  .empty-title {
+    font-size: var(--text-body-lg);
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--space-8);
+    margin-top: var(--space-8);
+  }
+  section + section {
+    margin-top: var(--space-12);
+  }
+  .sec-head {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-3);
+    margin-bottom: var(--space-4);
+  }
+  .sec-head h2 {
+    margin: 0;
+    font-size: var(--text-h3);
+  }
+  .lines {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border-top: 1px solid var(--line);
+  }
+  .lines :global(.line) {
+    display: grid;
+    grid-template-columns: 56px 1fr;
+    gap: var(--space-2) var(--space-4);
+    align-items: center;
+    padding: var(--space-4) 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .lines :global(.thumb) {
+    width: 56px;
+    aspect-ratio: 3 / 2;
+    height: auto;
+    object-fit: contain;
+    border-radius: var(--rounded-sm);
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+  }
+  .lines :global(.name) {
+    font-weight: 500;
+  }
+  .lines :global(.unit) {
+    font-size: var(--text-small);
+    color: var(--ink-muted);
+  }
+  .lines :global(.stepper),
+  .lines :global(.right) {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .lines :global(.sum) {
+    font: 500 16px / 1.4 var(--font-mono);
+  }
+  .lines :global(.gone .name),
+  .lines :global(.gone .sum) {
+    color: var(--ink-muted);
+  }
+  .lines :global(.gone .sum) {
+    text-decoration: line-through;
+  }
+  .lines :global(.gone-msg) {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    color: var(--error);
+    font-size: var(--text-small);
+  }
+  .lines :global(.gone-msg .icon) {
+    flex: none;
+    stroke: var(--error);
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+  .lines :global(.stepper) {
+    display: inline-flex;
+    align-items: center;
+    height: 44px;
+    border: 1px solid var(--outline);
+    border-radius: var(--rounded-full);
+  }
+  .lines :global(.stepper button) {
+    width: 44px;
+    height: 42px;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font: 500 20px / 1 var(--font-body);
+    border-radius: var(--rounded-full);
+    cursor: pointer;
+  }
+  .lines :global(.stepper button:disabled) {
+    color: var(--outline);
+    cursor: not-allowed;
+  }
+  .lines :global(.stepper output) {
+    min-width: 24px;
+    text-align: center;
+    font: 500 16px / 1 var(--font-mono);
+  }
+  .lines :global(.btn-text),
+  .removed :global(.btn-text) {
+    min-height: 24px;
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    color: var(--link);
+    font: inherit;
+    font-size: var(--text-small);
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .skeleton .bar {
+    height: 16px;
+    width: 60%;
+    border-radius: var(--rounded-sm);
+    background: var(--surface-raised);
+  }
+  .removed {
+    min-height: 24px;
+    margin: var(--space-2) 0 0;
+    font-size: var(--text-small);
+    color: var(--ink-muted);
+  }
+  form {
+    display: grid;
+    gap: var(--space-4);
+    max-width: 560px;
+  }
+  .field {
+    display: grid;
+    gap: 6px;
+  }
+  .field label,
+  .field-label {
+    font-size: var(--text-small);
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .hint {
+    font-size: var(--text-small);
+    color: var(--ink-muted);
+  }
+  input {
+    height: 44px;
+    padding: 0 var(--space-3);
+    background: var(--surface);
+    border: 1px solid var(--outline);
+    border-radius: var(--rounded-sm);
+    color: var(--ink);
+    font: 400 var(--text-body) var(--font-body);
+  }
+  input[aria-invalid='true'] {
+    border: 2px solid var(--error);
+  }
+  .field :global(.err) {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    color: var(--error);
+    font-size: var(--text-small);
+  }
+  .field :global(.err .icon) {
+    flex: none;
+    fill: none;
+    stroke: var(--error);
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--space-4);
+  }
+  .static {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 44px;
+  }
+  .flag {
+    flex: none;
+  }
+  .hp {
+    position: absolute;
+    left: -10000px;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .side {
+    display: grid;
+    gap: var(--space-4);
+    align-content: start;
+  }
+  .summary {
+    display: grid;
+    gap: var(--space-4);
+    padding: var(--space-6);
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--rounded-lg);
+  }
+  .summary h2 {
+    margin: 0;
+    font-size: var(--text-h3);
+  }
+  .row {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-4);
+    font-size: var(--text-small);
+    color: var(--ink-muted);
+  }
+  .total {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--line);
+  }
+  .total b {
+    font: 500 var(--text-h3) var(--font-mono);
+  }
+  .vat {
+    margin: 0;
+  }
+  .notes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: var(--space-2);
+    font-size: var(--text-small);
+  }
+  .notes li {
+    display: flex;
+    gap: var(--space-2);
+    align-items: center;
+  }
+  .notes .icon {
+    flex: none;
+    stroke: var(--primary-hover);
+  }
+  .button-primary.block {
+    width: 100%;
+    justify-content: center;
+    gap: var(--space-2);
+    border: 0;
+    cursor: pointer;
+  }
+  .button-primary[aria-disabled='true'] {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+  .spinner {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 2px solid var(--on-primary);
+    border-top-color: transparent;
+    animation: spin 1s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spinner {
+      animation: none;
+    }
+  }
+  .blocked {
+    margin: var(--space-2) 0 0;
+    color: var(--error);
+    font-size: var(--text-small);
+  }
+  .agb {
+    margin: 0;
+    font-size: 13px;
+    color: var(--ink-muted);
+  }
+  @media (min-width: 600px) {
+    .grid-2 {
+      grid-template-columns: 160px 1fr;
+    }
+  }
+  @media (min-width: 900px) {
+    .layout {
+      grid-template-columns: minmax(0, 1fr) 380px;
+      gap: var(--space-12);
+      align-items: start;
+    }
+    .side {
+      position: sticky;
+      top: var(--space-6);
+    }
+    .lines :global(.line) {
+      grid-template-columns: 72px 1fr auto auto;
+    }
+    .lines :global(.thumb) {
+      width: 72px;
+    }
+    .lines :global(.stepper),
+    .lines :global(.right) {
+      grid-column: auto;
+    }
+    .lines :global(.right) {
+      justify-self: end;
+      text-align: right;
+      min-width: 96px;
+    }
+  }
+</style>

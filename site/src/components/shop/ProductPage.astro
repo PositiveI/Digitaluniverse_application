@@ -1,13 +1,17 @@
 ---
-// Product page /{de,en}/shop/<slug>/ (E04-REQ-02..05, E04-REQ-39/43/46, INV-2): back link, images,
-// name, price with shipping and VAT note, delivery promise and «Lieferung nur Schweiz», description.
+// Product page /{de,en}/shop/<slug>/ (E04-REQ-02..05, E04-REQ-08, E04-REQ-39/43/46/59, INV-2): back link,
+// images, name, price with shipping and VAT note, «In den Warenkorb» for an orderable product, delivery
+// promise (never when sold out) and «Lieferung nur Schweiz», description. Cart link in the header.
 // The language switch of Base leads to the same product in the other language (same slug, INV-8).
 import { Image } from 'astro:assets';
 import Base from '../../layouts/Base.astro';
 import Price from './Price.astro';
 import SwissOnly from './SwissOnly.astro';
 import AbsenceNote from './AbsenceNote.astro';
-import { shopPath, shopUi, type Product, type ShopSettings } from '../../shop';
+import AddToCart from './AddToCart.astro';
+import CartLink from './CartLink.astro';
+import { checkoutUi } from '../../checkout';
+import { isOrderable, shopPath, shopUi, type Product, type ShopSettings } from '../../shop';
 import type { Lang } from '../../i18n';
 
 interface Props {
@@ -18,9 +22,12 @@ interface Props {
 
 const { lang, product, settings } = Astro.props;
 const t = shopUi[lang];
+const soldOut = product.status === 'sold-out';
+const orderable = isOrderable(product);
 ---
 
 <Base lang={lang} title={product.name[lang]} description={product.short[lang]}>
+  <CartLink slot="header-extra" lang={lang} />
   <div class="wrap page" data-product-page={product.slug} data-product-status={product.status}>
     <a class="back" href={shopPath(lang)}>{t.backToShop}</a>
     <AbsenceNote lang={lang} settings={settings} />
@@ -43,18 +50,33 @@ const t = shopUi[lang];
       <div class="info">
         <span class="label">{t.productLabel}</span>
         <h1>{product.name[lang]}</h1>
-        {product.status === 'sold-out' && <p class="sold-out label">{t.soldOut}</p>}
+        {soldOut && <p class="sold-out label">{t.soldOut}</p>}
         <Price price={product.price} lang={lang} vatNote={settings.vatNote[lang]} large />
-        <ul class="notes" aria-label={t.notesLabel}>
-          <li data-delivery-promise>
-            <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-              <circle cx="12" cy="12" r="9"></circle>
-              <path d="M12 7v5l3 2"></path>
-            </svg>
-            <span>{t.delivery}</span>
-          </li>
-          <li><SwissOnly lang={lang} /></li>
-        </ul>
+        <div class="buy">
+          {orderable && <AddToCart lang={lang} slug={product.slug} />}
+          {
+            soldOut && (
+              <p class="sold-out-ask" data-sold-out-ask>
+                {checkoutUi[lang].soldOutAsk} <a href="mailto:info@digitaluniverse.ch">info@digitaluniverse.ch</a>
+              </p>
+            )
+          }
+          <ul class="notes" aria-label={t.notesLabel}>
+            {
+              /* INV-2, E04-REQ-59: no delivery promise for a sold-out part. */
+              !soldOut && (
+                <li data-delivery-promise>
+                  <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                    <circle cx="12" cy="12" r="9"></circle>
+                    <path d="M12 7v5l3 2"></path>
+                  </svg>
+                  <span>{t.delivery}</span>
+                </li>
+              )
+            }
+            <li><SwissOnly lang={lang} /></li>
+          </ul>
+        </div>
         <div class="description">
           {product.description[lang].map((paragraph) => <p>{paragraph}</p>)}
         </div>
@@ -121,12 +143,21 @@ const t = shopUi[lang];
     padding: 2px 10px;
     color: var(--ink);
   }
-  .notes {
-    list-style: none;
-    margin: 0;
+  .buy {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
     padding: var(--space-4) 0;
     border-top: 1px solid var(--line);
     border-bottom: 1px solid var(--line);
+  }
+  .sold-out-ask {
+    margin: 0;
+  }
+  .notes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
     display: flex;
     flex-direction: column;
     gap: var(--space-2);

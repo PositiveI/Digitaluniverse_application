@@ -5,6 +5,7 @@
 import Base from '../../layouts/Base.astro';
 import ProductCard from './ProductCard.astro';
 import AbsenceNote from './AbsenceNote.astro';
+import CartLink from './CartLink.astro';
 import { listedProducts, shopUi, type Product, type ShopSettings } from '../../shop';
 import type { Lang } from '../../i18n';
 
@@ -20,6 +21,7 @@ const listed = listedProducts(products);
 ---
 
 <Base lang={lang} title={t.title} description={t.description}>
+  <CartLink slot="header-extra" lang={lang} />
   <section class="stage wrap">
     <span class="pill">{t.pill}</span>
     <h1>{t.headingBefore}<span class="grad">{t.headingHighlight}</span>{t.headingAfter}</h1>
