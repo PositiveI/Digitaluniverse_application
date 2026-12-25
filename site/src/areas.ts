@@ -29,6 +29,8 @@ export const areas: readonly Area[] = [
       de: 'Windsports – Tempo, Distanz und Sessions für Windsurfer und Foiler direkt auf der Uhr.',
       en: 'Windsports – speed, distance and sessions for windsurfers and foilers, right on the watch.',
     },
+    // E02-REQ-05: the microsite Windsports is live.
+    href: { de: '/de/windsports/', en: '/en/windsports/' },
   },
   {
     id: '3d-druckteile',

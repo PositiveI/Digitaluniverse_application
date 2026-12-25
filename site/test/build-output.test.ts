@@ -60,7 +60,17 @@ describe('build output', () => {
 
   it('contains the expected pages', () => {
     expect(files.map(urlPath).sort()).toEqual(
-      ['/404.html', '/de/', '/de/datenschutz/', '/de/impressum/', '/en/', '/en/imprint/', '/en/privacy/'].sort(),
+      [
+        '/404.html',
+        '/de/',
+        '/de/datenschutz/',
+        '/de/impressum/',
+        '/de/windsports/',
+        '/en/',
+        '/en/imprint/',
+        '/en/privacy/',
+        '/en/windsports/',
+      ].sort(),
     );
   });
 
@@ -159,7 +169,7 @@ describe('build output', () => {
   });
 
   for (const lang of ['de', 'en'] as const) {
-    it(`E01-REQ-09/11: /${lang}/ shows the three areas in its language, none linked yet`, () => {
+    it(`E01-REQ-09/11, E02-REQ-05: /${lang}/ shows the three areas in its language, only Garmin apps linked`, () => {
       const html = readFileSync(join(dist, lang, 'index.html'), 'utf8');
       const cards = [...html.matchAll(/<(a|div)\b[^>]*data-area-card="([^"]+)"[^>]*>([\s\S]*?)<\/\1>(?=<(?:a|div)\b[^>]*data-area-card|<\/section>)/g)];
       expect(cards.map((c) => c[2])).toEqual(areas.map((a) => a.id));
@@ -170,6 +180,9 @@ describe('build output', () => {
         expect(card[3]).toContain(areaStatus(area, lang).label);
         expect(card[1]).toBe(areaStatus(area, lang).href ? 'a' : 'div');
       });
+      expect(cards.map((c) => c[1])).toEqual(['a', 'div', 'div']);
+      expect(cards[0][0]).toMatch(new RegExp(`^<a\\b[^>]*href="/${lang}/windsports/"`));
+      expect(cards[0][3]).toContain(ui[lang].areaLivePage);
       expect(html).toContain(ui[lang].homeHeadingHighlight);
       expect(html.match(/class="grad"/g)).toHaveLength(1);
     });
