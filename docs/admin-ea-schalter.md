@@ -97,6 +97,9 @@ Remove-Item Env:DU_EA             # danach wieder Standard (ein)
   E-Mail». Dieser Abschnitt bleibt auch bei «aus», weil die Adresse info@digitaluniverse.ch allgemein gilt.
   Bestätigen Sie die Frist und entfernen Sie den Platzhalter, sonst sperrt er das Release auf www auch bei
   «aus».
+- **Tippfehler in `DU_EA_PROD` macht auch test rot:** Der Deploy auf test baut zur Kontrolle auch die
+  www-Fassung und liest dafür `DU_EA_PROD`. Ein falscher Wert dort lässt deshalb auch den Lauf **deploy-test**
+  abbrechen, selbst wenn `DU_EA_TEST` stimmt. test bleibt dann im alten Zustand, bis Sie den Wert korrigieren.
 - **Variable unter «Secrets» statt «Variables» angelegt:** Der Workflow liest nur Variablen. Ein Secret mit
   dem Namen `DU_EA_TEST` oder `DU_EA_PROD` hat keine Wirkung, es gilt dann der Standard (ein).
 - **Änderung nicht sichtbar:** Die Variable wirkt erst mit dem nächsten Deploy. Prüfen Sie in **Actions**,

@@ -501,6 +501,20 @@ describe('build output', () => {
       }
     });
 
+    it('E01-REQ-10: every /_astro/ file an HTML page refers to is built (no asset removed that another page uses)', () => {
+      for (const file of files) {
+        const html = readFileSync(file, 'utf8');
+        for (const m of html.matchAll(/(?:href|src)="(\/_astro\/[^"?#]+)"/g)) {
+          expect(existsSync(join(dist, ...m[1].split('/').filter(Boolean))), `${urlPath(file)} -> ${m[1]}`).toBe(true);
+        }
+      }
+    });
+
+    it('E01-REQ-10: the imprint offers no consulting while the microsite is off', () => {
+      expect(readFileSync(join(dist, 'de', 'impressum', 'index.html'), 'utf8')).toContain('Fragen zur Website oder zu Produkten gehen');
+      expect(readFileSync(join(dist, 'en', 'imprint', 'index.html'), 'utf8')).toContain('For questions about the website or the products, write to');
+    });
+
     it('E03-REQ-13: the privacy pages keep the section on contact by e-mail without the hint to the microsite', () => {
       const de = readFileSync(join(dist, 'de', 'datenschutz', 'index.html'), 'utf8');
       const en = readFileSync(join(dist, 'en', 'privacy', 'index.html'), 'utf8');
