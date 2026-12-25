@@ -4,7 +4,8 @@
 // /data/windsports-stats.json once, checks it (windsports-stats.ts) and only with valid data not
 // older than 30 days fills in the figures with textContent and shows the band (K1, K1b, K2).
 // Otherwise the whole section stays hidden, heading included (K3, K4). No link, no animation,
-// no aria-live: the band appears once and does not change.
+// no aria-live: the band appears once and does not change. «ungefähr» / «about» stands over watches
+// and sessions only; the countries figure is the number of countries shown, so it is exact (E02-REQ-25).
 import type { Lang } from '../i18n';
 import { windsportsText } from '../windsports';
 import type { StatsText } from '../windsports-stats';
@@ -31,7 +32,7 @@ const scriptText: StatsText = { statsApprox: t.statsApprox, statsMore: t.statsMo
     </div>
     <div class="tile tile-countries" data-stats-countries>
       <dt>{t.statsCountries}</dt>
-      <dd class="figure"><span class="approx">{t.statsApprox}</span> <span class="num" data-stats-country-count></span></dd>
+      <dd class="figure"><span class="num" data-stats-country-count></span></dd>
       <dd class="pills"><ul class="chips" aria-label={t.statsCountriesList} data-stats-country-list></ul></dd>
     </div>
   </dl>

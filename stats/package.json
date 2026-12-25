@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "okr4": "node scripts/okr4-report.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1197.0",

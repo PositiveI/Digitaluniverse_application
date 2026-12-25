@@ -7,8 +7,8 @@ Website of Digital Universe: static pages in German and English (Astro) on AWS
 |---|---|
 | `site/` | Astro site, pages under `/de/` and `/en/`, shared layout with language switch and footer, design «Orbit» |
 | `infra/` | CDK app: stacks `du-shared`, `du-<stage>-cert`, `du-<stage>-web`; CloudFront Function `functions/lang-redirect.js` |
-| `stats/` | Usage-figures job of the microsite Windsports (Lambda, bundled by `infra`): reads the app's raw data read-only, writes `/data/windsports-stats.json` |
 | `infra/bootstrap/` | CDK bootstrap template (qualifier `du`, deploy role limited to `du-*` stacks, CloudFormation execution policy instead of AdministratorAccess) |
+| `stats/` | Usage-figures job of the microsite Windsports (Lambda, bundled by `infra`): reads the app's raw data read-only, writes `/data/windsports-stats.json`; `scripts/okr4-report.ts`: monthly OKR-4 report from the access logs |
 | `.github/workflows/` | `deploy-test.yml`: every push to `main` goes to `test.digitaluniverse.ch`; `deploy-prod.yml`: every tag `v*` goes to `www.digitaluniverse.ch` |
 | `hoststar/` | `.htaccess` for the Hoststar webspace: 301 from `digitaluniverse.ch` to `https://www.digitaluniverse.ch` |
 
@@ -99,6 +99,30 @@ After the first deploy of a stage:
 `du-shared` is never deployed by a workflow. After a change to it (e.g. the trust of the deploy role,
 which admits `refs/heads/main` and `refs/tags/v*`), deploy it locally:
 `npx cdk deploy du-shared --profile du`.
+
+### OKR-4 report: microsite Windsports → shop (monthly, locally)
+
+The teaser links of the microsite carry `?src=windsports` (no cookie, no script). Once a month the operator
+counts, from the CloudFront access logs of prod, how many visits of `/de|en/windsports/` move on to a shop
+page with that parameter. The script only lists and reads the logs (`ListObjectsV2`, `GetObject`), prints
+one line per month and never prints an IP address, a user agent or a log line; it writes no file.
+
+```sh
+aws sso login --profile <sso>
+aws cloudformation describe-stacks --stack-name du-prod-web --profile <sso> \
+  --query "Stacks[0].Outputs[?OutputKey=='AccessLogBucketName'].OutputValue" --output text
+npm run okr4 -w stats -- --bucket <AccessLogBucketName> --profile <sso> --from 2027-01 --to 2027-03
+```
+
+```text
+Monat    Besuche  Wechsel   Anteil
+2027-01      412       17    4.1 %
+```
+
+Options: `--prefix` (default `cloudfront/`), `--from` / `--to` as `YYYY-MM` (both optional). A visit is a
+GET with status 200 on the microsite; the same IP, user agent and day count once; user agents with bot,
+crawl, spider or preview are left out. A log file without `#Fields` line is skipped with a note; an access
+error ends with exit code 1 and the name of the error (e.g. `Fehler: AccessDenied`). Goal: at least 3 % (OKR-4).
 
 ## Release to www (prod)
 

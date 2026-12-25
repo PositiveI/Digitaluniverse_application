@@ -19,10 +19,22 @@ interface Props {
   noindex?: boolean;
   /** Shop pages: the footer also links the terms of the page language (INV-4). */
   terms?: boolean;
+  /**
+   * Path of the canonical address (e.g. a product page, E02-REQ-33, AD-31): rendered as
+   * <link rel="canonical"> on the public origin, without query or fragment. None without it.
+   */
+  canonical?: string;
 }
 
-const { lang, title, description, bilingual = false, calm = false, noindex = false, terms = false } = Astro.props;
+/**
+ * Public origin of the content. Fixed, also in the test build: the build does not know its host
+ * (no Astro `site`), and test has no robots.txt, so it is not indexed as a duplicate.
+ */
+const CANONICAL_ORIGIN = 'https://www.digitaluniverse.ch';
+
+const { lang, title, description, bilingual = false, calm = false, noindex = false, terms = false, canonical } = Astro.props;
 const termsLabel: Record<Lang, string> = { de: 'AGB', en: 'Terms' };
+const canonicalHref = canonical ? new URL(canonical.split(/[?#]/)[0], CANONICAL_ORIGIN).href : undefined;
 const path = Astro.url.pathname;
 const blocks: Lang[] = bilingual ? ['de', 'en'] : [lang];
 const switchHref = (l: Lang) => (bilingual ? pagePath(l === 'de' ? 'en' : 'de', 'home') : alternatePath(path));
@@ -37,6 +49,7 @@ const year = new Date().getFullYear();
     <meta name="theme-color" content="#0B0A18" />
     {description && <meta name="description" content={description} />}
     {noindex && <meta name="robots" content="noindex" />}
+    {canonicalHref && <link rel="canonical" href={canonicalHref} />}
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>{title} – {ui[lang].siteName}</title>
   </head>

@@ -237,7 +237,12 @@ describe('WindsportsStats component', () => {
     expect(html).toMatch(new RegExp(`<h2\\b[^>]*class="label"[^>]*>${t.statsHeading}</h2>`));
     expect(html.match(/<dt\b/g)).toHaveLength(3);
     for (const label of [t.statsWatches, t.statsSessions, t.statsCountries]) expect(html).toContain(label);
-    expect(html.match(new RegExp(`>${t.statsApprox}<`, 'g'))).toHaveLength(3);
+    // E02-REQ-25: «ungefähr» / «about» over watches and sessions only, not over the countries tile.
+    expect(html.match(new RegExp(`>${t.statsApprox}<`, 'g'))).toHaveLength(2);
+    const countries = /<div\b[^>]*data-stats-countries[^>]*>([\s\S]*?)<\/div>/.exec(html)?.[1] ?? '';
+    expect(countries).toContain(t.statsCountries);
+    expect(countries).not.toContain(t.statsApprox);
+    expect(countries).not.toContain('class="approx"');
     expect(html).toMatch(new RegExp(`<ul\\b[^>]*aria-label="${t.statsCountriesList}"`));
     expect(html).toMatch(/<time\b[^>]*data-stats-date/);
     expect(html).not.toMatch(/<a\b|aria-live/);

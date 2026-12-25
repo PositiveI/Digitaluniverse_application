@@ -6,3 +6,5 @@ cdk.out/
 .env
 .env.*
 .DS_Store
+# CloudFront log fixtures of the OKR-4 report (invented values only)
+!stats/test/fixtures/*.log

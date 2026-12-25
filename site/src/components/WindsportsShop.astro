@@ -1,0 +1,96 @@
+---
+// Shop section «Teile fürs Brett» / «Parts for your board» of the microsite Windsports (E02-REQ-13,
+// E02-REQ-16, E02-REQ-06; EXPERIENCE.md «Shop-Teaser», DESIGN.md «shop-band»): label like the shop's
+// pill, h2, the operator's intro in first person, the pill «Lieferung nur Schweiz» and the teasers of
+// TEASER_SLUGS in this order, each link with ?src=windsports (E02-REQ-17). Rendered only when the shop
+// is enabled (on every stage since Story 2.3; check:release blocks www) and at least one teaser is left (teaserProduct: listed and
+// with image); otherwise nothing at all, no heading and no frame (T4). One teaser stands alone (T3).
+import ProductTeaser from './shop/ProductTeaser.astro';
+import SwissOnly from './shop/SwissOnly.astro';
+import { products as allProducts, shopEnabled, shopSettings, shopUi, teaserProduct, type Product, type ShopSettings } from '../shop';
+import { TEASER_SLUGS, TEASER_SRC, windsportsText } from '../windsports';
+import type { Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+  /** Defaults to the product files; tests pass their own data. */
+  products?: readonly Product[];
+  settings?: ShopSettings;
+}
+
+const { lang, products = allProducts, settings = shopSettings } = Astro.props;
+const t = windsportsText[lang];
+const slugs = shopEnabled() ? TEASER_SLUGS.filter((slug) => teaserProduct(slug, products)) : [];
+---
+
+{
+  slugs.length > 0 && (
+    <div class="wrap shop-wrap">
+      <section class="shop-band" aria-labelledby="shop-heading" data-shop-band>
+        <span class="label">{shopUi[lang].pill}</span>
+        <h2 id="shop-heading">{t.shopHeading}</h2>
+        <p class="lead">{t.shopIntro}</p>
+        <p class="swiss pill">
+          <SwissOnly lang={lang} />
+        </p>
+        <ul class:list={['teasers', { single: slugs.length === 1 }]}>
+          {slugs.map((slug) => (
+            <li>
+              <ProductTeaser slug={slug} lang={lang} src={TEASER_SRC} products={products} settings={settings} />
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  )
+}
+
+<style>
+  .shop-wrap {
+    padding-top: var(--section-gap);
+  }
+  /* shop-band (DESIGN.md): line, rounded.lg, 40px (phone 24px), surface-raised 60 % fading out, no brand gradient. */
+  .shop-band {
+    padding: 40px;
+    border: 1px solid var(--line);
+    border-radius: var(--rounded-lg);
+    background: linear-gradient(180deg, color-mix(in srgb, var(--surface-raised) 60%, transparent), transparent);
+  }
+  h2 {
+    margin: var(--space-2) 0 var(--space-3);
+  }
+  .lead {
+    max-width: 640px;
+    margin: 0;
+    color: var(--ink-muted);
+  }
+  .swiss {
+    display: inline-flex;
+    margin: var(--space-3) 0 var(--space-6);
+    padding: 2px 12px;
+  }
+  /* Teasers: two columns from 900px, one below; a single teaser at most 560px wide. */
+  .teasers {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .teasers.single {
+    grid-template-columns: minmax(0, 560px);
+  }
+  .teasers > li {
+    display: grid;
+  }
+  @media (max-width: 899.98px) {
+    .shop-band {
+      padding: var(--space-6);
+    }
+    .teasers,
+    .teasers.single {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
