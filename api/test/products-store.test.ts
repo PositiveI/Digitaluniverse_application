@@ -3,7 +3,8 @@
 // catalogue and image objects in the shop bucket. Never Scan, never an ORDER# key.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { CATALOG_CACHE_CONTROL, IMAGE_ID } from '../../shared/src/products.ts';
+import { S3Client } from '@aws-sdk/client-s3';
+import { CATALOG_CACHE_CONTROL, IMAGE_CACHE_CONTROL, IMAGE_ID } from '../../shared/src/products.ts';
 import { LOG_TTL_SECONDS, productsStore, seedStore, shopBucket, ulid } from '../src/products-store.ts';
 import { storedProduct } from './helpers.ts';
 
@@ -55,6 +56,21 @@ describe('productsStore', () => {
       throw Object.assign(new Error('x'), { name: 'InternalServerError' });
     });
     await expect(productsStore(broken.client, 't').updateProduct(storedProduct(), 1, entry)).rejects.toThrow();
+  });
+
+  it('Story 2.5: creates in one transaction: Put attribute_not_exists(PK), log, ADD revision; a taken slug is exists', async () => {
+    const { client, commands } = fakeClient();
+    const created = { at: entry.at, action: 'create' as const, by: 'op', toVersion: 1 };
+    expect(await productsStore(client, 't').createProduct(storedProduct({ slug: 'test-halter' }), created)).toBe('ok');
+    const items = commands[0].input.TransactItems as Array<Record<string, Record<string, unknown>>>;
+    expect(items[0].Put).toMatchObject({ Item: { PK: 'PRODUCT', SK: 'test-halter' }, ConditionExpression: 'attribute_not_exists(PK)' });
+    expect(items[1].Put.Item).toMatchObject({ PK: 'PRODUCTLOG#test-halter', action: 'create' });
+    expect(items[1].Put.Item).not.toHaveProperty('before');
+    expect(items[2].Update).toMatchObject({ Key: { PK: 'CATALOG', SK: 'META' }, UpdateExpression: 'ADD #revision :one' });
+    const taken = fakeClient(() => {
+      throw cancelled();
+    });
+    expect(await productsStore(taken.client, 't').createProduct(storedProduct(), created)).toBe('exists');
   });
 
   it('deletes under version with log, PRODUCTLOG#_deleted and revision', async () => {
@@ -147,6 +163,69 @@ describe('shopBucket', () => {
       'data/shop/img/a/1-s.png',
       'data/shop/img/a/2-l.png',
     ]);
+  });
+
+  it('Story 2.5, AD-36: presigned POST with the exact key, exact Content-Type, 1..3145728 bytes, Cache-Control and 5 minutes', async () => {
+    const s3 = new S3Client({ region: 'eu-central-2', credentials: { accessKeyId: 'AKIATEST', secretAccessKey: 'secret' } });
+    const key = 'data/shop/img/sup-board-lock/01JNEWS0000000000000000000-l.webp';
+    const before = Date.now();
+    const { url, fields } = await shopBucket(s3, 'du-test-api-shopbucket').presignImageUpload(key, 'image/webp');
+    expect(url).toBe('https://du-test-api-shopbucket.s3.eu-central-2.amazonaws.com/');
+    expect(fields).toMatchObject({ key, 'Content-Type': 'image/webp', 'Cache-Control': IMAGE_CACHE_CONTROL });
+    expect(fields['X-Amz-Signature']).toMatch(/^[0-9a-f]{64}$/);
+    const policy = JSON.parse(Buffer.from(fields.Policy, 'base64').toString('utf8')) as { expiration: string; conditions: unknown[] };
+    expect(policy.conditions).toEqual(
+      expect.arrayContaining([
+        { key },
+        { bucket: 'du-test-api-shopbucket' },
+        ['content-length-range', 1, 3_145_728],
+        ['eq', '$Content-Type', 'image/webp'],
+        ['eq', '$Cache-Control', IMAGE_CACHE_CONTROL],
+      ]),
+    );
+    const expires = Date.parse(policy.expiration) - before;
+    expect(expires).toBeGreaterThan(290_000);
+    expect(expires).toBeLessThanOrEqual(301_000);
+  });
+
+  it('Story 2.5: inspectImage reads type and size (HeadObject) and the first 64 KB (Range); a missing object is undefined', async () => {
+    const bytes = new Uint8Array(70_000).fill(7);
+    const { client, commands } = fakeClient((name) =>
+      name === 'HeadObjectCommand' ? { ContentType: 'image/webp', ContentLength: 70_000 } : { Body: { transformToByteArray: async () => bytes.subarray(0, 65_536) } },
+    );
+    const object = await shopBucket(client, 'b').inspectImage('data/shop/img/a/1-l.webp');
+    expect(object).toMatchObject({ contentType: 'image/webp', size: 70_000 });
+    expect(object!.head.length).toBe(65_536);
+    expect(commands.map((c) => c.name)).toEqual(['HeadObjectCommand', 'GetObjectCommand']);
+    expect(commands[1].input).toMatchObject({ Key: 'data/shop/img/a/1-l.webp', Range: 'bytes=0-65535' });
+    for (const error of [{ name: 'NotFound' }, { name: 'Forbidden', $metadata: { httpStatusCode: 403 } }]) {
+      const gone = fakeClient(() => {
+        throw Object.assign(new Error('x'), error);
+      });
+      expect(await shopBucket(gone.client, 'b').inspectImage('data/shop/img/a/1-l.webp')).toBeUndefined();
+    }
+    const broken = fakeClient(() => {
+      throw Object.assign(new Error('x'), { name: 'InternalError' });
+    });
+    await expect(shopBucket(broken.client, 'b').inspectImage('data/shop/img/a/1-l.webp')).rejects.toThrow();
+  });
+
+  it('Story 2.5: deleteObjects only below data/shop/img/, listImages over all pages with LastModified', async () => {
+    const at = new Date('2026-12-20T00:00:00Z');
+    const { client, commands } = fakeClient((name, input) => {
+      if (name !== 'ListObjectsV2Command') return {};
+      return input.ContinuationToken
+        ? { Contents: [{ Key: 'data/shop/img/b/2-s.png', LastModified: at }] }
+        : { Contents: [{ Key: 'data/shop/img/a/1-l.png', LastModified: at }], IsTruncated: true, NextContinuationToken: 't' };
+    });
+    const bucket = shopBucket(client, 'b');
+    await bucket.deleteObjects(['data/shop/img/a/1-l.png', 'data/shop/products.json']);
+    expect(commands.filter((c) => c.name === 'DeleteObjectCommand').map((c) => c.input.Key)).toEqual(['data/shop/img/a/1-l.png']);
+    expect(await bucket.listImages()).toEqual([
+      { key: 'data/shop/img/a/1-l.png', lastModified: at },
+      { key: 'data/shop/img/b/2-s.png', lastModified: at },
+    ]);
+    expect(commands.find((c) => c.name === 'ListObjectsV2Command')!.input).toMatchObject({ Prefix: 'data/shop/img/' });
   });
 
   it('ulid: 26 characters, sortable by time', () => {

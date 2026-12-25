@@ -1,48 +1,60 @@
-// Page «Artikel» of the admin (Story 2.4, EXPERIENCE «Artikel», mockup artikel.html): list with order mode
-// and the section «Gelöscht», editor with status, price, texts DE/EN, image preview with the 3D checkbox,
-// change log, delete with inline confirmation, save bar. Saving publishes at once (status «Ausgeblendet» is
-// the draft). Every node comes from el(); product texts only ever as text nodes or input values (AD-21).
-// Not here (Story 2.5): create, image upload/replace/sort, editing alt texts.
-import type { ProductStatus, StoredProduct } from '../../../../shared/src/products.ts';
-import { LIMITS, productStatuses } from '../../../../shared/src/products.ts';
+// Page «Artikel» of the admin (Stories 2.4 and 2.5, EXPERIENCE «Artikel», mockup artikel.html): list with order
+// mode, «+ Artikel anlegen» and the section «Gelöscht»; editor with status, price, texts DE/EN, three image
+// slots (upload straight to S3 with a presigned POST, replace, remove, order, alt texts, 3D checkbox), change
+// log, delete with inline confirmation, save bar; /admin/artikel/neu creates a hidden draft. Saving publishes
+// at once (status «Ausgeblendet» is the draft). Every node comes from el(); product texts only ever as text
+// nodes or input values (AD-21).
+import type { ProductStatus, StoredProduct, UploadType } from '../../../../shared/src/products.ts';
+import { LIMITS, MAX_IMAGES, NEW_PRODUCT_SLUG, productStatuses, SLUG_MAX } from '../../../../shared/src/products.ts';
 import {
   catalogStale,
   checkForm,
+  checkImageFile,
   deleteConfirm,
   deletedLine,
   deletedNotice,
   DRAFT_KEY,
   draftText,
+  emptyForm,
   errorSummaryTitle,
-  fieldErrors,
   fieldId,
+  formFieldErrors,
   formFromProduct,
+  imageSaveBlock,
+  imageText,
   leaveText,
   logLine,
   moveItem,
   moveLabel,
   movedNote,
+  NEW_PRODUCT_PATH,
   orderItems,
   parsePrice,
   parseProductDraft,
   priceInputText,
   positionAnnouncement,
+  productPath,
   productRow,
   PRODUCTS_PATH,
   productStatusLabel,
   productText,
   listSummary,
+  replacesFor,
   sameForm,
   sameOrder,
   saveButtonLabel,
   saveStateText,
   shopPath,
+  slotTitle,
+  slugFromName,
+  slugText,
   smallImageUrl,
   statusChangeHint,
   statusOptionText,
   wwwHints,
   type AdminUser,
   type FieldError,
+  type FormImage,
   type ProductErrorKind,
   type ProductForm,
   type ProductList,
@@ -50,7 +62,20 @@ import {
   type SaveState,
 } from '../../admin';
 import { Unauthorized, type ApiResult } from './api';
-import { deleteProduct, getProduct, listProducts, productHistory, republishCatalog, saveOrder, updateProduct, versionFromEtag } from './products-api';
+import { resizeImage, type ResizedImage } from './image-resize';
+import {
+  createProduct,
+  deleteProduct,
+  getProduct,
+  listProducts,
+  productHistory,
+  republishCatalog,
+  requestImageUpload,
+  saveOrder,
+  updateProduct,
+  uploadVariant,
+  versionFromEtag,
+} from './products-api';
 import { el, fill, link, messageView, notice, type Child, type Navigate } from './views';
 
 /** What the page needs from app.ts. */
@@ -62,6 +87,8 @@ export interface ProductsContext {
   show(view: HTMLElement): void;
   /** Session expired: to the login, back to the current path afterwards. */
   login(): void;
+  /** Replaces the address without a new history entry (/admin/artikel/neu → /admin/artikel/<slug>). */
+  replacePath(path: string): void;
 }
 
 interface Flash {
@@ -234,15 +261,16 @@ function listPage(ctx: ProductsContext, data: ProductList, options: { orderMode?
             }),
             button(saving ? productText.saving : productText.reorderSave, 'primary', () => void save(), { disabled: saving }),
           ]
-        : products.length > 1
-          ? [
-              button(productText.reorder, 'secondary', () => {
-                mode = 'order';
-                notices.length = 0;
-                render();
-              }),
-            ]
-          : [];
+        : [
+            products.length > 1
+              ? button(productText.reorder, 'secondary', () => {
+                  mode = 'order';
+                  notices.length = 0;
+                  render();
+                })
+              : null,
+            products.length > 0 ? link(NEW_PRODUCT_PATH, ctx.navigate, { class: 'btn btn-primary' }, productText.create) : null,
+          ];
     return el('div', { class: 'head-row' }, el('h1', { id: 'h-items', tabindex: '-1' }, productText.title), el('div', { class: 'head-actions' }, ...actions));
   }
 
@@ -290,7 +318,13 @@ function listPage(ctx: ProductsContext, data: ProductList, options: { orderMode?
   function render(): void {
     const table =
       products.length === 0
-        ? el('div', { class: 'empty' }, el('p', { class: 'empty-title' }, productText.empty))
+        ? el(
+            'div',
+            { class: 'empty' },
+            el('p', { class: 'empty-title' }, productText.empty),
+            el('p', { class: 'muted' }, productText.emptyText),
+            link(NEW_PRODUCT_PATH, ctx.navigate, { class: 'btn btn-primary' }, productText.create),
+          )
         : el(
             'table',
             { class: `items${mode === 'order' ? ' ordering' : ''}` },
@@ -335,7 +369,9 @@ function listPage(ctx: ProductsContext, data: ProductList, options: { orderMode?
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// Editor /admin/artikel/<slug>
+// Editor /admin/artikel/<slug> and /admin/artikel/neu
+
+const EMPTY_LOG: ApiResult<{ entries: ProductLogEntry[] }> = { ok: true, status: 200, data: { entries: [] } };
 
 export async function showProductEditor(ctx: ProductsContext, slug: string): Promise<void> {
   const back = () => el('p', { class: 'back' }, link(PRODUCTS_PATH, ctx.navigate, { class: 'small' }, productText.back));
@@ -363,10 +399,23 @@ export async function showProductEditor(ctx: ProductsContext, slug: string): Pro
   });
 }
 
+/** /admin/artikel/neu (Flow 6): empty form, status «Ausgeblendet», images after the first save. */
+export function showNewProduct(ctx: ProductsContext): void {
+  editorPage(ctx, undefined, 0, EMPTY_LOG);
+}
+
 type TextField = 'name' | 'short' | 'description';
 
-function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion: number, history: ApiResult<{ entries: ProductLogEntry[] }>): void {
-  const slug = initial.slug;
+interface EditorOptions {
+  /** Just created: «Gespeichert um …», focus on the heading (Flow 6 step 3). */
+  readonly created?: { readonly publishOk: boolean };
+}
+
+let slotKeys = 0;
+const newSlotKey = () => `up-${Date.now().toString(36)}-${(slotKeys += 1)}`;
+
+function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, initialVersion: number, history: ApiResult<{ entries: ProductLogEntry[] }>, options: EditorOptions = {}): void {
+  const isNew = initial === undefined;
   let saved = initial;
   let version = initialVersion;
   let state: SaveState = 'clean';
@@ -375,6 +424,18 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
   let errors: FieldError[] = [];
   const errorValues = new Map<string, string>();
   const top = new Map<string, HTMLElement>();
+  const draftSlug = saved?.slug ?? NEW_PRODUCT_SLUG;
+  const baseForm = (): ProductForm => (saved ? formFromProduct(saved) : emptyForm());
+
+  // Image slots: the state is here, the DOM follows it (renderSlots). Files and running uploads by slot key.
+  let images: FormImage[] = [];
+  const files = new Map<string, { file: File; type: UploadType }>();
+  const uploads = new Map<string, AbortController>();
+  const previous = new Map<string, FormImage | undefined>();
+  const previews = new Map<string, string>();
+  const progress = new Map<string, { bar: HTMLProgressElement; text: HTMLElement }>();
+  const slotMessages = new Map<string, string>();
+  let imagesAlert = '';
 
   // --- Fields ---------------------------------------------------------------------------------------------
   const fields = new Map<string, HTMLElement>();
@@ -409,6 +470,13 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
   fields.set('f-status-visible', radios.get('visible')!);
   const statusChange = el('p', { class: 'small status-change', 'aria-live': 'polite' });
 
+  // Address: an input only before the first save, proposed from the German name until edited (Flow 6).
+  let slugTouched = false;
+  const slugInput = isNew
+    ? (el('input', { id: 'f-slug', name: 'slug', autocomplete: 'off', spellcheck: 'false', maxlength: String(SLUG_MAX), 'aria-describedby': 'f-slug-err f-slug-hint' }) as HTMLInputElement)
+    : undefined;
+  if (slugInput) fields.set('f-slug', slugInput);
+
   const texts = new Map<string, HTMLInputElement | HTMLTextAreaElement>();
   const counters = new Map<string, HTMLElement>();
   const textField = (field: TextField, lang: 'de' | 'en'): HTMLElement => {
@@ -437,67 +505,46 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
     );
   };
 
-  const renderingBoxes: HTMLInputElement[] = [];
-  const renderingTags: HTMLElement[] = [];
-  const slots = initial.images.map((image, i) => {
-    const id = `f-img-${i}-rendering`;
-    const box = el('input', { type: 'checkbox', id, 'aria-describedby': `${id}-err` }) as HTMLInputElement;
-    renderingBoxes.push(box);
-    fields.set(id, box);
-    const tag = el('span', { class: 'status-pill product-hidden tag' }, productText.renderingTag);
-    renderingTags.push(tag);
-    const slot = el(
-      'div',
-      { class: 'slot', id: `f-img-${i}`, tabindex: '-1' },
-      el('div', { class: 'slot-title' }, el('span', { class: 'label' }, i === 0 ? productText.mainImage : `Bild ${i + 1}`), tag),
-      el('div', { class: 'preview' }, el('img', { src: smallImageUrl(slug, image), alt: image.alt.de, width: String(image.width), height: String(image.height), decoding: 'async' })),
-      el(
-        'dl',
-        { class: 'alts' },
-        el('dt', {}, productText.altDe),
-        el('dd', {}, image.alt.de),
-        el('dt', {}, productText.altEn),
-        el('dd', { lang: 'en' }, image.alt.en),
-      ),
-      el('label', { class: 'check', for: id }, box, el('span', {}, productText.rendering)),
-      errSpan(id),
-      errSpan(`f-img-${i}`),
-    );
-    fields.set(`f-img-${i}`, slot);
-    return slot;
-  });
+  const slotsBox = el('div', { class: 'slots' });
+  const imagesAlertBox = el('p', { class: 'field-error', role: 'alert' });
   const hintsSlot = el('div', { class: 'hints' });
+  const live = el('p', { class: 'visually-hidden', role: 'status' });
+  const fileInput = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', class: 'visually-hidden', tabindex: '-1', 'aria-hidden': 'true' }) as HTMLInputElement;
+  let fileTarget: string | undefined;
 
   // --- Read and write the form ----------------------------------------------------------------------------
-  const checkedStatus = (): ProductStatus => productStatuses.find((s) => radios.get(s)!.checked) ?? saved.status;
+  const checkedStatus = (): ProductStatus => (isNew ? 'hidden' : (productStatuses.find((s) => radios.get(s)!.checked) ?? saved!.status));
   const value = (key: string) => texts.get(key)!.value;
   const readForm = (): ProductForm => ({
     status: checkedStatus(),
     price: priceInput.value,
+    slug: slugInput ? slugInput.value : saved!.slug,
     name: { de: value('name.de'), en: value('name.en') },
     short: { de: value('short.de'), en: value('short.en') },
     description: { de: value('description.de'), en: value('description.en') },
-    rendering: renderingBoxes.map((b) => b.checked),
+    images: [...images],
   });
   const setForm = (form: ProductForm) => {
     priceInput.value = form.price;
     for (const s of productStatuses) radios.get(s)!.checked = s === form.status;
+    if (slugInput) slugInput.value = form.slug;
     for (const field of ['name', 'short', 'description'] as const) {
       for (const lang of ['de', 'en'] as const) texts.get(`${field}.${lang}`)!.value = form[field][lang];
     }
-    renderingBoxes.forEach((b, i) => (b.checked = form.rendering[i] ?? false));
+    images = [...form.images];
+    renderSlots();
   };
-  const dirty = () => !sameForm(readForm(), formFromProduct(saved));
+  const dirty = () => !sameForm(readForm(), baseForm());
 
   // --- Head, notices, error summary -----------------------------------------------------------------------
   const h1 = el('h1', { id: 'h-ed', tabindex: '-1' });
   const headExtra = el('span', { class: 'head-extra' });
   const renderHead = () => {
-    h1.textContent = saved.name.de;
+    h1.textContent = saved ? saved.name.de : productText.newTitle;
     fill(
       headExtra,
-      productPill(saved.status),
-      saved.status !== 'hidden' ? el('a', { class: 'small', href: shopPath(slug), target: '_blank', rel: 'noopener' }, productText.viewInShop) : null,
+      saved ? productPill(saved.status) : null,
+      saved && saved.status !== 'hidden' ? el('a', { class: 'small', href: shopPath(saved.slug), target: '_blank', rel: 'noopener' }, productText.viewInShop) : null,
     );
   };
   const topSlot = el('div', { class: 'editor-notices' });
@@ -510,7 +557,7 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
 
   // --- Save bar -------------------------------------------------------------------------------------------
   const stateLine = el('p', { class: 'save-state', role: 'status' });
-  const reason = el('span', { class: 'visually-hidden', id: 'save-why' });
+  const reason = el('span', { class: 'small save-why', id: 'save-why' });
   const discardButton = button(productText.discard, 'secondary', () => discard());
   const primary = button(productText.publish, 'primary', () => void save(), { 'aria-describedby': 'save-why' });
   const saveBar = el(
@@ -524,18 +571,22 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
     const changed = dirty();
     const shown: SaveState = blocked ? 'failed' : state;
     stateLine.className = `save-state ${shown === 'dirty' ? 'dirty' : shown === 'saved' ? 'saved' : shown === 'failed' ? 'failed' : ''}`.trim();
+    const isLive = saved && saved.status !== 'hidden' ? saved : undefined;
     fill(
       stateLine,
       el('span', { class: 'dot', 'aria-hidden': 'true' }),
-      saveStateText(shown, saved.status, savedAt),
-      shown === 'saved' && saved.status !== 'hidden' ? ' · ' : null,
-      shown === 'saved' && saved.status !== 'hidden' ? el('a', { href: shopPath(slug), target: '_blank', rel: 'noopener' }, productText.view) : null,
+      !saved && shown === 'clean' ? productText.newState : saveStateText(shown, saved?.status ?? 'hidden', savedAt),
+      shown === 'saved' && isLive ? ' · ' : null,
+      shown === 'saved' && isLive ? el('a', { href: shopPath(isLive.slug), target: '_blank', rel: 'noopener' }, productText.view) : null,
     );
-    const disabled = state === 'saving' || !!blocked || !changed;
+    const waiting = imageSaveBlock(form);
+    const disabled = state === 'saving' || !!blocked || !changed || waiting !== '';
     primary.textContent = state === 'saving' ? productText.saving : saveButtonLabel(form.status);
     if (disabled) primary.setAttribute('aria-disabled', 'true');
     else primary.removeAttribute('aria-disabled');
-    reason.textContent = !changed && !blocked && state !== 'saving' ? productText.noChangesReason : '';
+    // The reason is visible when an image holds saving back (Flow 7), otherwise only for screen readers.
+    reason.textContent = waiting !== '' && state !== 'saving' ? waiting : !changed && !blocked && state !== 'saving' ? productText.noChangesReason : '';
+    reason.classList.toggle('visually-hidden', waiting === '');
     if (changed && state !== 'saving') discardButton.removeAttribute('hidden');
     else discardButton.setAttribute('hidden', '');
   }
@@ -547,10 +598,9 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
       radioTexts.get(s)!.textContent = statusOptionText(s, form.price);
       radioLabels.get(s)!.classList.toggle('on', s === form.status);
     }
-    statusChange.textContent = statusChangeHint(saved.status, form.status);
+    statusChange.textContent = saved ? statusChangeHint(saved.status, form.status) : '';
     const price = parsePrice(form.price);
-    priceChange.textContent = price.ok && price.value !== null && price.value !== saved.price && saved.price !== null ? productText.priceChanged : '';
-    renderingTags.forEach((tag, i) => (renderingBoxes[i].checked ? tag.removeAttribute('hidden') : tag.setAttribute('hidden', '')));
+    priceChange.textContent = saved && price.ok && price.value !== null && price.value !== saved.price && saved.price !== null ? productText.priceChanged : '';
     for (const [key, counter] of counters) {
       const length = texts.get(key)!.value.trim().length;
       counter.textContent = `${length} / ${LIMITS.short}`;
@@ -562,7 +612,7 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
       name: form.name,
       short: form.short,
       description: { de: [form.description.de], en: [form.description.en] },
-      images: saved.images.map((image, i) => ({ alt: image.alt, rendering: form.rendering[i] })),
+      images: images.filter((i) => i.kind === 'stored' || i.kind === 'new').map((i) => ({ alt: i.alt, rendering: i.rendering })),
     };
     fill(hintsSlot, ...wwwHints(candidate).map((h) => notice('neutral', h.title, h.text)));
   }
@@ -576,6 +626,389 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
     renderBar();
   }
 
+  // --- Image slots (EXPERIENCE `image-slot`, Flow 7) ------------------------------------------------------
+  const slotIndex = (key: string) => images.findIndex((i) => i.key === key);
+  const previewUrl = (image: FormImage): string | undefined =>
+    previews.get(image.key) ?? (image.id && image.ext && saved ? smallImageUrl(saved.slug, { id: image.id, ext: image.ext }) : undefined);
+
+  function chooseFile(target: string | undefined, multiple: boolean): void {
+    fileTarget = target;
+    fileInput.multiple = multiple;
+    fileInput.value = '';
+    fileInput.click();
+  }
+
+  function slotButton(label: string, onclick: () => void, attrs: Record<string, string | boolean | undefined> = {}): HTMLButtonElement {
+    return el('button', { type: 'button', class: 'btn btn-secondary btn-small', ...attrs, onclick }, label) as HTMLButtonElement;
+  }
+
+  function dropTarget(node: HTMLElement, target: string | undefined): void {
+    node.addEventListener('dragover', (event) => {
+      event.preventDefault();
+      node.classList.add('drag');
+    });
+    node.addEventListener('dragleave', () => node.classList.remove('drag'));
+    node.addEventListener('drop', (event) => {
+      event.preventDefault();
+      node.classList.remove('drag');
+      const dropped = (event as DragEvent).dataTransfer?.files;
+      if (dropped && dropped.length > 0) void addFiles([...dropped], target);
+    });
+  }
+
+  function altField(i: number, image: FormImage, lang: 'de' | 'en'): HTMLElement {
+    const id = fieldId(`images[${i}].alt.${lang}`);
+    const input = el('input', {
+      id,
+      name: `alt-${lang}-${i}`,
+      autocomplete: 'off',
+      lang: lang === 'en' ? 'en' : undefined,
+      'aria-describedby': `${id}-err f-img-${i}-alt-hint${image.altCheck ? ` f-img-${i}-alt-check` : ''}`,
+    }) as HTMLInputElement;
+    input.value = image.alt[lang];
+    input.addEventListener('input', () => {
+      const at = slotIndex(image.key);
+      if (at === -1) return;
+      images[at] = { ...images[at], alt: { ...images[at].alt, [lang]: input.value } };
+      update();
+    });
+    input.addEventListener('blur', () => recheck(id));
+    fields.set(id, input);
+    return el('div', { class: 'field' }, el('label', { for: id }, lang === 'de' ? productText.altDe : productText.altEn), input, errSpan(id));
+  }
+
+  function filledSlot(i: number, image: FormImage): Child[] {
+    const src = previewUrl(image);
+    const renderingId = fieldId(`images[${i}].rendering`);
+    const box =
+      image.kind === 'stored'
+        ? (el('input', { type: 'checkbox', id: renderingId, 'aria-describedby': `${renderingId}-err` }) as HTMLInputElement)
+        : undefined;
+    if (box) {
+      box.checked = image.rendering;
+      box.addEventListener('change', () => {
+        const at = slotIndex(image.key);
+        if (at === -1) return;
+        images[at] = { ...images[at], rendering: box.checked };
+        renderSlots();
+        (slotsBox.querySelector(`#${renderingId}`) as HTMLElement | null)?.focus();
+        update();
+      });
+      box.addEventListener('blur', () => recheck(renderingId));
+      fields.set(renderingId, box);
+    }
+    const last = images.length - 1;
+    return [
+      el(
+        'div',
+        { class: 'preview' },
+        src ? el('img', { src, alt: '', width: String(image.width ?? ''), height: String(image.height ?? ''), decoding: 'async' }) : null,
+        image.rendering ? el('span', { class: 'status-pill product-hidden tag' }, productText.renderingTag) : null,
+      ),
+      el(
+        'div',
+        { class: 'slot-actions' },
+        slotButton(productText.replaceImage, () => chooseFile(image.key, false), { id: `f-img-${i}-replace` }),
+        slotButton(productText.removeImage, () => removeSlot(image.key), { id: `f-img-${i}-remove` }),
+        i > 0 ? slotButton(productText.moveFront, () => moveSlot(image.key, -1), { id: `f-img-${i}-front` }) : null,
+        i < last ? slotButton(productText.moveBack, () => moveSlot(image.key, 1), { id: `f-img-${i}-back` }) : null,
+      ),
+      image.sourceWidth !== undefined && image.sourceWidth < 1200 ? el('p', { class: 'small muted' }, imageText.small(image.sourceWidth)) : null,
+      image.altCheck ? el('p', { class: 'small alt-check', id: `f-img-${i}-alt-check` }, productText.altCheck) : null,
+      altField(i, image, 'de'),
+      altField(i, image, 'en'),
+      el('span', { class: 'hint', id: `f-img-${i}-alt-hint` }, productText.altHint),
+      box ? el('label', { class: 'check', for: renderingId }, box, el('span', {}, productText.rendering)) : null,
+      box ? errSpan(renderingId) : null,
+    ];
+  }
+
+  function uploadingSlot(image: FormImage): Child[] {
+    const bar = el('progress', { max: '100', value: String(image.percent ?? 0), 'aria-label': image.file ?? '' }) as HTMLProgressElement;
+    const text = el('p', { class: 'small' }, imageText.uploading(image.percent ?? 0));
+    progress.set(image.key, { bar, text });
+    return [
+      el('p', { class: 'file-name small' }, image.file ?? ''),
+      bar,
+      text,
+      el('div', { class: 'slot-actions' }, slotButton(productText.cancelUpload, () => uploads.get(image.key)?.abort())),
+    ];
+  }
+
+  function failedSlot(i: number, image: FormImage): Child[] {
+    const refused = slotMessages.get(image.key);
+    return [
+      el('p', { role: 'alert' }, el('strong', {}, productText.uploadFailedTitle), el('br'), el('span', { class: 'small' }, refused ?? imageText.failed(image.file ?? ''))),
+      el(
+        'div',
+        { class: 'slot-actions' },
+        files.has(image.key) && !refused ? slotButton(productText.retryUpload, () => void retry(image.key), { id: `f-img-${i}-retry` }) : null,
+        slotButton(productText.otherImage, () => chooseFile(image.key, false)),
+        slotButton(productText.removeImage, () => removeSlot(image.key)),
+      ),
+    ];
+  }
+
+  function emptySlot(i: number, lost?: FormImage): Child[] {
+    const message = slotMessages.get(lost?.key ?? `empty-${i}`);
+    return [
+      el(
+        'div',
+        { class: 'drop' },
+        lost ? el('p', { class: 'small lost' }, productText.uploadAgain) : null,
+        el('p', { class: 'small muted' }, productText.dropHere),
+        slotButton(productText.chooseImage, () => chooseFile(lost?.key, !lost), { id: `f-img-${i}-choose` }),
+      ),
+      message ? el('p', { class: 'field-error', role: 'alert' }, message) : null,
+      lost ? el('div', { class: 'slot-actions' }, slotButton(productText.removeImage, () => removeSlot(lost.key))) : null,
+    ];
+  }
+
+  function renderSlots(): void {
+    for (const key of [...fields.keys()]) if (key.startsWith('f-img-')) fields.delete(key);
+    for (const key of [...errSpans.keys()]) if (key.startsWith('f-img-')) errSpans.delete(key);
+    progress.clear();
+    const nodes: HTMLElement[] = [];
+    for (let i = 0; i < MAX_IMAGES; i += 1) {
+      const image = images[i];
+      const id = `f-img-${i}`;
+      const kind = image?.kind ?? 'empty';
+      const body: Child[] =
+        kind === 'stored' || kind === 'new'
+          ? filledSlot(i, image!)
+          : kind === 'uploading'
+            ? uploadingSlot(image!)
+            : kind === 'failed'
+              ? failedSlot(i, image!)
+              : emptySlot(i, image);
+      const slot = el(
+        'div',
+        { class: `slot image-slot ${kind}`, id, tabindex: '-1', role: 'group', 'aria-labelledby': `${id}-title` },
+        el('div', { class: 'slot-title' }, el('span', { class: 'label', id: `${id}-title` }, slotTitle(i))),
+        ...body,
+        errSpan(id),
+      );
+      // Dropping on a filled slot replaces its image; on an empty one it fills the free slots from the left.
+      if (!isNew && kind !== 'uploading') dropTarget(slot, image?.key);
+      fields.set(id, slot);
+      nodes.push(slot);
+    }
+    fill(slotsBox, ...nodes);
+    imagesAlertBox.textContent = imagesAlert;
+    markErrors();
+  }
+
+  function setUploadProgress(key: string, percent: number): void {
+    const at = slotIndex(key);
+    if (at === -1) return;
+    images[at] = { ...images[at], percent };
+    const shown = progress.get(key);
+    if (shown) {
+      shown.bar.value = Math.round(percent);
+      shown.text.textContent = imageText.uploading(percent);
+    }
+  }
+
+  /** Files chosen or dropped: checked in the browser, then uploaded one by one (Flow 7). */
+  async function addFiles(list: File[], target: string | undefined): Promise<void> {
+    imagesAlert = '';
+    for (const key of [...slotMessages.keys()]) if (!images.some((i) => i.key === key && i.kind === 'failed')) slotMessages.delete(key);
+    if (list.length === 0) return;
+    let chosen = list;
+    if (target !== undefined) {
+      chosen = list.slice(0, 1);
+      if (list.length > 1) imagesAlert = imageText.tooMany(list.length - 1);
+    } else {
+      const free = MAX_IMAGES - images.length;
+      chosen = list.slice(0, Math.max(free, 0));
+      if (list.length > chosen.length) imagesAlert = imageText.tooMany(list.length - chosen.length);
+    }
+    for (const file of chosen) {
+      const bytes = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
+      const check = checkImageFile(file, bytes);
+      const at = target !== undefined ? slotIndex(target) : -1;
+      if (!check.ok) {
+        // The slot stays as it was; the message stands at it (EXPERIENCE «Datei abgelehnt»).
+        slotMessages.set(at !== -1 && images[at].kind === 'lost' ? images[at].key : at !== -1 ? images[at].key : `empty-${images.length}`, check.message);
+        if (at !== -1 && images[at].kind !== 'lost') imagesAlert = check.message;
+        continue;
+      }
+      const key = newSlotKey();
+      files.set(key, { file, type: check.type });
+      const before = at !== -1 ? images[at] : undefined;
+      const slot: FormImage = {
+        kind: 'uploading',
+        key,
+        alt: before ? { ...before.alt } : { de: '', en: '' },
+        rendering: false,
+        file: file.name,
+        percent: 0,
+        ...(before?.kind === 'stored' ? { replaces: before.id } : before?.replaces ? { replaces: before.replaces } : {}),
+        ...(before && (before.kind === 'stored' || before.kind === 'new') && (before.alt.de.trim() || before.alt.en.trim()) ? { altCheck: true } : {}),
+      };
+      if (before) {
+        uploads.get(before.key)?.abort();
+        previous.set(key, before.kind === 'uploading' ? previous.get(before.key) : before);
+        images[at] = slot;
+      } else {
+        if (images.length >= MAX_IMAGES) break;
+        images.push(slot);
+      }
+      void runUpload(key);
+    }
+    renderSlots();
+    update();
+  }
+
+  async function retry(key: string): Promise<void> {
+    const at = slotIndex(key);
+    if (at === -1) return;
+    slotMessages.delete(key);
+    images[at] = { ...images[at], kind: 'uploading', percent: 0 };
+    renderSlots();
+    update();
+    await runUpload(key);
+  }
+
+  function settleUpload(key: string, next: FormImage | undefined | 'failed', message?: string): void {
+    uploads.delete(key);
+    const at = slotIndex(key);
+    if (at === -1) return;
+    if (next === 'failed') {
+      images[at] = { ...images[at], kind: 'failed' };
+      if (message) slotMessages.set(key, message);
+    } else if (next === undefined) {
+      images.splice(at, 1);
+    } else {
+      images[at] = next;
+    }
+    renderSlots();
+    update();
+  }
+
+  async function runUpload(key: string): Promise<void> {
+    const source = files.get(key);
+    if (!source || !saved) return;
+    const controller = new AbortController();
+    uploads.set(key, controller);
+    const aborted = () => {
+      // «Hochladen abbrechen»: the slot goes back to what it was (empty or the replaced image).
+      settleUpload(key, previous.get(key));
+      previous.delete(key);
+    };
+    let resized: ResizedImage;
+    try {
+      resized = await resizeImage(source.file, source.type);
+    } catch {
+      settleUpload(key, 'failed', imageText.format);
+      return;
+    }
+    if (controller.signal.aborted) return aborted();
+    const at = slotIndex(key);
+    if (at === -1) return;
+    let grant: Awaited<ReturnType<typeof requestImageUpload>>;
+    try {
+      grant = await requestImageUpload(ctx.token, saved.slug, {
+        contentType: resized.type,
+        bytes: source.file.size,
+        ...(() => {
+          const replaces = replacesFor(readForm(), saved, images[at]);
+          return replaces ? { replaces } : {};
+        })(),
+      });
+    } catch (error) {
+      if (error instanceof Unauthorized) {
+        settleUpload(key, 'failed');
+        sessionExpired();
+        return;
+      }
+      throw error;
+    }
+    if (controller.signal.aborted) return aborted();
+    if (!grant.ok) {
+      settleUpload(key, 'failed', grant.status === 400 || grant.status === 404 ? imageText.refused(grant.code) : undefined);
+      return;
+    }
+    const total = resized.variants.l.size + resized.variants.s.size;
+    let done = 0;
+    for (const target of grant.data.uploads) {
+      const blob = resized.variants[target.variant];
+      if (blob.size > grant.data.maxBytes) {
+        settleUpload(key, 'failed', imageText.size(blob.size));
+        return;
+      }
+      const outcome = await uploadVariant(target.url, target.fields, blob, (loaded) => setUploadProgress(key, ((done + loaded) / total) * 100), controller.signal);
+      if (outcome === 'aborted') return aborted();
+      if (outcome === 'failed') {
+        settleUpload(key, 'failed');
+        return;
+      }
+      done += blob.size;
+    }
+    const now = slotIndex(key);
+    if (now === -1) return;
+    const old = previews.get(key);
+    if (old) URL.revokeObjectURL(old);
+    previews.set(key, URL.createObjectURL(resized.variants.s));
+    previous.delete(key);
+    const slot = images[now];
+    settleUpload(key, {
+      ...slot,
+      kind: 'new',
+      id: grant.data.imageId,
+      ext: grant.data.ext,
+      width: resized.width,
+      height: resized.height,
+      sourceWidth: resized.sourceWidth,
+      percent: 100,
+    });
+    const index = slotIndex(key);
+    live.textContent = imageText.uploaded(index + 1);
+    // Flow 7 step 3: focus on «Bildbeschreibung Deutsch» (unless the operator is typing elsewhere).
+    if (document.activeElement === document.body || slotsBox.contains(document.activeElement)) {
+      (slotsBox.querySelector(`#${fieldId(`images[${index}].alt.de`)}`) as HTMLElement | null)?.focus();
+    }
+  }
+
+  function removeSlot(key: string): void {
+    const at = slotIndex(key);
+    if (at === -1) return;
+    uploads.get(key)?.abort();
+    uploads.delete(key);
+    images.splice(at, 1);
+    slotMessages.delete(key);
+    errors = errors.filter((e) => !e.path.startsWith('images'));
+    renderSlots();
+    renderSummary(false);
+    update();
+    live.textContent = imageText.removed(at + 1);
+    const next = slotsBox.querySelector(`#f-img-${Math.min(at, images.length)}`) as HTMLElement | null;
+    next?.focus();
+  }
+
+  function moveSlot(key: string, delta: -1 | 1): void {
+    const at = slotIndex(key);
+    const to = at + delta;
+    if (at === -1 || to < 0 || to >= images.length) return;
+    images = moveItem(images, at, delta);
+    errors = errors.filter((e) => !e.path.startsWith('images'));
+    renderSlots();
+    renderSummary(false);
+    update();
+    live.textContent = imageText.moved(to);
+    // Focus stays on the moved image: its opposite button, or the same one when it has no opposite (edge).
+    const opposite = slotsBox.querySelector(`#f-img-${to}-${delta === -1 ? 'back' : 'front'}`) as HTMLElement | null;
+    const same = slotsBox.querySelector(`#f-img-${to}-${delta === -1 ? 'front' : 'back'}`) as HTMLElement | null;
+    (opposite ?? same ?? (slotsBox.querySelector(`#f-img-${to}`) as HTMLElement | null))?.focus();
+  }
+
+  fileInput.addEventListener('change', () => {
+    const chosen = fileInput.files ? [...fileInput.files] : [];
+    const target = fileTarget;
+    fileTarget = undefined;
+    void addFiles(chosen, target);
+  });
+
   // --- Errors ---------------------------------------------------------------------------------------------
   const fieldValue = (path: string): string => {
     const node = fields.get(fieldId(path));
@@ -586,11 +1019,12 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
   function markErrors(): void {
     for (const node of fields.values()) node.removeAttribute('aria-invalid');
     for (const span of errSpans.values()) span.textContent = '';
+    for (const node of fields.values()) if (node.classList.contains('slot')) node.classList.remove('invalid');
     priceBox.classList.remove('invalid');
     radioLabels.get('visible')!.classList.remove('invalid');
     for (const e of errors) {
-      const id = fieldId(e.path);
-      const node = fields.get(id);
+      const id = fieldId(e.path === 'images' ? 'images[0]' : e.path);
+      const node = fields.get(id) ?? (e.path === 'images' ? fields.get('f-img-0') : undefined);
       if (node && !node.classList.contains('slot')) node.setAttribute('aria-invalid', 'true');
       if (node?.classList.contains('slot')) node.classList.add('invalid');
       const span = errSpans.get(id);
@@ -603,7 +1037,6 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
         }
       }
     }
-    for (const slot of slots) if (!errors.some((e) => fieldId(e.path) === slot.id)) slot.classList.remove('invalid');
   }
 
   function renderSummary(focus: boolean): void {
@@ -619,7 +1052,7 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
         'ul',
         {},
         ...errors.map((e) => {
-          const id = fieldId(e.path);
+          const id = e.path === 'images' ? 'f-img-0' : fieldId(e.path);
           return el(
             'li',
             {},
@@ -658,8 +1091,8 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
     const now = check.ok ? [] : check.errors.filter((e) => fieldId(e.path) === id);
     const kept = marked.filter((e) => {
       if (now.some((n) => n.path === e.path)) return false;
-      // www-only blockers (PLATZHALTER, rendering) are known to the API only: kept until the value changes.
-      const serverOnly = e.kind === 'product_not_listable' && e.path !== 'price';
+      // Errors only the API knows (www blockers, a taken address) stay until the value changes.
+      const serverOnly = (e.kind === 'product_not_listable' && e.path !== 'price') || e.path === 'slug';
       return serverOnly && fieldValue(e.path) === errorValues.get(e.path);
     });
     errors = [...errors.filter((e) => fieldId(e.path) !== id), ...now, ...kept];
@@ -668,8 +1101,17 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
   }
 
   // --- Actions --------------------------------------------------------------------------------------------
+  function abortUploads(): void {
+    for (const controller of uploads.values()) controller.abort();
+    uploads.clear();
+  }
+
   function discard(): void {
-    setForm(formFromProduct(saved));
+    abortUploads();
+    slotMessages.clear();
+    imagesAlert = '';
+    setForm(baseForm());
+    slugTouched = false;
     errors = [];
     markErrors();
     renderSummary(false);
@@ -680,7 +1122,7 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
   }
 
   function sessionExpired(): void {
-    sessionStorage.setItem(DRAFT_KEY, draftText(slug, version, readForm()));
+    sessionStorage.setItem(DRAFT_KEY, draftText(draftSlug, saved ? version : 0, readForm()));
     state = 'failed';
     setTop(
       'session',
@@ -706,7 +1148,7 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
       el('br'),
       button(productText.conflictReload, 'secondary', () => {
         leaveProducts();
-        void showProductEditor(ctx, slug);
+        void showProductEditor(ctx, saved!.slug);
       }),
     );
   }
@@ -734,6 +1176,18 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
     }
   }
 
+  /** «Diese Adresse hat schon «X».»: the name of the product that has the address (none: a deleted one). */
+  async function slugTakenError(slug: string): Promise<FieldError> {
+    let name: string | undefined;
+    try {
+      const other = await getProduct(ctx.token, slug);
+      if (other.ok) name = other.data.product.name.de;
+    } catch (error) {
+      if (!(error instanceof Unauthorized)) throw error;
+    }
+    return { path: 'slug', kind: 'invalid_product', label: productText.address, message: slugText.taken(name) };
+  }
+
   async function save(): Promise<void> {
     if (primary.getAttribute('aria-disabled') === 'true') return;
     const sent = readForm();
@@ -748,7 +1202,7 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
     renderBar();
     let result: Awaited<ReturnType<typeof updateProduct>>;
     try {
-      result = await updateProduct(ctx.token, slug, version, check.body);
+      result = saved ? await updateProduct(ctx.token, saved.slug, version, check.body) : await createProduct(ctx.token, check.body);
     } catch (error) {
       if (error instanceof Unauthorized) {
         sessionExpired();
@@ -756,13 +1210,36 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
       }
       throw error;
     }
-    if (result.ok) {
+    if (result.ok && !saved) {
+      // Flow 6 step 3: the address of the new product replaces /neu, the editor opens it, focus on h1.
+      const product = result.data.product;
+      sessionStorage.removeItem(DRAFT_KEY);
+      leaveProducts();
+      ctx.replacePath(productPath(product.slug));
+      editorPage(ctx, product, versionFromEtag(result.etag, product.version), EMPTY_LOG, { created: { publishOk: result.data.publish.ok } });
+      return;
+    }
+    if (result.ok && saved) {
       saved = result.data.product;
       version = versionFromEtag(result.etag, saved.version);
       savedAt = new Date();
       sessionStorage.removeItem(DRAFT_KEY);
       // Changes made while saving count as new changes; otherwise show the stored values («39.50», trimmed).
-      if (sameForm(readForm(), sent)) setForm(formFromProduct(saved));
+      if (sameForm(readForm(), sent)) {
+        const kept = new Map(images.map((i) => [i.id, i]));
+        setForm(formFromProduct(saved));
+        // Keep the local previews of images just uploaded (the CDN copy is the same file).
+        images = images.map((i) => {
+          const before = kept.get(i.id);
+          const url = before ? previews.get(before.key) : undefined;
+          if (url && before) {
+            previews.delete(before.key);
+            previews.set(i.key, url);
+          }
+          return i;
+        });
+        renderSlots();
+      }
       state = 'saved';
       renderHead();
       if (!result.data.publish.ok) setTop('stale', staleNotice());
@@ -770,14 +1247,21 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
       void loadLog();
       return;
     }
+    if (result.ok) return;
     const code = result.error?.code ?? result.code;
-    if (result.status === 400 && (code === 'invalid_product' || code === 'product_not_listable') && result.error?.fields?.length) {
+    if (result.status === 400 && code === 'product_exists') {
       state = 'dirty';
-      showErrors(fieldErrors(result.error.fields, code as ProductErrorKind, check.body));
+      showErrors([await slugTakenError(check.body.slug ?? '')]);
+    } else if (result.status === 400 && code === 'catalog_full') {
+      state = 'failed';
+      setTop('failed', notice('error', productText.saveFailedTitle, productText.catalogFull));
+    } else if (result.status === 400 && (code === 'invalid_product' || code === 'product_not_listable' || code === 'invalid_image') && result.error?.fields?.length) {
+      state = 'dirty';
+      showErrors(formFieldErrors(sent, result.error.fields, code as ProductErrorKind, check.body));
     } else if (result.status === 409) {
       blocked = 'conflict';
       setTop('conflict', conflictNotice());
-    } else if (result.status === 404) {
+    } else if (result.status === 404 && saved) {
       blocked = 'gone';
       setTop('gone', goneNotice());
     } else {
@@ -785,7 +1269,7 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
       setTop('failed', notice('error', productText.saveFailedTitle, result.status === 400 ? productText.rejectedText : productText.saveFailedText));
     }
     update();
-    (topSlot.querySelector('.notice') as HTMLElement | null)?.focus();
+    if (errors.length === 0) (topSlot.querySelector('.notice') as HTMLElement | null)?.focus();
   }
 
   // --- Delete ---------------------------------------------------------------------------------------------
@@ -796,7 +1280,9 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
     if (focus) start.focus();
   }
   function showDeleteConfirm(): void {
-    const c = deleteConfirm(saved);
+    if (!saved) return;
+    const product = saved;
+    const c = deleteConfirm(product);
     const question = el('p', { id: 'del-t', tabindex: '-1' }, el('b', {}, c.title), el('br'), el('span', { class: 'small' }, c.text));
     const failure = el('p', { class: 'field-error', role: 'alert' });
     const no = button(productText.deleteNo, 'secondary', () => showDeleteButton(true));
@@ -804,9 +1290,9 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
       yes.setAttribute('disabled', '');
       no.setAttribute('disabled', '');
       void guarded(ctx, async () => {
-        const result = await deleteProduct(ctx.token, slug, version);
+        const result = await deleteProduct(ctx.token, product.slug, version);
         if (result.ok) {
-          const done = deletedNotice(saved.name.de);
+          const done = deletedNotice(product.name.de);
           flash = { kind: 'neutral', title: done.title, text: done.text };
           sessionStorage.removeItem(DRAFT_KEY);
           leaveProducts();
@@ -858,8 +1344,9 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
     );
   }
   async function loadLog(): Promise<void> {
+    if (!saved) return;
     try {
-      renderLog(await productHistory(ctx.token, slug));
+      renderLog(await productHistory(ctx.token, saved.slug));
     } catch (error) {
       if (!(error instanceof Unauthorized)) throw error;
     }
@@ -904,10 +1391,29 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
     },
     dispose() {
       window.removeEventListener('beforeunload', onBeforeUnload);
+      abortUploads();
+      for (const url of previews.values()) URL.revokeObjectURL(url);
+      previews.clear();
     },
   };
 
   // --- Assemble -------------------------------------------------------------------------------------------
+  const addressField = slugInput
+    ? el(
+        'div',
+        { class: 'field' },
+        el('label', { for: 'f-slug' }, productText.address),
+        el('div', { class: 'prefix' }, el('span', {}, productText.addressPrefix), slugInput),
+        errSpan('f-slug'),
+        el('span', { class: 'hint', id: 'f-slug-hint' }, productText.addressNewHint),
+      )
+    : el(
+        'div',
+        { class: 'field' },
+        el('span', { class: 'label' }, productText.address),
+        el('span', { class: 'slug' }, 'digitaluniverse.ch/de/shop/', el('b', {}, saved!.slug), '/'),
+        el('span', { class: 'hint' }, productText.addressHint),
+      );
   const statusCard = el(
     'div',
     { class: 'card stack', 'aria-labelledby': 'h-st' },
@@ -921,25 +1427,26 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
       el('span', { class: 'hint', id: 'f-price-hint' }, productText.priceHint),
       priceChange,
     ),
-    el('fieldset', { 'aria-describedby': 'f-status-hint' }, el('legend', {}, productText.statusLegend), ...productStatuses.map((s) => radioLabels.get(s)!)),
-    el('p', { class: 'small muted', id: 'f-status-hint' }, productText.statusHint),
-    statusChange,
+    isNew
+      ? el('div', { class: 'field' }, el('span', { class: 'label' }, productText.statusLegend), productPill('hidden'), el('p', { class: 'small muted' }, productText.newStatusHint))
+      : el('fieldset', { 'aria-describedby': 'f-status-hint' }, el('legend', {}, productText.statusLegend), ...productStatuses.map((s) => radioLabels.get(s)!)),
+    isNew ? null : el('p', { class: 'small muted', id: 'f-status-hint' }, productText.statusHint),
+    isNew ? null : statusChange,
     el('hr', { class: 'sep' }),
-    el(
-      'div',
-      { class: 'field' },
-      el('span', { class: 'label' }, productText.address),
-      el('span', { class: 'slug' }, 'digitaluniverse.ch/de/shop/', el('b', {}, slug), '/'),
-      el('span', { class: 'hint' }, productText.addressHint),
-    ),
+    addressField,
   );
-  const deleteCard = el('div', { class: 'card stack', 'aria-labelledby': 'h-del' }, el('h2', { id: 'h-del', class: 'h-small' }, productText.sectionDelete), deleteArea);
+  const deleteCard = isNew
+    ? null
+    : el('div', { class: 'card stack', 'aria-labelledby': 'h-del' }, el('h2', { id: 'h-del', class: 'h-small' }, productText.sectionDelete), deleteArea);
   const imagesCard = el(
     'div',
     { class: 'card stack', id: 'f-images', tabindex: '-1', 'aria-labelledby': 'h-img' },
     el('div', {}, el('h2', { id: 'h-img' }, productText.sectionImages), el('p', { class: 'small muted' }, productText.imagesLead)),
-    el('div', { class: 'slots' }, ...slots),
+    isNew ? el('p', { class: 'small' }, productText.imagesAfterCreate) : slotsBox,
+    imagesAlertBox,
     hintsSlot,
+    live,
+    fileInput,
   );
   const pair = (field: TextField) => [
     el('p', { class: 'pair-title' }, { name: productText.name, short: productText.short, description: productText.description }[field]),
@@ -954,20 +1461,34 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
     ...pair('short'),
     ...pair('description'),
   );
-  const logCard = el('div', { class: 'card stack', 'aria-labelledby': 'h-log' }, el('h2', { id: 'h-log' }, productText.sectionLog), logList);
+  const logCard = isNew ? null : el('div', { class: 'card stack', 'aria-labelledby': 'h-log' }, el('h2', { id: 'h-log' }, productText.sectionLog), logList);
 
   // Saved values, or the changes kept over a new login (EXPERIENCE «Sitzung abgelaufen»).
   const rawDraft = sessionStorage.getItem(DRAFT_KEY);
-  const draft = parseProductDraft(rawDraft, slug, version, saved.images.length);
-  if (rawDraft && rawDraft.includes(`"slug":${JSON.stringify(slug)}`)) sessionStorage.removeItem(DRAFT_KEY);
-  setForm(draft ?? formFromProduct(saved));
-  if (draft) setTop('restored', notice('neutral', productText.restored));
+  const draft = parseProductDraft(rawDraft, draftSlug, saved ? version : 0, saved?.images ?? []);
+  if (rawDraft && rawDraft.includes(`"slug":${JSON.stringify(draftSlug)}`)) sessionStorage.removeItem(DRAFT_KEY);
+  setForm(draft ?? baseForm());
+  if (draft) {
+    setTop('restored', notice('neutral', productText.restored));
+    slugTouched = isNew && draft.slug !== slugFromName(draft.name.de);
+  }
 
-  for (const node of [priceInput, ...texts.values(), ...radios.values(), ...renderingBoxes]) {
+  for (const node of [priceInput, ...texts.values(), ...radios.values(), ...(slugInput ? [slugInput] : [])]) {
     node.addEventListener('input', () => update());
     node.addEventListener('change', () => update());
   }
-  for (const [id, node] of fields) node.addEventListener('blur', () => recheck(id));
+  if (slugInput) {
+    slugInput.addEventListener('input', () => {
+      slugTouched = slugInput.value.trim() !== '';
+      update();
+    });
+    texts.get('name.de')!.addEventListener('input', () => {
+      if (slugTouched) return;
+      slugInput.value = slugFromName(value('name.de'));
+      update();
+    });
+  }
+  for (const [id, node] of fields) if (!id.startsWith('f-img-')) node.addEventListener('blur', () => recheck(id));
   priceInput.addEventListener('blur', () => {
     const price = parsePrice(priceInput.value);
     if (price.ok && price.value !== null && priceInput.value !== priceInputText(price.value)) {
@@ -977,8 +1498,14 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
   });
 
   renderHead();
-  showDeleteButton();
+  if (!isNew) showDeleteButton();
   renderLog(history);
+  if (options.created) {
+    savedAt = new Date();
+    state = 'saved';
+    if (!options.created.publishOk) setTop('stale', staleNotice());
+    void loadLog();
+  }
   update();
 
   ctx.show(
@@ -993,4 +1520,7 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct, initialVersion
       saveBar,
     ),
   );
+  // Flow 6: a new product starts in «Name Deutsch»; after creating, focus goes to the heading.
+  if (isNew) texts.get('name.de')!.focus();
+  else if (options.created) h1.focus();
 }

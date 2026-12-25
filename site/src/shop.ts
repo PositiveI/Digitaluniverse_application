@@ -6,7 +6,8 @@
 // Loaded only in the build and in Vitest (Node), never in the browser.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { checkoutSlugs, confirmationSlugs, languages, type Lang } from './i18n';
+import { checkoutSlugs, confirmationSlugs, detailSlugs, languages, type Lang } from './i18n';
+import { detailPath, imageSrcset, shopPath, SMALL_IMAGE_EDGE } from './shop-paths';
 import shopFile from '../../content/shop.json';
 import {
   formatChf,
@@ -24,7 +25,7 @@ import {
 import { fallbackCatalog } from '../../shared/src/seed.ts';
 import { isIsoDate } from '../../shared/src/metrics.ts';
 
-export { isOrderable, MAX_IMAGES, productStatuses, type ProductStatus };
+export { detailPath, imageSrcset, isOrderable, MAX_IMAGES, productStatuses, shopPath, SMALL_IMAGE_EDGE, type ProductStatus };
 
 /** An image of the public catalogue: /data/shop/img/<slug>/<id>-l.<ext> and -s.<ext> (shop bucket, AD-34). */
 export type ProductImage = PublicImage;
@@ -71,6 +72,8 @@ export const shopUi = {
     absenceLabel: 'Hinweis',
     notFound: 'Dieses Teil ist nicht mehr erhältlich.',
     toAllParts: 'Zu allen Teilen →',
+    loadError: 'Dieses Teil lässt sich gerade nicht laden.',
+    noJsDetail: 'Diese Seite braucht JavaScript. Alle Teile siehst du auch im Katalog:',
   },
   en: {
     title: '3D-printed parts',
@@ -94,6 +97,8 @@ export const shopUi = {
     absenceLabel: 'Notice',
     notFound: 'This part is no longer available.',
     toAllParts: 'See all parts →',
+    loadError: 'This part cannot be loaded right now.',
+    noJsDetail: 'This page needs JavaScript. You can also see all parts in the catalogue:',
   },
 } as const satisfies Record<Lang, Record<string, string>>;
 
@@ -112,23 +117,6 @@ export function shopEnabled(): boolean {
   throw new Error(`DU_STAGE="${process.env.DU_STAGE}" is unknown: use prod, test or dev, or leave it unset.`);
 }
 
-/** Path of the catalogue or of a product page: shopPath('de') -> '/de/shop/'. Same slug in both languages. */
-export function shopPath(lang: Lang, slug?: string): string {
-  return slug ? `/${lang}/shop/${slug}/` : `/${lang}/shop/`;
-}
-
-/** Long edge of the small variant `-s` (AD-36: 640 px, the large one 1600 px). */
-export const SMALL_IMAGE_EDGE = 640;
-
-/**
- * srcset of a catalogue image: small variant with its width (long edge 640 px) and the large one; undefined
- * when the image is not larger than the small variant (both variants are then the same size, e.g. seed images).
- */
-export function imageSrcset(image: ProductImage): string | undefined {
-  const scale = SMALL_IMAGE_EDGE / Math.max(image.width, image.height);
-  if (scale >= 1) return undefined;
-  return `${image.srcSmall} ${Math.round(image.width * scale)}w, ${image.src} ${image.width}w`;
-}
 
 /** 3900 -> 'CHF 39.00', 123450 -> "CHF 1'234.50"; null -> '' (no price: the shop shows no amount). */
 export function formatPrice(price: number | null): string {
@@ -258,17 +246,19 @@ export function productPaths(all: readonly Product[] = products) {
   );
 }
 
-export type ShopPageKind = 'checkout' | 'confirmation';
+export type ShopPageKind = 'checkout' | 'confirmation' | 'detail';
 
 /**
- * getStaticPaths of /[lang]/shop/[slug]/: the product pages plus checkout (kasse/checkout) and
- * confirmation (bestaetigung/confirmation) per language (D-10).
+ * getStaticPaths of /[lang]/shop/[slug]/: the product pages plus checkout (kasse/checkout), confirmation
+ * (bestaetigung/confirmation) per language (D-10) and, Story 2.5, the detail route (artikel/item) that shows a
+ * product without a static page from the live catalogue (AD-35, noindex).
  */
 export function shopSlugPaths(all: readonly Product[] = products) {
   if (!shopEnabled()) return [];
   const pages = languages.flatMap((lang) => [
     { params: { lang, slug: checkoutSlugs[lang] }, props: { kind: 'checkout' as ShopPageKind } },
     { params: { lang, slug: confirmationSlugs[lang] }, props: { kind: 'confirmation' as ShopPageKind } },
+    { params: { lang, slug: detailSlugs[lang] }, props: { kind: 'detail' as ShopPageKind } },
   ]);
   return [...productPaths(all), ...pages];
 }

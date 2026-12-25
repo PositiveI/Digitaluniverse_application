@@ -183,17 +183,22 @@ export function initCartLinks(): void {
   });
 }
 
-/** Button «In den Warenkorb» on the product page (only for orderable products). */
+/**
+ * Button «In den Warenkorb» on the product page (only for orderable products). Idempotent per box (data-cart-ready):
+ * Story 2.5, the detail route calls it again once it knows the slug; a box without slug stays free until then.
+ */
 export function initAddToCart(): void {
   const lang = pageLang();
   const t = checkoutUi[lang];
   document.querySelectorAll<HTMLElement>('[data-add-to-cart]').forEach((box) => {
+    if (box.dataset.cartReady !== undefined) return;
     const slug = box.dataset.slug ?? '';
     const button = box.querySelector<HTMLButtonElement>('button[data-add]');
     const status = box.querySelector<HTMLElement>('[data-cart-status]');
     const count = box.querySelector<HTMLElement>('[data-cart-status-text]');
     box.querySelector<HTMLElement>('[data-nojs]')?.setAttribute('hidden', '');
     if (!button || !slug) return;
+    box.dataset.cartReady = '';
     button.hidden = false;
 
     const render = (announce: boolean) => {

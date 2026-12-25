@@ -2,6 +2,8 @@
 // EXPERIENCE «Kasse», «Bestätigung», «Fehlertexte»): cart vs. build data, client checks with the API
 // rules, request body, idempotency key per attempt, interpretation of the API answers, confirmation
 // view from sessionStorage, and container renders of the pages.
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { experimental_AstroContainer as AstroContainer } from 'astro/container';
 import { describe, expect, it } from 'vitest';
 import AddToCart from '../src/components/shop/AddToCart.astro';
@@ -107,6 +109,27 @@ describe('reconcile', () => {
     expect(catalogClientProducts({ products: [], hidden: [] })).toEqual([]);
     // A slug in both lists counts as listed.
     expect(catalogClientProducts({ products: [first], hidden: [first.slug] })).toHaveLength(1);
+  });
+
+  it('Story 2.5 «Bestellbar neu»: a product created after the build is orderable from the live catalogue', () => {
+    const [first] = fixtureCatalog.products;
+    const built = catalogClientProducts(fixtureCatalog);
+    const fresh = { ...first, slug: 'test-halter', status: 'visible' as const, price: 2500, name: { de: 'Test-Halter', en: 'Test holder' } };
+    const live = catalogClientProducts({ products: [...fixtureCatalog.products, fresh], hidden: [] }, built);
+    // Unknown to the build data: before the live catalogue, the line is not shown (and not removed, settled stays false).
+    expect(reconcile(cart(['test-halter', 2]), built).lines).toEqual([]);
+    const { cart: kept, lines } = reconcile(cart(['test-halter', 2]), live);
+    expect(kept).toEqual(cart(['test-halter', 2]));
+    expect(lines[0]).toMatchObject({ slug: 'test-halter', state: 'ok', lineTotal: 5000 });
+    expect(lines[0].product).toMatchObject({ name: { de: 'Test-Halter' }, image: first.images[0].srcSmall });
+    expect(canOrder(lines)).toBe(true);
+  });
+
+  it('Story 2.5: the checkout removes unknown lines only after the live catalogue loaded, never after an error', () => {
+    const source = readFileSync(fileURLToPath(new URL('../src/scripts/checkout.ts', import.meta.url)), 'utf8');
+    const body = source.slice(source.indexOf('void loadLiveCatalog()'));
+    expect(body.indexOf('if (!catalog) return;')).toBeGreaterThan(0);
+    expect(body.indexOf('if (!catalog) return;')).toBeLessThan(body.indexOf('settled = true'));
   });
 });
 

@@ -238,6 +238,22 @@ describe('Story 2.4: shop bucket, products-admin and seed (AD-34, AD-39, AD-40)'
     expect(statements.find((s) => s.Sid === 'ShopImagesList')!.Condition).toEqual({ StringLike: { 's3:prefix': ['data/shop/img/*'] } });
   });
 
+  it('Story 2.5, AD-36: the ShopBucket has exactly one CORS rule, POST only, from the origin of the stage', () => {
+    for (const [template, site] of [[api, 'https://test.digitaluniverse.ch'], [prodApi, 'https://www.digitaluniverse.ch']] as const) {
+      const buckets = Object.values(template.findResources('AWS::S3::Bucket'));
+      expect(buckets).toHaveLength(1);
+      expect(buckets[0].Properties.CorsConfiguration).toEqual({
+        CorsRules: [{ AllowedMethods: ['POST'], AllowedOrigins: [site], AllowedHeaders: ['*'], MaxAge: 3000 }],
+      });
+    }
+  });
+
+  it('Story 2.5: presigned uploads need no new right: s3:PutObject on data/shop/* signs them, s3:GetObject reads their first bytes', () => {
+    const statements = roleStatements(api, 'du-test-products-admin');
+    expect([statements.find((s) => s.Sid === 'ShopObjects')!.Action].flat().sort()).toEqual(['s3:GetObject', 's3:PutObject']);
+    expect(actionsOf(statements).filter((a) => a.startsWith('s3:'))).toEqual(['s3:DeleteObject', 's3:GetObject', 's3:ListBucket', 's3:PutObject']);
+  });
+
   it('AD-39: the seed writes products, log, revision and marker, lists products, puts shop objects; nothing else', () => {
     const statements = roleStatements(api, 'du-test-products-seed');
     const actions = actionsOf(statements);
@@ -313,7 +329,7 @@ describe('admin user pool (AD-21, E04-REQ-24/58)', () => {
 describe('HTTP API', () => {
   it('POST /api/orders public; admin routes after contract.yaml plus the catch-all, each with the JWT authorizer', () => {
     expect([API_RATE_LIMIT, API_BURST_LIMIT]).toEqual([10, 20]);
-    api.resourceCountIs('AWS::ApiGatewayV2::Route', 13);
+    api.resourceCountIs('AWS::ApiGatewayV2::Route', 15);
     const publicRoute = Object.values(api.findResources('AWS::ApiGatewayV2::Route', { Properties: { RouteKey: 'POST /api/orders' } }))[0];
     expect([undefined, 'NONE']).toContain(publicRoute.Properties.AuthorizationType);
     for (const routeKey of [
@@ -330,6 +346,9 @@ describe('HTTP API', () => {
       'GET /api/admin/products/{slug}/history',
       'PUT /api/admin/catalog/order',
       'POST /api/admin/catalog/publish',
+      // Story 2.5, E04-REQ-83 «Hochladen nur mit Login»: create and image upload behind the authorizer as well.
+      'POST /api/admin/products',
+      'POST /api/admin/products/{slug}/images',
     ]) {
       api.hasResourceProperties('AWS::ApiGatewayV2::Route', { RouteKey: routeKey, AuthorizationType: 'JWT', AuthorizerId: Match.anyValue() });
     }

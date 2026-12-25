@@ -3,6 +3,9 @@
 // It holds both languages; a script in the layout shows the one of the path prefix.
 // Without script both are visible, German first.
 // Design (DESIGN.md «Fehlerseite 404»): stage layout, the large «d» in the mono version, a button home.
+// Story 2.5 (E04-REQ-82, AD-35): for /<lang>/shop/<slug>/ of a product listed after the build (no static page) a
+// script sends the browser on to the detail route /<lang>/shop/artikel/?id=<slug> (location.replace); for any
+// other path, an unknown slug or when the catalogue does not load, this page stays (HTTP 404).
 import Base from '../layouts/Base.astro';
 import monoMark from '../assets/du-mark-mono.svg?raw';
 import { pagePath, ui } from '../i18n';
@@ -25,6 +28,11 @@ import { pagePath, ui } from '../i18n';
     </section>
   </div>
 </Base>
+
+<script>
+  import { initNotFoundRedirect } from '../scripts/catalog-live';
+  initNotFoundRedirect();
+</script>
 
 <style>
   .stage {

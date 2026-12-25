@@ -27,6 +27,10 @@ const with_ = (changes: Partial<Record<'guard' | 'lock', Partial<Product>>>): Pr
 // Component scripts (live catalogue, Story 2.4) are rendered even when the section is empty.
 const withoutScripts = (html: string) => html.replace(/<script\b[^>]*><\/script>/g, '');
 const teaserSlugs = (html: string) => [...html.matchAll(/data-product-teaser="([^"]+)"/g)].map((m) => m[1]);
+// Story 2.5: the teaser template for products listed after the build is not a built teaser.
+const withoutTemplate = (html: string) => html.replace(/<template data-product-teaser-template[^>]*>[\s\S]*?<\/template>/g, '');
+/** Story 2.5: the band is in the page but hidden (without JavaScript nothing shows: no heading, no frame). */
+const bandHidden = (html: string) => /<div\b[^>]*data-shop-band-wrap[^>]*\shidden[\s>=]/.test(html);
 
 beforeEach(() => {
   vi.stubEnv('DU_STAGE', '');
@@ -54,7 +58,7 @@ describe('TEASER_SLUGS', () => {
 
 describe('WindsportsShop component', () => {
   const render = async (lang: 'de' | 'en', list: readonly Product[]) =>
-    withoutScripts(await (await AstroContainer.create()).renderToString(WindsportsShop, { props: { lang, products: list, settings } }));
+    withoutTemplate(withoutScripts(await (await AstroContainer.create()).renderToString(WindsportsShop, { props: { lang, products: list, settings } })));
 
   it.each(langs)('T1: both visible: section with label, h2, intro, Swiss pill and two teasers in order (%s)', async (lang) => {
     const html = await render(lang, with_({}));
@@ -119,10 +123,22 @@ describe('WindsportsShop component', () => {
     expect(unknownGuard).toContain('class="teasers single"');
   });
 
-  it('T4 / T5: none left (hidden or without image): no section, no heading, no frame', async () => {
+  it('T4 / T5: none left (hidden or without image): band hidden, no teaser (no section, heading or frame visible)', async () => {
     for (const list of [with_({ guard: { status: 'hidden' }, lock: { status: 'hidden' } }), with_({ guard: { images: [] }, lock: { status: 'hidden' } }), []]) {
-      expect((await render('de', list)).trim()).toBe('');
+      const html = await render('de', list);
+      expect(bandHidden(html)).toBe(true);
+      expect(html).not.toContain('data-product-teaser');
     }
+    expect(bandHidden(await render('de', with_({})))).toBe(false);
+  });
+
+  it('Story 2.5: the band carries the teaser order and an empty teaser template for the live catalogue', async () => {
+    const html = withoutScripts(await (await AstroContainer.create()).renderToString(WindsportsShop, { props: { lang: 'de', products: [], settings } }));
+    expect(html).toContain('data-teaser-slugs="[&quot;windsurf-nose-guard&quot;,&quot;sup-board-lock&quot;]"');
+    expect(html).toContain(`data-teaser-src="${TEASER_SRC}"`);
+    const template = /<template data-product-teaser-template[^>]*>([\s\S]*?)<\/template>/.exec(html)?.[1] ?? '';
+    expect(template).toContain('data-product-teaser');
+    expect(template).not.toMatch(/data-product-teaser="[^"]+"/);
   });
 
   it('E02-REQ-06: prod shows the section too (since Story 2.3 the release gate check:release blocks www, not the stage)', async () => {
@@ -148,10 +164,10 @@ describe('built microsite: shop section', () => {
 
     const expected = TEASER_SLUGS.filter((slug) => teaserProduct(slug));
     if (shopEnabled() && expected.length === 0) {
-      it(`Story 2.4: ${path} has no shop section while no teaser product is listed in the build catalogue`, () => {
+      it(`Story 2.4/2.5: ${path} hides the shop section while no teaser product is listed in the build catalogue`, () => {
         const html = read(path);
-        expect(html).not.toContain('data-shop-band');
-        expect(html).not.toContain('data-product-teaser');
+        expect(bandHidden(html)).toBe(true);
+        expect(withoutTemplate(html)).not.toContain('data-product-teaser');
       });
     } else if (shopEnabled()) {
 

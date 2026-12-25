@@ -297,11 +297,27 @@ describe('components', () => {
   });
 
   describe('ShopCatalog', () => {
+    // Story 2.5: the card template for products added after the build is not a built card.
+    const withoutTemplate = (html: string) => html.replace(/<template data-product-card-template[^>]*>[\s\S]*?<\/template>/, '');
     const render = async (lang: 'de' | 'en', s: ShopSettings = settings) =>
-      (await container()).renderToString(ShopCatalog, {
-        props: { lang, products: testProducts, settings: s },
-        request: new Request(`https://test.digitaluniverse.ch/${lang}/shop/`),
+      withoutTemplate(
+        await (await container()).renderToString(ShopCatalog, {
+          props: { lang, products: testProducts, settings: s },
+          request: new Request(`https://test.digitaluniverse.ch/${lang}/shop/`),
+        }),
+      );
+
+    it('Story 2.5: carries one empty card template (no slug, empty image) for the live catalogue', async () => {
+      const html = await (await container()).renderToString(ShopCatalog, {
+        props: { lang: 'de', products: [hidden], settings },
+        request: new Request('https://test.digitaluniverse.ch/de/shop/'),
       });
+      const template = /<template data-product-card-template[^>]*>([\s\S]*?)<\/template>/.exec(html)?.[1] ?? '';
+      expect(template).toContain('data-product-card');
+      expect(template).toContain('data-live-image');
+      expect(template).not.toMatch(/data-product-card="[^"]+"/);
+      expect(template).not.toContain('test-hidden');
+    });
 
     it('E04-REQ-01/05/06: lists visible and sold-out cards, marks sold out, hides hidden', async () => {
       const html = await render('de');
@@ -316,10 +332,12 @@ describe('components', () => {
     });
 
     it.each(['de', 'en'] as const)('shows a notice when no product is listed (%s)', async (lang) => {
-      const html = await (await container()).renderToString(ShopCatalog, {
-        props: { lang, products: [hidden], settings },
-        request: new Request(`https://test.digitaluniverse.ch/${lang}/shop/`),
-      });
+      const html = withoutTemplate(
+        await (await container()).renderToString(ShopCatalog, {
+          props: { lang, products: [hidden], settings },
+          request: new Request(`https://test.digitaluniverse.ch/${lang}/shop/`),
+        }),
+      );
       expect(html).toContain('data-shop-empty');
       expect(html).toContain(shopUi[lang].empty);
       expect(html).not.toContain('data-product-card');
@@ -328,10 +346,12 @@ describe('components', () => {
     });
 
     it('renders a card for a product without images', async () => {
-      const html = await (await container()).renderToString(ShopCatalog, {
-        props: { lang: 'de', products: [{ ...visible, images: [] }], settings },
-        request: new Request('https://test.digitaluniverse.ch/de/shop/'),
-      });
+      const html = withoutTemplate(
+        await (await container()).renderToString(ShopCatalog, {
+          props: { lang: 'de', products: [{ ...visible, images: [] }], settings },
+          request: new Request('https://test.digitaluniverse.ch/de/shop/'),
+        }),
+      );
       expect(html).toContain('data-product-card="test-visible"');
       expect(html).not.toMatch(/<img\b[^>]*class="[^"]*photo/);
     });

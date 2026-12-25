@@ -1,9 +1,23 @@
 // Story 2.4, AD-35, E04-REQ-66/77, INV-2: the live catalogue of the static shop pages. Pure functions only
 // (the project has no DOM test environment): reading /data/shop/products.json, the live order, the price
 // text and what a product page shows per state. Any error keeps the built state (undefined).
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { CATALOG_PATH } from '../../shared/src/products.ts';
-import { fetchLiveCatalog, liveOrder, pageState, priceText } from '../src/scripts/catalog-live';
+import {
+  detailPath,
+  detailState,
+  fetchLiveCatalog,
+  liveOrder,
+  missingCards,
+  notFoundSlug,
+  notFoundTarget,
+  pageState,
+  priceText,
+  teaserHref,
+  teaserPlan,
+} from '../src/scripts/catalog-live';
 import { fixtureCatalog } from './fixtures';
 
 const json = (body: unknown, ok = true) => async () => ({ ok, json: async () => body });
@@ -60,5 +74,74 @@ describe('overlay rules', () => {
     expect(pageState({ ...p, status: 'visible', price: 3900 })).toEqual({ notFound: false, soldOut: false, orderable: true, delivery: true });
     expect(pageState({ ...p, status: 'sold-out', price: null })).toEqual({ notFound: false, soldOut: true, orderable: false, delivery: false });
     expect(pageState(undefined)).toEqual({ notFound: true, soldOut: false, orderable: false, delivery: false });
+  });
+});
+
+describe('Story 2.5: products without a static page (E04-REQ-82, AD-35)', () => {
+  const [a, b, c] = fixtureCatalog.products;
+  const fresh = { ...a, slug: 'test-halter', order: 15 };
+  const live = { ...fixtureCatalog, products: [a, fresh, b, c] };
+
+  it('detailPath: /de/shop/artikel/?id=<slug>, /en/shop/item/?id=<slug>', () => {
+    expect(detailPath('de', 'test-halter')).toBe('/de/shop/artikel/?id=test-halter');
+    expect(detailPath('en', 'test-halter')).toBe('/en/shop/item/?id=test-halter');
+    expect(teaserHref('de', 'test-halter', 'windsports')).toBe('/de/shop/artikel/?id=test-halter&src=windsports');
+  });
+
+  it('missingCards: listed live without a card, in catalogue order', () => {
+    expect(missingCards(live, [a.slug, b.slug, c.slug]).map((p) => p.slug)).toEqual(['test-halter']);
+    expect(missingCards(live, [a.slug, 'test-halter', b.slug, c.slug])).toEqual([]);
+    expect(liveOrder(live, [a.slug, b.slug, c.slug, 'test-halter'])).toEqual([a.slug, 'test-halter', b.slug, c.slug]);
+  });
+
+  it('teaserPlan: TEASER_SLUGS order, only listed with image, create for those without teaser', () => {
+    const slugs = ['windsurf-nose-guard', 'sup-board-lock'];
+    const nose = fixtureCatalog.products.find((p) => p.slug === 'windsurf-nose-guard')!;
+    const lock = fixtureCatalog.products.find((p) => p.slug === 'sup-board-lock')!;
+    const withBoth = { ...fixtureCatalog, products: [lock, nose] };
+    expect(teaserPlan(withBoth, slugs, ['sup-board-lock']).map((e) => [e.slug, e.create])).toEqual([
+      ['windsurf-nose-guard', true],
+      ['sup-board-lock', false],
+    ]);
+    expect(teaserPlan({ ...fixtureCatalog, products: [lock] }, slugs, ['windsurf-nose-guard', 'sup-board-lock']).map((e) => e.slug)).toEqual(['sup-board-lock']);
+    expect(teaserPlan({ ...fixtureCatalog, products: [] }, slugs, [])).toEqual([]);
+  });
+
+  it('detailState: listed and not built renders; built goes on to the static page; hidden, unknown, no or bad id is gone; catalogue error', () => {
+    const built = [a.slug, b.slug, c.slug];
+    expect(detailState('de', 'test-halter', built, live)).toEqual({ kind: 'show', product: fresh });
+    expect(detailState('de', a.slug, built, 'pending')).toEqual({ kind: 'redirect', to: `/de/shop/${a.slug}/` });
+    expect(detailState('en', a.slug, built, undefined)).toEqual({ kind: 'redirect', to: `/en/shop/${a.slug}/` });
+    expect(detailState('de', 'test-halter', built, 'pending')).toBeUndefined();
+    expect(detailState('de', 'gibt-es-nicht', built, live)).toEqual({ kind: 'gone' });
+    expect(detailState('de', 'test-halter', built, { ...live, products: [a], hidden: ['test-halter'] })).toEqual({ kind: 'gone' });
+    for (const id of [null, '', 'Test_Halter', 'kasse', '../x']) expect(detailState('de', id, built, 'pending')).toEqual({ kind: 'gone' });
+    expect(detailState('de', 'test-halter', built, undefined)).toEqual({ kind: 'error', slug: 'test-halter' });
+  });
+
+  it('notFoundTarget: only /<lang>/shop/<slug>/ of a listed product; reserved, unknown, other paths and no catalogue stay 404', () => {
+    expect(notFoundTarget('/de/shop/test-halter/', live)).toBe('/de/shop/artikel/?id=test-halter');
+    expect(notFoundTarget('/en/shop/test-halter', live)).toBe('/en/shop/item/?id=test-halter');
+    expect(notFoundTarget('/de/shop/gibt-es-nicht/', live)).toBeUndefined();
+    expect(notFoundTarget('/de/shop/test-halter/', undefined)).toBeUndefined();
+    for (const path of ['/de/shop/kasse/', '/de/shop/Test_Halter/', '/fr/shop/test-halter/', '/de/test-halter/', '/de/shop/test-halter/x/', '/de/shop/']) {
+      expect(notFoundSlug(path), path).toBeUndefined();
+    }
+    expect(notFoundSlug('/de/shop/test-halter/')).toBe('test-halter');
+  });
+});
+
+describe('Sicherheit: shop scripts never insert catalogue data as HTML', () => {
+  const dir = fileURLToPath(new URL('../src/scripts/', import.meta.url));
+  const files = readdirSync(dir).filter((f) => f.endsWith('.ts'));
+
+  it('catalog-live, cart and checkout use textContent, setAttribute and createElement / template clones only', () => {
+    expect(files).toEqual(expect.arrayContaining(['catalog-live.ts', 'cart.ts', 'checkout.ts']));
+    for (const file of files) {
+      const text = readFileSync(dir + file, 'utf8');
+      for (const banned of ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'createContextualFragment', 'DOMParser']) {
+        expect(text.includes(banned), `${file}: ${banned}`).toBe(false);
+      }
+    }
   });
 });
