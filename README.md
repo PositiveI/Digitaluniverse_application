@@ -75,6 +75,10 @@ run the command above again, without `--cloudformation-execution-policies`. An e
 if CloudFormation reports `AccessDenied` for an action, add exactly that action to the matching
 statement in `infra/bootstrap/bootstrap-template.yaml` and bootstrap again.
 
+**Re-bootstrap after Story 2.5** (same command, once, before the first deploy of Story 2.5): the shop bucket
+gets a CORS rule for the image upload, which needs `s3:PutBucketCORS` in the statement `S3Buckets` of the
+execution policy. Without the new bootstrap the deploy of `du-<stage>-api` fails with `AccessDenied`.
+
 ### First deployment (once, locally, profile `du`)
 
 1. `npm run build`, then in `infra/`: `npx cdk deploy du-shared du-test-cert --profile du`.
@@ -226,8 +230,15 @@ on the home page links to the shop.
   `/admin/artikel` (see «Admin»); every change is written to a history (`PRODUCTLOG#<slug>`, kept 2 years)
   and publishes the public catalogue `/data/shop/products.json` (shop bucket, output `ShopBucketName` of
   `du-<stage>-api`, CloudFront `/data/shop/*`, `Cache-Control: public, max-age=0, must-revalidate`).
-  Images live in the shop bucket under `data/shop/img/<slug>/<id>-l|s.<ext>`; uploading and replacing
-  images comes with Story 2.5. `content/products/` is only the seed (below).
+  Images live in the shop bucket under `data/shop/img/<slug>/<id>-l|s.<ext>` (`<id>` a ULID, `l` long edge
+  at most 1400 px, `s` at most 640 px). `content/products/` is only the seed (below).
+- **New products and images (Story 2.5):** see «Admin». A product the build does not know yet (created or
+  listed after the last deploy) shows at once: catalogue and teasers clone `<template>` cards and link to the
+  detail route `/de/shop/artikel/?id=<slug>` / `/en/shop/item/?id=<slug>` (`noindex`, one static page per
+  language, filled from the live catalogue). `/de/shop/<slug>/` of such a product hits the 404 page, which
+  forwards to the detail route when the live catalogue lists the slug (`location.replace`, no indexable
+  page). The next deploy builds its own page. The language switch keeps `?id=`; `lang-redirect` translates
+  only the pair `artikel`/`item`, never product slugs. `artikel` and `item` are reserved slugs, as is `neu`.
 - **Seed:** the first deploy of `du-<stage>-api` copies `content/products/*.json` and their images once
   into the table and the bucket (custom resource `ProductsSeed`, marker `SEED/products`); existing
   products are never overwritten, a later deploy changes nothing. A product without price is seeded
@@ -239,7 +250,8 @@ on the home page links to the shop.
   `site/.build/catalog.json` (ignored by git). In the browser, catalogue, product pages and teasers load
   the live catalogue and overlay price, status and texts; a product that is no longer listed disappears
   from catalogue and teasers, its page says «Dieses Teil ist nicht mehr erhältlich.» and cannot be
-  bought. **A newly listed product gets its page only with the next deploy** (re-run the workflow).
+  bought. A newly listed product shows at once through the detail route (above); **its own static page comes
+  with the next deploy** (re-run the workflow).
 - **Status:** `visible` (listed), `sold-out` (listed with «Ausverkauft» / «Sold out»), `hidden`
   (no catalogue entry, no page, no teaser).
 - **Price:** integer in Rappen incl. shipping within Switzerland, VAT as stated in the VAT note of
@@ -257,10 +269,11 @@ on the home page links to the shop.
   the CDK app refuses to synthesize while a release blocker is left (see «Release to www»).
 - **Placeholders:** missing facts (material and dimensions, VAT note) are marked `PLATZHALTER` in the
   seeded texts and in `content/shop.json`; on `www` the admin refuses to list a product with it.
-- **Images:** at most 3 per product, served from the shop bucket (`/data/shop/img/`), never processed by
-  the build. An image with `rendering: true` is a 3D rendering; all seeded images are. BRAND.md
-  «Bildwelt» asks for photos of the real parts in use (upload with Story 2.5); on `www` a product with a
-  rendering cannot be listed.
+- **Images:** at most 3 per product, served from the shop bucket (`/data/shop/img/`, only with the image type the
+  presigned POST fixed and the API checked), never processed by the build. An image with `rendering: true` is a 3D
+  rendering; all seeded images are. BRAND.md «Bildwelt» asks for photos of the real parts in use (upload in
+  the admin, Story 2.5); on `www` a product with a rendering cannot be listed. A listed product needs at
+  least one image and a description in both languages (all stages).
 
 Steps of the operator: (1) enter prices and check the texts in `/admin/artikel` on `test`; (2) check the
 VAT note in `content/shop.json`; (3) re-run the test workflow so newly listed products get their pages,
@@ -337,7 +350,25 @@ orders never count, months in Swiss time, from `launchDate`).
   `PRODUCT*`, `PRODUCTLOG#*` and `CATALOG` items and the shop bucket; `orders-public` only reads `PRODUCT*`.
   Each change publishes the catalogue; if publishing fails the change is saved and the list offers
   «Katalog veröffentlichen». A deleted product cannot be restored (it stays in the history and in
-  existing orders). Creating products and images: Story 2.5.
+  existing orders).
+- **Anlegen (Story 2.5):** «+ Artikel anlegen» opens `/admin/artikel/neu`: names, short texts DE/EN and the
+  address (`/shop/<slug>`, proposed from the German name: lower case, ä→ae, ö→oe, ü→ue, ß→ss, at most 60
+  characters; reserved: the shop's own page slugs, `artikel`, `item`, `neu`). «Als Entwurf speichern»
+  creates the product hidden (`POST /api/admin/products`, 201, order = last + 10, history `create`); the
+  address is fixed from then on, the editor opens `/admin/artikel/<slug>`. Images follow after this first
+  save. An address of an existing product is refused (400 `product_exists`); the address of a deleted
+  product can be used again (its history stays under the same address); at most 50 products (`catalog_full`).
+- **Bilder (Story 2.5):** three slots per product; choose or drop files (JPG, PNG, WebP, at most 10 MB; the
+  browser checks the first bytes), replace, remove, order with «← Nach vorne» / «Nach hinten →», alt texts
+  DE/EN required, «3D-Darstellung» only for saved images. The browser shrinks each photo to `l` (1400 px) and
+  `s` (640 px), WebP 0.82 (JPEG 0.82 without a WebP encoder, PNG only for transparency), asks
+  `POST /api/admin/products/{slug}/images` (`contentType`, `bytes` of the original, `replaces` when 3 images
+  are saved) for two presigned POSTs (5 minutes, 1 byte to 3 MB, fixed key, `Content-Type` and
+  `Cache-Control`) and uploads both straight to the shop bucket (CORS: only `POST` from the stage's own
+  origin); image data never passes Lambda or API Gateway. Saving checks every new image in the bucket
+  (both variants, type by magic bytes, size by the header; otherwise 400 `invalid_image` and the files are
+  deleted); removed or replaced images are deleted after the save. Uploads that no product names are
+  deleted after 24 hours, at the next publish. No editing, no cropping, no videos, no variants.
 - **Configuration:** the deploy writes `/admin/config.json` (region, user pool, client, login domain) to
   the web bucket. Locally (`npm run dev -w site`) there is no such file and the page says «Konfiguration fehlt».
 - **CloudFront:** `/api/admin/*` has its own cache policy (`du-<stage>-admin-api`: `Authorization` in the

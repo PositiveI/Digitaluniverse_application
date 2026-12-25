@@ -214,17 +214,26 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string,
   return node;
 }
 
-const ICON_ALERT = '<circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16.5v.01"></path>';
+/** The alert icon as SVG elements (Story 2.5: shop scripts build every node, no HTML strings). */
+const ICON_ALERT: ReadonlyArray<[string, Record<string, string>]> = [
+  ['circle', { cx: '12', cy: '12', r: '9' }],
+  ['path', { d: 'M12 8v5M12 16.5v.01' }],
+];
 
-function icon(paths: string): SVGSVGElement {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+function icon(shapes: typeof ICON_ALERT): SVGSVGElement {
+  const SVG = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(SVG, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('width', '16');
   svg.setAttribute('height', '16');
   svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('focusable', 'false');
   svg.setAttribute('class', 'icon');
-  svg.innerHTML = paths;
+  for (const [tag, attrs] of shapes) {
+    const shape = document.createElementNS(SVG, tag);
+    for (const [name, value] of Object.entries(attrs)) shape.setAttribute(name, value);
+    svg.appendChild(shape);
+  }
   return svg;
 }
 
@@ -244,7 +253,8 @@ export function initCheckout(): void {
   const t = checkoutUi[lang];
   // Build data first; Story 2.4: replaced by the live catalogue (/data/shop/products.json) when it loads.
   let products = JSON.parse(root.querySelector('[data-checkout-products]')?.textContent ?? '[]') as ClientProduct[];
-  // Lines of unknown products are removed from the stored cart only once the live catalogue answered (or failed).
+  // Lines of unknown products are removed from the stored cart only once the live catalogue answered. Story 2.5:
+  // not when it failed: a product created after the build is unknown to the build data, not deleted.
   let settled = false;
   const q = <T extends Element = HTMLElement>(selector: string) => root.querySelector<T>(selector);
 
@@ -556,7 +566,9 @@ export function initCheckout(): void {
   // Story 2.4 «Kasse aktuell»: prices and status as saved in the admin; sold out → «Ausverkauft, nicht mehr
   // bestellbar.», hidden → «Nicht mehr im Shop.», deleted → removed silently. On error the build data stays.
   void loadLiveCatalog().then((catalog) => {
-    if (catalog) products = catalogClientProducts(catalog, products);
+    if (!catalog) return;
+    // Story 2.5 «Bestellbar neu»: products created after the build come from the live catalogue as well.
+    products = catalogClientProducts(catalog, products);
     settled = true;
     if (!sending) render();
   });

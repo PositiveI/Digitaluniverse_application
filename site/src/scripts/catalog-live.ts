@@ -3,10 +3,18 @@
 // overlay price, status, name, short text and description of the products built into the page. A product
 // that is no longer listed disappears from catalogue and teasers; its product page shows «nicht mehr
 // erhältlich» and blocks «In den Warenkorb». On any error the built state stays (nothing changes).
-// Catalogue texts are set only via textContent and attributes, never as HTML.
+// Story 2.5 (E04-REQ-82, E04-REQ-85/86): images are overlaid as well (main image of cards and teasers, the image
+// list of the product page); a listed product without a static page gets a card or teaser cloned from a
+// <template> with a link to the detail route /de/shop/artikel/?id=<slug> (noindex), which renders it here
+// (initDetailRoute); the 404 page sends /<lang>/shop/<slug>/ of such a product there (initNotFoundRedirect).
+// Catalogue data is set only via textContent, setAttribute and createElement / template clones, never as HTML.
 // Pure functions first (tested in site/test/catalog-live.test.ts), DOM code below; nothing runs on import.
-import { CATALOG_PATH, formatChf, isOrderable, parsePublicCatalog, type PublicCatalog, type PublicProduct } from '../../../shared/src/products.ts';
-import { isLang, type Lang } from '../i18n';
+import { CATALOG_PATH, formatChf, isOrderable, parsePublicCatalog, slugProblem, type PublicCatalog, type PublicImage, type PublicProduct } from '../../../shared/src/products.ts';
+import { isLang, ui, type Lang } from '../i18n';
+import { detailPath, imageSrcset, shopPath } from '../shop-paths';
+import { initAddToCart } from './cart';
+
+export { detailPath };
 
 export const LIVE_TIMEOUT_MS = 5_000;
 
@@ -48,6 +56,70 @@ export function pageState(product: PublicProduct | undefined) {
   return { notFound: false, soldOut: product.status === 'sold-out', orderable: isOrderable(product), delivery: product.status !== 'sold-out' };
 }
 
+/** Story 2.5: listed products of the live catalogue that have no card on the page yet, in catalogue order. */
+export function missingCards(catalog: PublicCatalog, existing: readonly string[]): PublicProduct[] {
+  const have = new Set(existing);
+  return catalog.products.filter((p) => !have.has(p.slug));
+}
+
+/**
+ * Story 2.5: the teasers a band shows, in the order of TEASER_SLUGS (passed as `slugs`): every slug that is listed
+ * live and has an image; `create` when the page has no teaser for it yet (it was not listed at build time).
+ */
+export function teaserPlan(catalog: PublicCatalog, slugs: readonly string[], existing: readonly string[]) {
+  const bySlug = new Map(catalog.products.map((p) => [p.slug, p]));
+  return slugs.flatMap((slug) => {
+    const product = bySlug.get(slug);
+    return product && product.images[0] ? [{ slug, product, create: !existing.includes(slug) }] : [];
+  });
+}
+
+/** Link of a teaser made in the browser: the detail route plus the src of the band (E02-REQ-17). */
+export function teaserHref(lang: Lang, slug: string, src: string | undefined): string {
+  return detailPath(lang, slug) + (src ? `&src=${encodeURIComponent(src)}` : '');
+}
+
+export type DetailState =
+  | { readonly kind: 'gone' }
+  | { readonly kind: 'redirect'; readonly to: string }
+  | { readonly kind: 'error'; readonly slug: string }
+  | { readonly kind: 'show'; readonly product: PublicProduct };
+
+/**
+ * Story 2.5: what the detail route /<lang>/shop/artikel/?id=<slug> does. No or an invalid id: «nicht mehr
+ * erhältlich»; a slug with a static page: on to it (also when the catalogue fails, the static page has the built
+ * state); catalogue not loadable: «lässt sich gerade nicht laden»; listed: render it; hidden or unknown: gone.
+ * `catalog` is undefined when it could not be loaded; pass 'pending' before it is asked.
+ */
+export function detailState(lang: Lang, id: string | null, built: readonly string[], catalog: PublicCatalog | undefined | 'pending'): DetailState | undefined {
+  if (!id || slugProblem(id) !== undefined) return { kind: 'gone' };
+  if (built.includes(id)) return { kind: 'redirect', to: shopPath(lang, id) };
+  if (catalog === 'pending') return undefined;
+  if (!catalog) return { kind: 'error', slug: id };
+  const product = catalog.products.find((p) => p.slug === id);
+  return product ? { kind: 'show', product } : { kind: 'gone' };
+}
+
+/**
+ * Story 2.5, E04-REQ-82: the target of the 404 page for /<lang>/shop/<slug>/ of a listed product without a static
+ * page (the URL then shows ?id=). Only that path form, a valid slug that is not reserved, and listed live; else
+ * undefined (the page «nicht gefunden» stays).
+ */
+export function notFoundTarget(pathname: string, catalog: PublicCatalog | undefined): string | undefined {
+  const slug = notFoundSlug(pathname);
+  if (!slug || !catalog) return undefined;
+  const match = /^\/(de|en)\//.exec(pathname)!;
+  return catalog.products.some((p) => p.slug === slug) ? detailPath(match[1] as Lang, slug) : undefined;
+}
+
+/** The product slug of a shop path /<lang>/shop/<slug>/ (valid, not reserved), else undefined. */
+export function notFoundSlug(pathname: string): string | undefined {
+  const match = /^\/(de|en)\/shop\/([^/]+)\/?$/.exec(pathname);
+  if (!match) return undefined;
+  const slug = match[2];
+  return slugProblem(slug) === undefined ? slug : undefined;
+}
+
 // --- DOM ---------------------------------------------------------------------------------------
 
 function setText(root: ParentNode, selector: string, text: string): void {
@@ -62,13 +134,36 @@ function show(root: ParentNode, selector: string, visible: boolean): void {
   });
 }
 
-/** Name, short text and price of a card or teaser, and the «Ausverkauft» label. */
-function applyCommon(root: HTMLElement, product: PublicProduct, lang: Lang): void {
+function setAttr(node: Element, name: string, value: string | undefined): void {
+  if (value === undefined) node.removeAttribute(name);
+  else if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+}
+
+/**
+ * Main image of a card or teaser (Story 2.5, E04-REQ-85/86): the first live image with its size and the alt text
+ * of the page language; teasers pass alt '' (the name is in the link) and the small variant.
+ */
+function setMainImage(root: ParentNode, image: PublicImage | undefined, options: { alt: string | undefined; small: boolean }): void {
+  const img = root.querySelector<HTMLImageElement>('img[data-live-image]');
+  if (!img || !image) return;
+  setAttr(img, 'src', options.small ? image.srcSmall : image.src);
+  setAttr(img, 'srcset', options.small ? undefined : imageSrcset(image));
+  setAttr(img, 'width', String(image.width));
+  setAttr(img, 'height', String(image.height));
+  setAttr(img, 'alt', options.alt ?? '');
+}
+
+/** Name, short text, price, «Ausverkauft» and main image of a card or teaser (built or cloned from a template). */
+function applyCommon(root: HTMLElement, product: PublicProduct, lang: Lang, image: 'card' | 'teaser' | 'none' = 'none'): void {
   setText(root, '[data-live-name]', product.name[lang]);
   setText(root, '[data-live-short]', product.short[lang]);
   setText(root, '[data-price-amount]', priceText(product.price));
   show(root, '[data-sold-out]', product.status === 'sold-out');
   root.dataset.productStatus = product.status;
+  if (image !== 'none') {
+    const first = product.images[0];
+    setMainImage(root, first, { alt: image === 'teaser' ? '' : first?.alt[lang], small: image === 'teaser' });
+  }
 }
 
 /** Paragraphs of the description, each as text. */
@@ -82,6 +177,38 @@ function setDescription(root: ParentNode, paragraphs: readonly string[]): void {
       const p = document.createElement('p');
       p.textContent = text;
       return p;
+    }),
+  );
+}
+
+/** The image list of the product page (Story 2.5): rebuilt when ids, order, size or alt texts differ. */
+function setImages(root: ParentNode, images: readonly PublicImage[], lang: Lang): void {
+  const box = root.querySelector<HTMLElement>('[data-live-images]');
+  if (!box) return;
+  const current = [...box.querySelectorAll('img')];
+  const same =
+    current.length === images.length &&
+    images.every((image, i) => {
+      const img = current[i];
+      const src = i === 0 ? image.src : image.srcSmall;
+      return img.getAttribute('src') === src && img.getAttribute('alt') === image.alt[lang] && img.getAttribute('width') === String(image.width);
+    });
+  if (same) return;
+  box.replaceChildren(
+    ...images.map((image, i) => {
+      const img = document.createElement('img');
+      img.className = i === 0 ? 'photo first' : 'photo';
+      if (i === 0) img.setAttribute('data-live-image', '');
+      img.setAttribute('src', i === 0 ? image.src : image.srcSmall);
+      const srcset = imageSrcset(image);
+      if (srcset) img.setAttribute('srcset', srcset);
+      img.setAttribute('sizes', i === 0 ? '(min-width: 900px) 45vw, 90vw' : '(min-width: 900px) 22vw, 45vw');
+      img.setAttribute('width', String(image.width));
+      img.setAttribute('height', String(image.height));
+      img.setAttribute('alt', image.alt[lang]);
+      img.setAttribute('loading', i === 0 ? 'eager' : 'lazy');
+      img.setAttribute('decoding', 'async');
+      return img;
     }),
   );
 }
@@ -101,46 +228,144 @@ export function applyProductPage(root: HTMLElement, product: PublicProduct | und
   }
   applyCommon(root, product, lang);
   setDescription(root, product.description[lang]);
+  setImages(root, product.images, lang);
 }
 
-export function applyCatalog(list: HTMLElement, catalog: PublicCatalog, lang: Lang): void {
+/** A clone of the first element of a <template>; undefined without template. */
+function cloneTemplate(template: HTMLTemplateElement | null): HTMLElement | undefined {
+  const first = template?.content.firstElementChild;
+  return first ? (first.cloneNode(true) as HTMLElement) : undefined;
+}
+
+export function applyCatalog(list: HTMLElement, catalog: PublicCatalog, lang: Lang, template: HTMLTemplateElement | null = document.querySelector('template[data-product-card-template]')): void {
   const cards = [...list.querySelectorAll<HTMLElement>('[data-product-card]')];
   const bySlug = new Map(catalog.products.map((p) => [p.slug, p]));
   for (const card of cards) {
     const product = bySlug.get(card.dataset.productCard ?? '');
-    if (product) applyCommon(card, product, lang);
+    if (product) applyCommon(card, product, lang, 'card');
     else card.remove();
   }
-  const order = liveOrder(catalog, cards.map((c) => c.dataset.productCard ?? ''));
+  const live = cards.filter((c) => c.isConnected);
+  // Story 2.5: a card for every listed product without one (no static page): link to the detail route.
+  for (const product of missingCards(catalog, live.map((c) => c.dataset.productCard ?? ''))) {
+    const card = cloneTemplate(template);
+    if (!card) break;
+    card.setAttribute('href', detailPath(lang, product.slug));
+    card.dataset.productCard = product.slug;
+    applyCommon(card, product, lang, 'card');
+    live.push(card);
+  }
+  const order = liveOrder(catalog, live.map((c) => c.dataset.productCard ?? ''));
   const empty = list.querySelector<HTMLElement>('[data-shop-empty]');
   for (const slug of order) {
-    const card = cards.find((c) => c.dataset.productCard === slug);
+    const card = live.find((c) => c.dataset.productCard === slug);
     if (card) list.insertBefore(card, empty);
   }
   if (empty) empty.hidden = order.length > 0;
 }
 
+function readJson<T>(text: string | null | undefined, fallback: T): T {
+  try {
+    return text ? (JSON.parse(text) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export function applyTeasers(catalog: PublicCatalog, lang: Lang, root: ParentNode = document): void {
   const bySlug = new Map(catalog.products.map((p) => [p.slug, p]));
-  root.querySelectorAll<HTMLElement>('[data-product-teaser]').forEach((teaser) => {
-    const product = bySlug.get(teaser.dataset.productTeaser ?? '');
-    if (product) {
-      applyCommon(teaser, product, lang);
-      teaser.classList.toggle('sold', product.status === 'sold-out');
-    } else {
-      (teaser.closest('li') ?? teaser).remove();
-    }
-  });
-  // A band without teasers goes away entirely (heading and frame too, EXPERIENCE T4).
   root.querySelectorAll<HTMLElement>('[data-shop-band]').forEach((band) => {
-    if (!band.querySelector('[data-product-teaser]')) (band.closest<HTMLElement>('[data-shop-band-wrap]') ?? band).remove();
-    else band.querySelector('.teasers')?.classList.toggle('single', band.querySelectorAll('[data-product-teaser]').length === 1);
+    const wrap = band.closest<HTMLElement>('[data-shop-band-wrap]') ?? band;
+    const listEl = band.querySelector<HTMLElement>('.teasers');
+    const slugs = readJson<string[]>(band.dataset.teaserSlugs, []);
+    const items = new Map<string, HTMLElement>();
+    band.querySelectorAll<HTMLElement>('[data-product-teaser]').forEach((teaser) => {
+      const slug = teaser.dataset.productTeaser ?? '';
+      const item = teaser.closest('li') ?? teaser;
+      if (bySlug.get(slug)?.images[0] && (slugs.length === 0 || slugs.includes(slug))) items.set(slug, item);
+      else item.remove();
+    });
+    const order = slugs.length > 0 ? slugs : [...items.keys()];
+    const plan = teaserPlan(catalog, order, [...items.keys()]);
+    const template = band.querySelector<HTMLTemplateElement>('template[data-product-teaser-template]');
+    for (const entry of plan) {
+      let item = items.get(entry.slug);
+      if (!item) {
+        // Story 2.5: listed after the build (no static page): teaser from the template, link to the detail route.
+        const clone = cloneTemplate(template);
+        const teaser = clone?.matches('[data-product-teaser]') ? clone : clone?.querySelector<HTMLElement>('[data-product-teaser]');
+        if (!clone || !teaser) continue;
+        teaser.setAttribute('href', teaserHref(lang, entry.slug, band.dataset.teaserSrc));
+        teaser.dataset.productTeaser = entry.slug;
+        item = clone;
+        items.set(entry.slug, item);
+      }
+      const teaser = item.matches('[data-product-teaser]') ? item : item.querySelector<HTMLElement>('[data-product-teaser]')!;
+      applyCommon(teaser, entry.product, lang, 'teaser');
+      teaser.classList.toggle('sold', entry.product.status === 'sold-out');
+      listEl?.appendChild(item);
+    }
+    // A band without teasers is hidden entirely (heading and frame too, EXPERIENCE T4).
+    wrap.hidden = plan.length === 0;
+    listEl?.classList.toggle('single', plan.length === 1);
   });
 }
 
 function pageLang(): Lang {
   const lang = document.documentElement.lang;
   return isLang(lang) ? lang : 'de';
+}
+
+/**
+ * Story 2.5: the detail route. Reads ?id=, goes on to a static page when there is one, else renders the product
+ * from the live catalogue into the empty product page (texts, images, price, status, delivery promise, cart),
+ * sets the title and the language links (?id=) or shows «nicht mehr erhältlich» / «lässt sich gerade nicht laden».
+ */
+export function initDetailRoute(page: HTMLElement): void {
+  const lang = pageLang();
+  const id = new URLSearchParams(window.location.search).get('id');
+  const built = readJson<string[]>(page.querySelector('[data-built-slugs]')?.textContent, []);
+  const render = (state: DetailState) => {
+    if (state.kind === 'redirect') {
+      window.location.replace(state.to);
+      return;
+    }
+    show(page, '[data-load-error]', state.kind === 'error');
+    if (state.kind !== 'show') {
+      show(page, '[data-not-found]', state.kind === 'gone');
+      show(page, '[data-detail-body]', false);
+      return;
+    }
+    const product = state.product;
+    // INV-8: the language switch leads to the same product on the detail route of the other language.
+    document.querySelectorAll<HTMLAnchorElement>('a[data-lang-switch]').forEach((link) => {
+      const to = link.dataset.langSwitch;
+      if (isLang(to) && to !== lang) link.setAttribute('href', detailPath(to, product.slug));
+    });
+    document.title = `${product.name[lang]} – ${ui[lang].siteName}`;
+    page.dataset.productPage = product.slug;
+    page.querySelectorAll<HTMLElement>('[data-add-to-cart]').forEach((box) => {
+      box.dataset.slug = product.slug;
+    });
+    applyProductPage(page, product, lang);
+    show(page, '[data-detail-body]', true);
+    initAddToCart();
+  };
+  const first = detailState(lang, id, built, 'pending');
+  if (first) {
+    render(first);
+    return;
+  }
+  void loadLiveCatalog().then((catalog) => render(detailState(lang, id, built, catalog)!));
+}
+
+/** Story 2.5: on the 404 page, /<lang>/shop/<slug>/ of a listed product without static page → detail route. */
+export function initNotFoundRedirect(): void {
+  if (!notFoundSlug(window.location.pathname)) return;
+  void loadLiveCatalog().then((catalog) => {
+    const target = notFoundTarget(window.location.pathname, catalog);
+    if (target) window.location.replace(target);
+  });
 }
 
 let started = false;
@@ -150,8 +375,12 @@ export function initCatalogLive(): void {
   if (started) return;
   started = true;
   const page = document.querySelector<HTMLElement>('[data-product-page]');
+  if (page?.dataset.detail !== undefined) {
+    initDetailRoute(page!);
+    return;
+  }
   const list = document.querySelector<HTMLElement>('[data-product-list]');
-  const teasers = document.querySelector('[data-product-teaser]');
+  const teasers = document.querySelector('[data-shop-band], [data-product-teaser]');
   if (!page && !list && !teasers) return;
   void loadLiveCatalog().then((catalog) => {
     if (!catalog) return;

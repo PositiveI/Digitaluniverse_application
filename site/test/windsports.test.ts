@@ -286,9 +286,11 @@ describe('built microsite', () => {
       const rest = withoutShop(html);
       expect(rest).not.toMatch(/href="\/(de|en)\/shop/);
       expect(rest).not.toContain('data-product-teaser');
-      // Story 2.4: the section needs at least one teaser product listed in the build catalogue.
+      // Story 2.4/2.5: with the shop enabled the section is in the page, hidden while no teaser product is
+      // listed in the build catalogue (the live catalogue may show it later).
       const teasers = TEASER_SLUGS.some((slug) => teaserProduct(slug));
-      expect(html.includes('data-shop-band')).toBe(shopEnabled() && teasers);
+      expect(html.includes('data-shop-band')).toBe(shopEnabled());
+      if (shopEnabled()) expect(/<div\b[^>]*data-shop-band-wrap[^>]*\shidden[\s>=]/.test(html)).toBe(!teasers);
       if (!shopEnabled()) expect(html).not.toMatch(/href="[^"]*\/shop\//);
     });
 

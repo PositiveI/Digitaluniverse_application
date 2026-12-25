@@ -71,7 +71,7 @@ describe('checkProductInput', () => {
     ['an empty English name', { name: { de: 'Name', en: ' ' } }, ['name.en']],
     ['a name over 80', { name: { de: 'x'.repeat(81), en: 'y' } }, ['name.de']],
     ['a short text over 200', { short: { de: 'x', en: 'y'.repeat(201) } }, ['short.en']],
-    ['no description', { description: { de: [], en: ['x'] } }, ['description.de']],
+    ['an empty paragraph', { description: { de: [' '], en: ['x'] } }, ['description.de']],
     ['nine paragraphs', { description: { de: Array(9).fill('x'), en: ['x'] } }, ['description.de']],
     ['an unknown status', { status: 'sichtbar' }, ['status']],
     ['an order below 0', { order: -1 }, ['order']],
@@ -79,16 +79,44 @@ describe('checkProductInput', () => {
     expect(checkProductInput({ ...form(), ...patch }, stored())).toEqual({ ok: false, code: 'invalid_product', fields });
   });
 
-  it('images: only the rendering flag may change in Story 2.4', () => {
+  it('images (Story 2.5): known ids keep their file data, take alt and rendering from the form', () => {
     const images = form().images;
     const flipped = checkProductInput({ ...form(), images: [{ ...images[0], rendering: false }, { ...images[1], rendering: true }] }, stored());
     expect(flipped.ok && flipped.value.images.map((i) => i.rendering)).toEqual([undefined, true]);
+    const swapped = checkProductInput({ ...form(), images: [{ ...images[1], width: 9999, ext: 'png', alt: { de: ' Neu ', en: 'New' } }, images[0]] }, stored());
+    expect(swapped.ok && swapped.value.images[0]).toEqual({ ...stored().images[1], alt: { de: 'Neu', en: 'New' } });
+    expect(swapped.ok && [swapped.newImageIds, swapped.removedImages]).toEqual([[], []]);
     const fail = { ok: false, code: 'invalid_product', fields: ['images'] };
-    expect(checkProductInput({ ...form(), images: [images[1], images[0]] }, stored())).toEqual(fail);
-    expect(checkProductInput({ ...form(), images: [{ ...images[0], id: '01JZZZZZZZZZZZZZZZZZZZZZZZ' }, images[1]] }, stored())).toEqual(fail);
-    expect(checkProductInput({ ...form(), images: [{ ...images[0], alt: { de: 'Neu', en: 'Image' } }, images[1]] }, stored())).toEqual(fail);
     expect(checkProductInput({ ...form(), images: [...images, images[0], images[1]] }, stored())).toEqual(fail);
-    expect(checkProductInput({ ...form(), images: [] }, stored())).toEqual(fail);
+    expect(checkProductInput({ ...form(), images: [images[0], images[0]] }, stored())).toEqual(fail);
+    expect(checkProductInput({ ...form(), images: [{ ...images[0], alt: { de: 'Bild', en: '' } }] }, stored())).toEqual({
+      ok: false,
+      code: 'invalid_product',
+      fields: ['images[0].alt.en'],
+    });
+  });
+
+  it('images (Story 2.5): an unknown valid id is a new image without rendering; removed images are reported', () => {
+    const fresh = { id: '01JNEWS0000000000000000000', ext: 'webp', width: 1400, height: 933, alt: { de: 'Neu', en: 'New' }, rendering: true };
+    const result = checkProductInput({ ...form(), images: [fresh, form().images[1]] }, stored());
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.images[0]).toEqual({ id: fresh.id, ext: 'webp', width: 1400, height: 933, alt: { de: 'Neu', en: 'New' } });
+      expect(result.newImageIds).toEqual([fresh.id]);
+      expect(result.removedImages).toEqual([stored().images[0]]);
+    }
+    const empty = checkProductInput({ ...form(), status: 'hidden', images: [], description: { de: [], en: [] } }, stored());
+    expect(empty.ok && empty.removedImages.length).toBe(2);
+    expect(checkProductInput({ ...form(), images: [{ ...fresh, id: 'nope' }] }, stored())).toEqual({ ok: false, code: 'invalid_product', fields: ['images[0].id'] });
+  });
+
+  it('slug (Story 2.5): fixed for a stored product, form and reservation for a new one', () => {
+    expect(checkProductInput({ ...form(), slug: 'anders' }, stored())).toEqual({ ok: false, code: 'invalid_product', fields: ['slug'] });
+    expect(checkProductInput({ ...form(), slug: 'sup-board-lock' }, stored()).ok).toBe(true);
+    for (const slug of ['kasse', 'artikel', 'item', 'neu', 'Test_Halter', '', 'a'.repeat(61)]) {
+      expect(checkProductInput({ ...form(), slug }).ok).toBe(false);
+    }
+    expect(checkProductInput({ ...form(), slug: 'a'.repeat(60) }).ok).toBe(true);
   });
 
   it('without a stored product, checks the image shape', () => {
@@ -106,7 +134,7 @@ describe('checkProductInput', () => {
     ['an unknown key', { ...form(), prize: 1 }],
     ['an unknown language', { ...form(), name: { de: 'a', en: 'b', fr: 'c' } }],
     ['an unknown image key', { ...form(), images: [{ ...form().images[0], title: 'x' }] }],
-    ['another slug', { ...form(), slug: 'other' }],
+    ['a slug that is not text', { ...form(), slug: 5 }],
   ])('invalid_request for %s', (_case, body) => {
     expect(checkProductInput(body, stored())).toEqual({ ok: false, code: 'invalid_request', fields: [] });
   });
@@ -114,6 +142,13 @@ describe('checkProductInput', () => {
 
 describe('listingBlockers (AD-38, Story 2.4)', () => {
   const marked = stored({ description: { de: ['PLATZHALTER: Masse'], en: ['Size'] } });
+
+  it('listed needs an image and a description in both languages; hidden does not (Story 2.5, E04-REQ-90)', () => {
+    expect(listingBlockers(stored({ images: [] }), { wwwRules: false })).toEqual(['images']);
+    expect(listingBlockers(stored({ status: 'sold-out', images: [] }), { wwwRules: false })).toEqual(['images']);
+    expect(listingBlockers(stored({ description: { de: [], en: ['x'] } }), { wwwRules: false })).toEqual(['description.de']);
+    expect(listingBlockers(stored({ status: 'hidden', images: [], description: { de: [], en: [] } }), { wwwRules: true })).toEqual([]);
+  });
 
   it('visible needs a price; sold-out and hidden do not', () => {
     expect(listingBlockers(stored({ price: null }), { wwwRules: false })).toEqual(['price']);

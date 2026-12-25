@@ -2,9 +2,12 @@
 // Shop section «Teile fürs Brett» / «Parts for your board» of the microsite Windsports (E02-REQ-13,
 // E02-REQ-16, E02-REQ-06; EXPERIENCE.md «Shop-Teaser», DESIGN.md «shop-band»): label like the shop's
 // pill, h2, the operator's intro in first person, the pill «Lieferung nur Schweiz» and the teasers of
-// TEASER_SLUGS in this order, each link with ?src=windsports (E02-REQ-17). Rendered only when the shop
-// is enabled (on every stage since Story 2.3; check:release blocks www) and at least one teaser is left (teaserProduct: listed and
-// with image); otherwise nothing at all, no heading and no frame (T4). One teaser stands alone (T3).
+// TEASER_SLUGS in this order, each link with ?src=windsports (E02-REQ-17). Rendered when the shop is enabled
+// (on every stage since Story 2.3; check:release blocks www). Story 2.5: the band is always in the page; without
+// a teaser built (teaserProduct: listed and with image) it is hidden, so without JavaScript nothing shows, no
+// heading and no frame (T4). The live catalogue (scripts/catalog-live.ts) fills teasers of products listed after
+// the build from <template data-product-teaser-template> in the order of data-teaser-slugs and shows or hides
+// the band. One teaser stands alone (T3).
 import ProductTeaser from './shop/ProductTeaser.astro';
 import SwissOnly from './shop/SwissOnly.astro';
 import { products as allProducts, shopEnabled, shopSettings, shopUi, teaserProduct, type Product, type ShopSettings } from '../shop';
@@ -20,13 +23,14 @@ interface Props {
 
 const { lang, products = allProducts, settings = shopSettings } = Astro.props;
 const t = windsportsText[lang];
-const slugs = shopEnabled() ? TEASER_SLUGS.filter((slug) => teaserProduct(slug, products)) : [];
+const enabled = shopEnabled();
+const slugs = enabled ? TEASER_SLUGS.filter((slug) => teaserProduct(slug, products)) : [];
 ---
 
 {
-  slugs.length > 0 && (
-    <div class="wrap shop-wrap" data-shop-band-wrap>
-      <section class="shop-band" aria-labelledby="shop-heading" data-shop-band>
+  enabled && (
+    <div class="wrap shop-wrap" data-shop-band-wrap hidden={slugs.length === 0}>
+      <section class="shop-band" aria-labelledby="shop-heading" data-shop-band data-teaser-slugs={JSON.stringify(TEASER_SLUGS)} data-teaser-src={TEASER_SRC}>
         <span class="label">{shopUi[lang].pill}</span>
         <h2 id="shop-heading">{t.shopHeading}</h2>
         <p class="lead">{t.shopIntro}</p>
@@ -40,12 +44,26 @@ const slugs = shopEnabled() ? TEASER_SLUGS.filter((slug) => teaserProduct(slug, 
             </li>
           ))}
         </ul>
+        <template data-product-teaser-template>
+          <li>
+            <ProductTeaser lang={lang} template settings={settings} />
+          </li>
+        </template>
       </section>
     </div>
   )
 }
 
+<script>
+  // Story 2.5, E04-REQ-82/85: teasers of products listed after the build, live images, band shown or hidden.
+  import { initCatalogLive } from '../scripts/catalog-live';
+  initCatalogLive();
+</script>
+
 <style>
+  .shop-wrap[hidden] {
+    display: none;
+  }
   .shop-wrap {
     padding-top: var(--section-gap);
   }

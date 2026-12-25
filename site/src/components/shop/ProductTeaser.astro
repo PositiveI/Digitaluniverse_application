@@ -6,13 +6,18 @@
 // product page in the same language; with `src` the link carries ?src=<value> for the access-log
 // evaluation (E02-REQ-17, AD-31). Renders nothing for an unknown or hidden product, a product without
 // image (teaserProduct, E04-REQ-06, EXPERIENCE T3/T5). Story 2.4: the live catalogue updates or removes it
-// (scripts/catalog-live.ts); the image comes from the shop bucket.
+// (scripts/catalog-live.ts); the image comes from the shop bucket. Story 2.5: with `template` it renders the empty
+// model of <template data-product-teaser-template> (no slug needed); the live catalogue fills a clone for a teaser
+// product that was not listed at build time (link to the detail route plus src).
 import Price from './Price.astro';
 import { products as allProducts, shopEnabled, shopPath, shopSettings, shopUi, teaserProduct, type Product, type ShopSettings } from '../../shop';
 import type { Lang } from '../../i18n';
 
 interface Props {
-  slug: string;
+  /** Not used with `template`. */
+  slug?: string;
+  /** Story 2.5: empty teaser for the template element. */
+  template?: boolean;
   lang: Lang;
   /** Value of the query parameter src on the link (e.g. 'windsports'); none without it. */
   src?: string;
@@ -21,8 +26,8 @@ interface Props {
   settings?: ShopSettings;
 }
 
-const { slug, lang, src, products = allProducts, settings = shopSettings } = Astro.props;
-const product = shopEnabled() ? teaserProduct(slug, products) : undefined;
+const { slug = '', lang, src, template = false, products = allProducts, settings = shopSettings } = Astro.props;
+const product = shopEnabled() && !template ? teaserProduct(slug, products) : undefined;
 const image = product?.images[0];
 const t = shopUi[lang];
 const href = product ? shopPath(lang, product.slug) + (src ? `?src=${encodeURIComponent(src)}` : '') : '';
@@ -32,10 +37,28 @@ const status = t.viewProduct.replace(/\s*→\s*$/, '');
 ---
 
 {
+  template && (
+    <a class="teaser" data-product-teaser="" data-product-status="">
+      <img class="photo" data-live-image alt="" loading="lazy" decoding="async" />
+      <span class="body">
+        <span class="label">{t.productLabel}</span>
+        <span class="sold-out label" data-sold-out hidden>{t.soldOut}</span>
+        <span class="name" data-live-name />
+        <span class="short" data-live-short />
+        <Price price={null} lang={lang} vatNote={settings.vatNote[lang]} />
+        <span class="status" data-teaser-status>
+          {status} <span aria-hidden="true">→</span>
+        </span>
+      </span>
+    </a>
+  )
+}
+{
   product && image && (
     <a class:list={['teaser', { sold: soldOut }]} href={href} data-product-teaser={product.slug} data-product-status={product.status}>
       <img
         class="photo"
+        data-live-image
         src={image.srcSmall}
         alt=""
         width={image.width}

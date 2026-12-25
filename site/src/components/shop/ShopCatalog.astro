@@ -34,10 +34,15 @@ const listed = listedProducts(products);
     {listed.map((product) => <ProductCard product={product} lang={lang} vatNote={settings.vatNote[lang]} />)}
     <p class="empty" data-shop-empty hidden={listed.length > 0}>{t.empty}</p>
   </section>
+  {/* Story 2.5: model of a card for a live product without a static page (filled by catalog-live.ts). */}
+  <template data-product-card-template>
+    <ProductCard lang={lang} vatNote={settings.vatNote[lang]} />
+  </template>
 </Base>
 
 <script>
-  // Story 2.4, E04-REQ-66: live prices, status, texts and order from /data/shop/products.json.
+  // Story 2.4, E04-REQ-66: live prices, status, texts and order from /data/shop/products.json; Story 2.5: images
+  // and cards of products without a static page (E04-REQ-82, E04-REQ-85/86).
   import { initCatalogLive } from '../../scripts/catalog-live';
   initCatalogLive();
 </script>
