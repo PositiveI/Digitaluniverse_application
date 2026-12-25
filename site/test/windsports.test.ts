@@ -9,8 +9,8 @@ import { describe, expect, it } from 'vitest';
 import FeatureCard from '../src/components/FeatureCard.astro';
 import WindsportsFeatures from '../src/components/WindsportsFeatures.astro';
 import { pagePath, type Lang } from '../src/i18n';
-import { features, splitFeatures, storeUrl, windsportsPath, windsportsText, type Feature } from '../src/windsports';
-import { shopEnabled } from '../src/shop';
+import { features, splitFeatures, storeUrl, TEASER_SLUGS, windsportsPath, windsportsText, type Feature } from '../src/windsports';
+import { shopEnabled, teaserProduct } from '../src/shop';
 
 const langs = ['de', 'en'] as const;
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
@@ -286,7 +286,9 @@ describe('built microsite', () => {
       const rest = withoutShop(html);
       expect(rest).not.toMatch(/href="\/(de|en)\/shop/);
       expect(rest).not.toContain('data-product-teaser');
-      expect(html.includes('data-shop-band')).toBe(shopEnabled());
+      // Story 2.4: the section needs at least one teaser product listed in the build catalogue.
+      const teasers = TEASER_SLUGS.some((slug) => teaserProduct(slug));
+      expect(html.includes('data-shop-band')).toBe(shopEnabled() && teasers);
       if (!shopEnabled()) expect(html).not.toMatch(/href="[^"]*\/shop\//);
     });
 

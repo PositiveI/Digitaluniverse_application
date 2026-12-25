@@ -1,6 +1,8 @@
 // E04 Story 2.2/2.3: du-<stage>-api (AD-16, AD-17, AD-18, AD-21, E04-REQ-24/25/34/37/58/61): table, Lambdas
 // orders-public and orders-admin with least privilege, HTTP API with throttling and JWT authorizer, admin
 // user pool, CloudFront /api/admin/* and /api/* plus admin/config.json in du-<stage>-web, SES identity in du-shared.
+// Story 2.4 (AD-34, AD-37, AD-39, AD-40): shop bucket, products-admin, products-seed with the custom resource
+// ProductsSeed, orders-public reading products, CloudFront /data/shop/* before /data/*.
 import { App, Stack } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -8,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { loadApiData, writeApiDataModule } from '../lib/api-data.ts';
+import { loadApiData, loadSeedData, writeDataModule } from '../lib/api-data.ts';
 import { API_BURST_LIMIT, API_RATE_LIMIT } from '../lib/api-stage.ts';
 import { buildDuApp } from '../lib/du-app.ts';
 
@@ -104,10 +106,14 @@ describe('orders-public Lambda', () => {
     api.hasResourceProperties('AWS::Logs::LogGroup', { LogGroupName: '/aws/lambda/du-test-orders-public', RetentionInDays: 30 });
   });
 
-  it('AD-17: may only get, put and update items with IDEMP#, COUNTER# and ORDER# keys, and send from the domain', () => {
+  it('AD-17: may only get, put and update items with IDEMP#, COUNTER# and ORDER# keys, read products, and send from the domain', () => {
     const statements = roleStatements(api, 'du-test-orders-public');
     const actions = actionsOf(statements);
-    expect(actions).toEqual(['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'ses:SendEmail'].sort());
+    expect(actions).toEqual(['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:GetItem', 'dynamodb:BatchGetItem', 'ses:SendEmail'].sort());
+    // AD-37, Story 2.4: products only read, in an own statement, only PRODUCT (never PRODUCTLOG# or CATALOG).
+    const products = statements.find((s) => s.Sid === 'ProductsReadOnly')!;
+    expect([products.Action].flat().sort()).toEqual(['dynamodb:BatchGetItem', 'dynamodb:GetItem']);
+    expect(products.Condition).toEqual({ 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PRODUCT'] } });
     for (const forbidden of ['dynamodb:Query', 'dynamodb:Scan', 'dynamodb:DeleteItem', 'dynamodb:BatchWriteItem', 'dynamodb:*', 'ses:*']) {
       expect(actions).not.toContain(forbidden);
     }
@@ -119,15 +125,16 @@ describe('orders-public Lambda', () => {
     expect(JSON.stringify(ses.Resource)).toContain(':identity/digitaluniverse.ch');
   });
 
-  it('bundles the catalogue, the mail templates and the QR from content/', () => {
+  it('bundles the mail templates and the QR from content/, no catalogue any more (AD-37)', () => {
     const data = loadApiData();
-    expect(data.catalog.map((p) => p.slug).sort()).toEqual(['action-cam-hardcase', 'ebike-chain-butler', 'sup-board-lock', 'windsurf-nose-guard']);
+    expect(Object.keys(data).sort()).toEqual(['templates', 'twintQrPngBase64']);
     expect(Object.keys(data.templates).sort()).toEqual(
       ['cancelled', 'ordered', 'paid', 'production', 'shipped'].flatMap((n) => [`${n}.de`, `${n}.en`]).concat('operator-new-order.de').sort(),
     );
     expect(Buffer.from(data.twintQrPngBase64, 'base64').subarray(1, 4).toString()).toBe('PNG');
-    const file = writeApiDataModule(data, mkdtempSync(join(tmpdir(), 'du-api-data-')));
+    const file = writeDataModule('__DU_API_DATA__', data, mkdtempSync(join(tmpdir(), 'du-api-data-')));
     expect(readFileSync(file, 'utf8')).toMatch(/^export const __DU_API_DATA__ = "/m);
+    expect(() => writeDataModule('process', data)).toThrow();
   });
 
   it('loadApiData refuses a missing QR image', () => {
@@ -168,6 +175,97 @@ describe('orders-admin Lambda (Story 2.3)', () => {
   it('AD-17: orders-public still has no Query, Scan or DeleteItem', () => {
     const actions = actionsOf(roleStatements(api, 'du-test-orders-public'));
     for (const forbidden of ['dynamodb:Query', 'dynamodb:Scan', 'dynamodb:DeleteItem']) expect(actions).not.toContain(forbidden);
+  });
+});
+
+describe('Story 2.4: shop bucket, products-admin and seed (AD-34, AD-39, AD-40)', () => {
+  it('E04-REQ-62: du-<stage>-api holds ShopBucket, products-admin, products-seed and the custom resource ProductsSeed', () => {
+    for (const [template, stage] of [[api, 'test'], [prodApi, 'prod']] as const) {
+      template.hasResource('AWS::S3::Bucket', {
+        DeletionPolicy: 'Retain',
+        Properties: Match.objectLike({
+          PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true },
+          BucketEncryption: { ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } }] },
+          VersioningConfiguration: { Status: 'Enabled' },
+          OwnershipControls: { Rules: [{ ObjectOwnership: 'BucketOwnerEnforced' }] },
+          LifecycleConfiguration: { Rules: [Match.objectLike({ NoncurrentVersionExpiration: { NoncurrentDays: 30 }, Status: 'Enabled' })] },
+        }),
+      });
+      template.hasResourceProperties('AWS::Lambda::Function', {
+        FunctionName: `du-${stage}-products-admin`,
+        Runtime: 'nodejs26.x',
+        Architectures: ['arm64'],
+        MemorySize: 256,
+        Timeout: 10,
+        Environment: { Variables: { TABLE_NAME: Match.anyValue(), BUCKET_NAME: Match.anyValue(), WWW_RULES: String(stage === 'prod') } },
+      });
+      template.hasResourceProperties('AWS::Lambda::Function', { FunctionName: `du-${stage}-products-seed`, Timeout: 60, Architectures: ['arm64'] });
+      template.hasResourceProperties('AWS::Lambda::Function', { FunctionName: `du-${stage}-orders-public`, Environment: { Variables: Match.objectLike({ WWW_RULES: String(stage === 'prod') }) } });
+      for (const name of ['products-admin', 'products-seed', 'products-seed-provider']) {
+        template.hasResourceProperties('AWS::Logs::LogGroup', { LogGroupName: `/aws/lambda/du-${stage}-${name}`, RetentionInDays: 30 });
+      }
+      template.hasResourceProperties('Custom::ProductsSeed', { seedVersion: 1, ServiceToken: Match.anyValue() });
+    }
+  });
+
+  it('the bucket policy lets only CloudFront distributions of this account read data/shop/*, over TLS', () => {
+    const policy = Object.values(api.findResources('AWS::S3::BucketPolicy'))[0].Properties.PolicyDocument.Statement as Array<Record<string, unknown>>;
+    const read = policy.find((s) => s.Sid === 'CloudFrontReadShop')!;
+    expect(read).toMatchObject({
+      Effect: 'Allow',
+      Action: 's3:GetObject',
+      Principal: { Service: 'cloudfront.amazonaws.com' },
+      Condition: { StringEquals: { 'AWS:SourceAccount': '386691060292' }, ArnLike: { 'AWS:SourceArn': 'arn:aws:cloudfront::386691060292:distribution/*' } },
+    });
+    expect(JSON.stringify(read.Resource)).toContain('/data/shop/*');
+    expect(policy.some((s) => s.Effect === 'Deny' && JSON.stringify(s.Condition).includes('aws:SecureTransport'))).toBe(true);
+  });
+
+  it('AD-39: products-admin has the product keys and the shop prefix only; no Scan, no ORDER#, no BatchWrite', () => {
+    const statements = roleStatements(api, 'du-test-products-admin');
+    const actions = actionsOf(statements);
+    expect(actions).toEqual(
+      ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:ConditionCheckItem', 'dynamodb:Query', 's3:PutObject', 's3:GetObject', 's3:DeleteObject', 's3:ListBucket'].sort(),
+    );
+    for (const forbidden of ['dynamodb:Scan', 'dynamodb:BatchWriteItem', 'dynamodb:*', 's3:*', 'ses:SendEmail']) expect(actions).not.toContain(forbidden);
+    expect(statements.find((s) => s.Sid === 'ProductsTable')!.Condition).toEqual({
+      'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PRODUCT', 'PRODUCTLOG#*', 'CATALOG'] },
+    });
+    expect(JSON.stringify(statements)).not.toContain('ORDER#');
+    expect(JSON.stringify(statements)).not.toContain('/index/');
+    expect(JSON.stringify(statements.find((s) => s.Sid === 'ShopObjects')!.Resource)).toContain('/data/shop/*');
+    expect(JSON.stringify(statements.find((s) => s.Sid === 'ShopImagesDelete')!.Resource)).toContain('/data/shop/img/*');
+    expect(statements.find((s) => s.Sid === 'ShopImagesList')!.Condition).toEqual({ StringLike: { 's3:prefix': ['data/shop/img/*'] } });
+  });
+
+  it('AD-39: the seed writes products, log, revision and marker, lists products, puts shop objects; nothing else', () => {
+    const statements = roleStatements(api, 'du-test-products-seed');
+    const actions = actionsOf(statements);
+    expect(actions).toEqual(['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:Query', 's3:PutObject'].sort());
+    expect(statements.find((s) => s.Sid === 'SeedTable')!.Condition).toEqual({
+      'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PRODUCT', 'PRODUCTLOG#*', 'CATALOG', 'SEED'] },
+    });
+    expect(statements.find((s) => s.Sid === 'SeedListProducts')!.Condition).toEqual({ 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PRODUCT'] } });
+  });
+
+  it('orders-admin keeps its rights (no products, no bucket)', () => {
+    const actions = actionsOf(roleStatements(api, 'du-test-orders-admin'));
+    expect(actions).toEqual(['dynamodb:GetItem', 'dynamodb:Query', 'dynamodb:UpdateItem', 'ses:SendEmail'].sort());
+  });
+
+  it('AD-40: the seed bundle is the four products, hidden, with their PNG images', () => {
+    for (const wwwRules of [false, true]) {
+      const seed = loadSeedData({ wwwRules });
+      expect(seed.seedVersion).toBe(1);
+      expect(seed.products.map((p) => [p.slug, p.status]).sort()).toEqual([
+        ['action-cam-hardcase', 'hidden'],
+        ['ebike-chain-butler', 'hidden'],
+        ['sup-board-lock', 'hidden'],
+        ['windsurf-nose-guard', 'hidden'],
+      ]);
+      expect(seed.images.length).toBeGreaterThanOrEqual(4);
+      expect(Buffer.from(seed.images[0].base64, 'base64').subarray(1, 4).toString()).toBe('PNG');
+    }
   });
 });
 
@@ -215,7 +313,7 @@ describe('admin user pool (AD-21, E04-REQ-24/58)', () => {
 describe('HTTP API', () => {
   it('POST /api/orders public; admin routes after contract.yaml plus the catch-all, each with the JWT authorizer', () => {
     expect([API_RATE_LIMIT, API_BURST_LIMIT]).toEqual([10, 20]);
-    api.resourceCountIs('AWS::ApiGatewayV2::Route', 6);
+    api.resourceCountIs('AWS::ApiGatewayV2::Route', 13);
     const publicRoute = Object.values(api.findResources('AWS::ApiGatewayV2::Route', { Properties: { RouteKey: 'POST /api/orders' } }))[0];
     expect([undefined, 'NONE']).toContain(publicRoute.Properties.AuthorizationType);
     for (const routeKey of [
@@ -224,6 +322,14 @@ describe('HTTP API', () => {
       'POST /api/admin/orders/{orderNumber}/status',
       'POST /api/admin/orders/{orderNumber}/mail',
       'ANY /api/admin/{proxy+}',
+      // Story 2.4, E04-REQ-79: every product route behind the authorizer (401 from API Gateway without JWT).
+      'GET /api/admin/products',
+      'GET /api/admin/products/{slug}',
+      'PUT /api/admin/products/{slug}',
+      'DELETE /api/admin/products/{slug}',
+      'GET /api/admin/products/{slug}/history',
+      'PUT /api/admin/catalog/order',
+      'POST /api/admin/catalog/publish',
     ]) {
       api.hasResourceProperties('AWS::ApiGatewayV2::Route', { RouteKey: routeKey, AuthorizationType: 'JWT', AuthorizerId: Match.anyValue() });
     }
@@ -327,6 +433,24 @@ describe('CloudFront /api/* (du-<stage>-web)', () => {
       expect(config.authDomain).toMatch(/^https:\/\/<<marker:0xbaba:\d>>\.auth\.eu-central-1\.amazoncognito\.com$/);
     }
     expect(stacks.prodApi.stack.stackName).toBe('du-prod-api');
+  });
+});
+
+describe('CloudFront /data/shop/* (Story 2.4, AD-34)', () => {
+  it('E04-REQ-66: routes /data/shop/* to the shop bucket of the stage with OAC, before /data/*, without the language function', () => {
+    for (const [template, stage, other] of [[web, 'test', 'prod'], [prodWeb, 'prod', 'test']] as const) {
+      const distribution = Object.values(template.findResources('AWS::CloudFront::Distribution'))[0].Properties.DistributionConfig;
+      const patterns = distribution.CacheBehaviors.map((b: { PathPattern: string }) => b.PathPattern);
+      expect(patterns.indexOf('/data/shop/*')).toBeGreaterThanOrEqual(0);
+      expect(patterns.indexOf('/data/shop/*')).toBeLessThan(patterns.indexOf('/data/*'));
+      const shop = distribution.CacheBehaviors.find((b: { PathPattern: string }) => b.PathPattern === '/data/shop/*');
+      expect(shop).toMatchObject({ ViewerProtocolPolicy: 'redirect-to-https', CachePolicyId: '658327ea-f89d-4fab-a63d-7e88639e58f6' });
+      expect(shop.FunctionAssociations).toBeUndefined();
+      const origin = distribution.Origins.find((o: { Id: string }) => o.Id === shop.TargetOriginId);
+      expect(origin.OriginAccessControlId).toBeDefined();
+      expect(JSON.stringify(origin.DomainName)).toContain(`du-${stage}-api`);
+      expect(JSON.stringify(origin.DomainName)).not.toContain(`du-${other}-api`);
+    }
   });
 });
 

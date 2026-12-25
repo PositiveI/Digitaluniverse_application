@@ -3,7 +3,17 @@
 import type { OrderStatus } from '../../../../shared/src/order-status.ts';
 import type { AdminOrder } from '../../admin';
 
-export type ApiResult<T> = { ok: true; status: number; data: T } | { ok: false; status: number; code?: string };
+/** Error body {error:{code,message,fields?,product?}} of the admin APIs. */
+export interface ApiError {
+  readonly code?: string;
+  readonly message?: string;
+  readonly fields?: string[];
+  readonly product?: unknown;
+}
+
+export type ApiResult<T> =
+  | { ok: true; status: number; data: T; etag?: string }
+  | { ok: false; status: number; code?: string; error?: ApiError };
 
 export class Unauthorized extends Error {
   constructor() {
@@ -11,7 +21,19 @@ export class Unauthorized extends Error {
   }
 }
 
-async function call<T>(token: string, method: string, path: string, body?: unknown): Promise<ApiResult<T>> {
+export interface RequestOptions {
+  readonly body?: unknown;
+  /** Extra headers, e.g. If-Match (Artikel, Story 2.4). */
+  readonly headers?: Record<string, string>;
+  /** Gives up after this many milliseconds (status 0, like a network error). */
+  readonly timeoutMs?: number;
+}
+
+/** One call of the admin API; status 0 = network error or timeout; 401 throws Unauthorized. */
+export async function request<T>(token: string, method: string, path: string, options: RequestOptions = {}): Promise<ApiResult<T>> {
+  const { body, headers = {}, timeoutMs } = options;
+  const controller = timeoutMs ? new AbortController() : undefined;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
   let response: Response;
   try {
     response = await fetch(path, {
@@ -19,18 +41,32 @@ async function call<T>(token: string, method: string, path: string, body?: unkno
       headers: {
         authorization: `Bearer ${token}`,
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...headers,
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       cache: 'no-store',
+      ...(controller ? { signal: controller.signal } : {}),
     });
   } catch {
+    if (timer) clearTimeout(timer);
     return { ok: false, status: 0 };
   }
   // E04-REQ-25: no or expired token → the caller sends the operator to the login and back.
-  if (response.status === 401) throw new Unauthorized();
-  const data = (await response.json().catch(() => undefined)) as (T & { error?: { code?: string } }) | undefined;
-  if (!response.ok || data === undefined) return { ok: false, status: response.status, code: data?.error?.code };
-  return { ok: true, status: response.status, data };
+  if (response.status === 401) {
+    if (timer) clearTimeout(timer);
+    throw new Unauthorized();
+  }
+  const data = (await response.json().catch(() => undefined)) as (T & { error?: ApiError }) | undefined;
+  if (timer) clearTimeout(timer);
+  if (!response.ok || data === undefined) {
+    return { ok: false, status: response.status, code: data?.error?.code, ...(data?.error ? { error: data.error } : {}) };
+  }
+  const etag = response.headers.get('etag');
+  return { ok: true, status: response.status, data, ...(etag ? { etag } : {}) };
+}
+
+function call<T>(token: string, method: string, path: string, body?: unknown): Promise<ApiResult<T>> {
+  return request<T>(token, method, path, body === undefined ? {} : { body });
 }
 
 const orderUrl = (orderNumber: string) => `/api/admin/orders/${encodeURIComponent(orderNumber)}`;

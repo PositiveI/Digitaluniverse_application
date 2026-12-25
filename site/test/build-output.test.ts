@@ -20,6 +20,24 @@ import { checkoutPath, confirmationPath, termsPath, TWINT_QR_PATH } from '../src
 
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
 
+/**
+ * Story 2.4, E04-REQ-66: true when a module script of the page, or a chunk it imports (transitively),
+ * reads the live catalogue /data/shop/products.json.
+ */
+function loadsLiveCatalog(html: string): boolean {
+  const queue = [...html.matchAll(/<script type="module" src="\/_astro\/([^"]+\.js)"/g)].map((m) => m[1]);
+  const seen = new Set<string>();
+  while (queue.length > 0) {
+    const file = queue.shift()!;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const code = readFileSync(join(dist, '_astro', file), 'utf8');
+    if (code.includes('/data/shop/products.json')) return true;
+    for (const m of code.matchAll(/(?:from|import)\s*\(?\s*"\.\/([^"]+\.js)"/g)) queue.push(m[1]);
+  }
+  return false;
+}
+
 function htmlFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = join(dir, entry.name);
@@ -130,7 +148,11 @@ describe('build output', () => {
         }
       };
 
-      it(`E04-REQ-01/39/43/46: ${shopPath(lang)} lists the 4 products in its language`, () => {
+      // Story 2.4: the pills and notes of the live catalogue are always in the page; the build state only
+      // decides which ones are hidden.
+      const shown = (fragment: string, attr: string) => new RegExp(`<[a-z]+\\b[^>]*${attr}(?![^>]*hidden)[^>]*>`).test(fragment);
+
+      it(`E04-REQ-01/39/43/46, Story 2.4: ${shopPath(lang)} lists the products of the build catalogue in its language`, () => {
         const html = main(read(shopPath(lang)));
         const cards = [...html.matchAll(/<a\b([^>]*data-product-card="([^"]+)"[^>]*)>([\s\S]*?)<\/a>/g)];
         expect(cards.map((c) => c[2])).toEqual(listedProducts().map((p) => p.slug));
@@ -139,10 +161,14 @@ describe('build output', () => {
           expect(card[1]).toContain(`href="${shopPath(lang, product.slug)}"`);
           expect(card[3]).toContain(product.name[lang]);
           expect(card[3]).toContain(product.short[lang]);
-          expect(card[3]).toMatch(/<img\b[^>]*src="\/_astro\/[^"]+"[^>]*alt="[^"]+"/);
+          expect(card[3]).toMatch(/<img\b[^>]*src="\/data\/shop\/img\/[^"]+"[^>]*alt="[^"]+"/);
           expectPrice(card[3], product.price, product.slug);
-          expect(card[3].includes(t.soldOut)).toBe(product.status === 'sold-out');
+          expect(shown(card[3], 'data-sold-out')).toBe(product.status === 'sold-out');
         });
+        // Story 2.4: the empty note is there for the live catalogue, shown only without a listed product.
+        expect(shown(html, 'data-shop-empty')).toBe(listedProducts().length === 0);
+        // E04-REQ-66: the page really loads the live catalogue overlay (built even when the shop is empty).
+        expect(loadsLiveCatalog(read(shopPath(lang)))).toBe(true);
         expect(html.match(/class="grad"/g)).toHaveLength(1);
         expect(html.includes('data-shop-absence')).toBe(shopSettings.absence[lang].trim() !== '');
       });
@@ -150,19 +176,23 @@ describe('build output', () => {
       for (const product of listedProducts()) {
         it(`E04-REQ-02/03/04/39/43/46, INV-2: ${shopPath(lang, product.slug)} has its content and required notes`, () => {
           const html = main(read(shopPath(lang, product.slug)));
+          expect(loadsLiveCatalog(read(shopPath(lang, product.slug)))).toBe(true);
           expect(html).toContain(`<h1`);
           expect(html).toContain(product.name[lang]);
           for (const paragraph of product.description[lang]) expect(html).toContain(paragraph);
-          expect(html.match(/<img\b[^>]*src="\/_astro\/[^"]+"/g)).toHaveLength(product.images.length);
-          // Photos are delivered optimised (webp), never as the PNG/JPEG original.
-          for (const m of html.matchAll(/<img\b[^>]*src="(\/_astro\/[^"]+)"/g)) expect(m[1]).toMatch(/\.(webp|avif|svg)$/);
+          // Story 2.4: photos come from the shop bucket (/data/shop/img/), large image plus small one in srcset.
+          expect(html.match(/<img\b[^>]*src="\/data\/shop\/img\/[^"]+"/g)).toHaveLength(product.images.length);
+          // The first photo loads the large variant, the others the small one (src), the large one via srcset.
+          product.images.forEach((image, i) => expect(html).toContain(`src="${i === 0 ? image.src : image.srcSmall}"`));
           expectPrice(html, product.price, product.slug);
-          // Story 2.2: no delivery promise on a sold-out part; the cart button only on an orderable one.
-          expect(html.includes(t.delivery)).toBe(product.status !== 'sold-out');
-          expect(html.includes('data-add-to-cart')).toBe(product.status === 'visible' && product.price !== null);
+          // Story 2.2/2.4, INV-2: no delivery promise on a sold-out part; the cart button only on an orderable one.
+          expect(html).toContain(t.delivery);
+          expect(shown(html, 'data-delivery-promise')).toBe(product.status !== 'sold-out');
+          expect(shown(html, 'data-buy-action')).toBe(product.status === 'visible' && product.price !== null);
           expect(html).toMatch(new RegExp(`data-swiss-only[\\s\\S]*fill="#DA291C"[\\s\\S]*${t.swissOnly}`));
           expect(html).toContain(`href="${shopPath(lang)}"`);
-          expect(html.includes(t.soldOut)).toBe(product.status === 'sold-out');
+          expect(shown(html, 'data-sold-out')).toBe(product.status === 'sold-out');
+          expect(shown(html, 'data-not-found')).toBe(false);
           expect(html.includes('data-shop-absence')).toBe(shopSettings.absence[lang].trim() !== '');
         });
       }
@@ -326,11 +356,26 @@ describe('build output', () => {
     }
   });
 
+  it('Story 2.4, E04-REQ-66: every page with a catalogue, product page or teaser loads the live catalogue overlay', () => {
+    const shopPagesBuilt = files.filter((file) => /data-product-(list|page|teaser)=?/.test(readFileSync(file, 'utf8')));
+    expect(shopPagesBuilt.length).toBeGreaterThan(0);
+    for (const file of shopPagesBuilt) expect(loadsLiveCatalog(readFileSync(file, 'utf8')), urlPath(file)).toBe(true);
+  });
+
+  it('Story 2.4, AD-38: no script bundle contains the release marker (the gate would block www for good)', () => {
+    const bundles = readdirSync(join(dist, '_astro')).filter((name) => /\.m?js$/.test(name));
+    expect(bundles.length).toBeGreaterThan(0);
+    const marker = Array.from('RETLAHZTALP').reverse().join('');
+    for (const name of bundles) expect(readFileSync(join(dist, '_astro', name), 'utf8'), name).not.toContain(marker);
+  });
+
   it('every internal link and resource exists in the build', () => {
     for (const file of files) {
       const html = readFileSync(file, 'utf8');
       for (const m of html.matchAll(/\s(?:href|src)="(\/[^"]*)"/g)) {
         const target = m[1].split(/[?#]/)[0];
+        // Story 2.4: product photos live in the shop bucket (CloudFront /data/shop/*), not in the build.
+        if (target.startsWith('/data/shop/')) continue;
         const onDisk = join(dist, ...target.split('/').filter(Boolean), target.endsWith('/') ? 'index.html' : '');
         expect(existsSync(onDisk), `${urlPath(file)} -> ${m[1]}`).toBe(true);
       }

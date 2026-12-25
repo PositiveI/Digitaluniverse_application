@@ -32,7 +32,7 @@ export const CONFIRMATION_KEY = 'du-order-confirmation';
 /** What the browser needs of a product (build data, never trusted by the API). */
 export interface ClientProduct extends CatalogEntry {
   readonly status: ProductStatus;
-  /** Thumbnail from the build (/_astro/…), if the product has an image. */
+  /** Small image of the product (/data/shop/img/<slug>/<id>-s.<ext>), if it has one. */
   readonly image?: string;
 }
 
@@ -296,4 +296,36 @@ export function clientProducts(
     name: { de: p.name.de, en: p.name.en },
     ...(images[p.slug] ? { image: images[p.slug] } : {}),
   }));
+}
+
+/**
+ * Product data of the checkout from a public catalogue (Story 2.4): the listed products with their small
+ * image, plus each hidden slug as a hidden entry (a cart line shows «Nicht mehr im Shop.»; the catalogue
+ * has no name for it, so name and thumbnail come from `known` (the build data of the page) when it has
+ * the product, the slug only as last fallback). A product in neither list was deleted: its line drops out.
+ */
+export function catalogClientProducts(
+  catalog: {
+    readonly products: readonly (CatalogEntry & { readonly images: readonly { readonly srcSmall: string }[] })[];
+    readonly hidden: readonly string[];
+  },
+  known: readonly ClientProduct[] = [],
+): ClientProduct[] {
+  const listed = clientProducts(
+    catalog.products,
+    Object.fromEntries(catalog.products.filter((p) => p.images[0]).map((p) => [p.slug, p.images[0].srcSmall])),
+  );
+  const hidden = catalog.hidden
+    .filter((slug) => !catalog.products.some((p) => p.slug === slug))
+    .map((slug): ClientProduct => {
+      const built = known.find((p) => p.slug === slug);
+      return {
+        slug,
+        status: 'hidden',
+        price: null,
+        name: built ? { de: built.name.de, en: built.name.en } : { de: slug, en: slug },
+        ...(built?.image ? { image: built.image } : {}),
+      };
+    });
+  return [...listed, ...hidden];
 }

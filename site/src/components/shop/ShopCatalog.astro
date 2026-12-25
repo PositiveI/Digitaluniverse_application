@@ -30,11 +30,17 @@ const listed = listedProducts(products);
   <div class="wrap absence-wrap">
     <AbsenceNote lang={lang} settings={settings} />
   </div>
-  <section class="products wrap" aria-label={t.productsLabel}>
+  <section class="products wrap" aria-label={t.productsLabel} data-product-list>
     {listed.map((product) => <ProductCard product={product} lang={lang} vatNote={settings.vatNote[lang]} />)}
-    {listed.length === 0 && <p class="empty" data-shop-empty>{t.empty}</p>}
+    <p class="empty" data-shop-empty hidden={listed.length > 0}>{t.empty}</p>
   </section>
 </Base>
+
+<script>
+  // Story 2.4, E04-REQ-66: live prices, status, texts and order from /data/shop/products.json.
+  import { initCatalogLive } from '../../scripts/catalog-live';
+  initCatalogLive();
+</script>
 
 <style>
   .stage {
@@ -63,6 +69,9 @@ const listed = listedProducts(products);
     grid-template-columns: 1fr;
     gap: 18px;
     padding-bottom: var(--section-gap);
+  }
+  .empty[hidden] {
+    display: none;
   }
   .empty {
     grid-column: 1 / -1;

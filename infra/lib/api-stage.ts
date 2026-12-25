@@ -1,8 +1,10 @@
 // Stack du-<stage>-api (AD-16, AD-17, AD-18, AD-21, E04-REQ-18/19/24/25/58/61): the order table, the Lambdas
 // orders-public and orders-admin, the HTTP API with throttling and the Cognito user pool of the admin with
 // a JWT authorizer on every route below /api/admin/. CloudFront in du-<stage>-web forwards /api/* to it.
+// Story 2.4 «Artikelpflege» (AD-33 to AD-40): the shop bucket with the public catalogue and the product
+// images (CloudFront /data/shop/*), the Lambda products-admin and the one-time seed ProductsSeed.
 // No reference to du-shared: CI deploys only du-<stage>-* stacks (the SES identity ARN is a plain string).
-import { CfnOutput, Duration, RemovalPolicy, Stack, type App, type Environment } from 'aws-cdk-lib';
+import { CfnOutput, CustomResource, Duration, RemovalPolicy, Stack, type App, type Environment } from 'aws-cdk-lib';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpJwtAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
@@ -12,8 +14,11 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as nodejs from 'aws-cdk-lib/aws-lambda-nodejs';
 import * as logs from 'aws-cdk-lib/aws-logs';
+import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as cr from 'aws-cdk-lib/custom-resources';
 import type { ApiData } from '../../api/src/orders-public.ts';
-import { ADMIN_ENTRY, API_ENTRY, LOCK_FILE, PROJECT_ROOT, writeApiDataModule } from './api-data.ts';
+import type { SeedBundle } from '../../api/src/products-seed.ts';
+import { ADMIN_ENTRY, API_ENTRY, LOCK_FILE, loadSeedData, PRODUCTS_ADMIN_ENTRY, PRODUCTS_SEED_ENTRY, PROJECT_ROOT, writeDataModule } from './api-data.ts';
 
 /** Throttling of the $default stage (AD-16, E04-REQ-18). */
 export const API_RATE_LIMIT = 10;
@@ -26,6 +31,24 @@ export const OPERATOR_EMAIL = 'info@digitaluniverse.ch';
 export const PUBLIC_KEY_PREFIXES = ['IDEMP#*', 'COUNTER#*', 'ORDER#*'];
 /** Key prefix orders-admin may read and update (dynamodb:LeadingKeys, AD-17). */
 export const ADMIN_KEY_PREFIXES = ['ORDER#*'];
+/** Key prefixes products-admin may touch (AD-39): products, their log, the catalogue revision; never ORDER#. */
+export const PRODUCTS_KEY_PREFIXES = ['PRODUCT', 'PRODUCTLOG#*', 'CATALOG'];
+/** Key prefixes of the seed (AD-39, AD-40): as products-admin plus the marker SEED/products. */
+export const SEED_KEY_PREFIXES = ['PRODUCT', 'PRODUCTLOG#*', 'CATALOG', 'SEED'];
+/** orders-public reads products only (AD-37). */
+export const PUBLIC_PRODUCT_PREFIXES = ['PRODUCT'];
+/** Version of the seed data (custom resource property); a higher one seeds again, without overwriting (AD-40). */
+export const SEED_RESOURCE_VERSION = 1;
+/** Routes of products-admin (contract.yaml, Story 2.4 without create and images), each behind the JWT authorizer. */
+export const PRODUCT_ROUTES: ReadonlyArray<{ path: string; method: apigwv2.HttpMethod }> = [
+  { path: '/api/admin/products', method: apigwv2.HttpMethod.GET },
+  { path: '/api/admin/products/{slug}', method: apigwv2.HttpMethod.GET },
+  { path: '/api/admin/products/{slug}', method: apigwv2.HttpMethod.PUT },
+  { path: '/api/admin/products/{slug}', method: apigwv2.HttpMethod.DELETE },
+  { path: '/api/admin/products/{slug}/history', method: apigwv2.HttpMethod.GET },
+  { path: '/api/admin/catalog/order', method: apigwv2.HttpMethod.PUT },
+  { path: '/api/admin/catalog/publish', method: apigwv2.HttpMethod.POST },
+];
 /** Index of the order list (Query, newest first). */
 export const LIST_INDEX = 'GSI1';
 /** Routes of orders-admin (contract.yaml), each behind the JWT authorizer; the catch-all answers 404. */
@@ -53,8 +76,16 @@ export interface ApiStageProps {
   readonly siteUrl: string;
   readonly env: Required<Environment>;
   readonly tags: Record<string, string>;
-  /** Catalogue, mail templates and QR image bundled into the Lambda (api-data.ts). */
+  /** Mail templates and QR image bundled into the Lambdas (api-data.ts). */
   readonly data: ApiData;
+  /** Seed of the product records; defaults to content/products/ with the rules of the stage (api-data.ts). */
+  readonly seed?: SeedBundle;
+}
+
+/** Shop bucket as the web stack imports it (AD-34): name and regional domain only, no reference cycle. */
+export interface ShopBucketRef {
+  readonly bucketName: string;
+  readonly bucketRegionalDomainName: string;
 }
 
 export class ApiStage {
@@ -62,6 +93,9 @@ export class ApiStage {
   readonly table: dynamodb.Table;
   readonly ordersPublic: nodejs.NodejsFunction;
   readonly ordersAdmin: nodejs.NodejsFunction;
+  readonly productsAdmin: nodejs.NodejsFunction;
+  readonly productsSeed: nodejs.NodejsFunction;
+  readonly bucket: s3.Bucket;
   readonly userPool: cognito.UserPool;
   readonly adminClient: cognito.UserPoolClient;
   readonly userPoolDomain: cognito.UserPoolDomain;
@@ -75,10 +109,11 @@ export class ApiStage {
       stackName,
       env,
       tags,
-      description: `digitaluniverse ${stage}: order API (table, Lambdas orders-public and orders-admin, HTTP API, admin user pool)`,
+      description: `digitaluniverse ${stage}: order API (table, Lambdas orders-public, orders-admin and products-admin, shop bucket, HTTP API, admin user pool)`,
     });
 
-    // E04-REQ-19/61, D-3: orders are never deleted; only IDEMP# items carry expireAt (TTL 24 h).
+    // E04-REQ-19/61, D-3: orders are never deleted and never carry expireAt; only IDEMP# items (TTL 24 h)
+    // and PRODUCTLOG# history entries (Story 2.4, +2 years) do.
     this.table = new dynamodb.Table(this.stack, 'OrdersTable', {
       tableName: `du-${stage}-orders`,
       partitionKey: { name: 'PK', type: dynamodb.AttributeType.STRING },
@@ -130,7 +165,7 @@ export class ApiStage {
         // SES v2 inline attachments need a newer SDK than the one in the runtime: bundle it.
         bundleAwsSDK: true,
         // Catalogue, templates and QR replace the global __DU_API_DATA__ at build time (api-data.ts).
-        inject: [writeApiDataModule(data)],
+        inject: [writeDataModule('__DU_API_DATA__', data)],
       },
     });
 
@@ -143,6 +178,16 @@ export class ApiStage {
         conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': PUBLIC_KEY_PREFIXES } },
       }),
     );
+    // AD-37, Story 2.4: prices and status from the product records, read only (never Query, Scan or Delete).
+    this.ordersPublic.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'ProductsReadOnly',
+        actions: ['dynamodb:GetItem', 'dynamodb:BatchGetItem'],
+        resources: [this.table.tableArn],
+        conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': PUBLIC_PRODUCT_PREFIXES } },
+      }),
+    );
+    this.ordersPublic.addEnvironment('WWW_RULES', String(stage === 'prod'));
     // AD-17, AD-20: send only from the domain identity digitaluniverse.ch.
     this.ordersPublic.addToRolePolicy(
       new iam.PolicyStatement({
@@ -177,7 +222,7 @@ export class ApiStage {
         minify: true,
         sourceMap: false,
         bundleAwsSDK: true,
-        inject: [writeApiDataModule(data)],
+        inject: [writeDataModule('__DU_API_DATA__', data)],
       },
     });
     this.ordersAdmin.addToRolePolicy(
@@ -202,6 +247,146 @@ export class ApiStage {
         resources: [`arn:${this.stack.partition}:ses:${this.stack.region}:${this.stack.account}:identity/${MAIL_DOMAIN}`],
       }),
     );
+
+    // AD-34: private shop bucket for /data/shop/products.json and the product images; CloudFront of the
+    // web stack reads data/shop/* with OAC (policy below, the web stack only imports name and domain).
+    this.bucket = new s3.Bucket(this.stack, 'ShopBucket', {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      versioned: true,
+      objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
+      lifecycleRules: [{ id: 'expire-old-versions', noncurrentVersionExpiration: Duration.days(30) }],
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+    this.bucket.addToResourcePolicy(
+      new iam.PolicyStatement({
+        sid: 'CloudFrontReadShop',
+        actions: ['s3:GetObject'],
+        principals: [new iam.ServicePrincipal('cloudfront.amazonaws.com')],
+        resources: [this.bucket.arnForObjects('data/shop/*')],
+        conditions: {
+          StringEquals: { 'AWS:SourceAccount': this.stack.account },
+          ArnLike: { 'AWS:SourceArn': `arn:${this.stack.partition}:cloudfront::${this.stack.account}:distribution/*` },
+        },
+      }),
+    );
+
+    // AD-39: products-admin changes product records and the shop bucket only; never Scan, never ORDER#.
+    const wwwRules = String(stage === 'prod');
+    const productsFunctionName = `du-${stage}-products-admin`;
+    this.productsAdmin = new nodejs.NodejsFunction(this.stack, 'ProductsAdmin', {
+      functionName: productsFunctionName,
+      description: 'GET/PUT/DELETE /api/admin/products*, /api/admin/catalog/* (contract.yaml, Story 2.4)',
+      entry: PRODUCTS_ADMIN_ENTRY,
+      handler: 'handler',
+      projectRoot: PROJECT_ROOT,
+      depsLockFilePath: LOCK_FILE,
+      runtime: lambda.Runtime.NODEJS_26_X,
+      architecture: lambda.Architecture.ARM_64,
+      memorySize: 256,
+      timeout: Duration.seconds(10),
+      logGroup: new logs.LogGroup(this.stack, 'ProductsAdminLogs', {
+        logGroupName: `/aws/lambda/${productsFunctionName}`,
+        retention: logs.RetentionDays.ONE_MONTH,
+        removalPolicy: RemovalPolicy.DESTROY,
+      }),
+      environment: { TABLE_NAME: this.table.tableName, BUCKET_NAME: this.bucket.bucketName, WWW_RULES: wwwRules },
+      bundling: { format: nodejs.OutputFormat.CJS, minify: true, sourceMap: false, bundleAwsSDK: true },
+    });
+    this.productsAdmin.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'ProductsTable',
+        actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:ConditionCheckItem', 'dynamodb:Query'],
+        resources: [this.table.tableArn],
+        conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': PRODUCTS_KEY_PREFIXES } },
+      }),
+    );
+    this.productsAdmin.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'ShopObjects',
+        actions: ['s3:PutObject', 's3:GetObject'],
+        resources: [this.bucket.arnForObjects('data/shop/*')],
+      }),
+    );
+    this.productsAdmin.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'ShopImagesDelete',
+        actions: ['s3:DeleteObject'],
+        resources: [this.bucket.arnForObjects('data/shop/img/*')],
+      }),
+    );
+    this.productsAdmin.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'ShopImagesList',
+        actions: ['s3:ListBucket'],
+        resources: [this.bucket.bucketArn],
+        conditions: { StringLike: { 's3:prefix': ['data/shop/img/*'] } },
+      }),
+    );
+
+    // AD-40: one-time seed from content/products/ (bundled), never overwriting; Delete does nothing.
+    const seedFunctionName = `du-${stage}-products-seed`;
+    this.productsSeed = new nodejs.NodejsFunction(this.stack, 'ProductsSeedFunction', {
+      functionName: seedFunctionName,
+      description: 'Custom resource ProductsSeed: product records from content/products/ once (AD-40)',
+      entry: PRODUCTS_SEED_ENTRY,
+      handler: 'handler',
+      projectRoot: PROJECT_ROOT,
+      depsLockFilePath: LOCK_FILE,
+      runtime: lambda.Runtime.NODEJS_26_X,
+      architecture: lambda.Architecture.ARM_64,
+      memorySize: 256,
+      timeout: Duration.seconds(60),
+      logGroup: new logs.LogGroup(this.stack, 'ProductsSeedLogs', {
+        logGroupName: `/aws/lambda/${seedFunctionName}`,
+        retention: logs.RetentionDays.ONE_MONTH,
+        removalPolicy: RemovalPolicy.DESTROY,
+      }),
+      environment: { TABLE_NAME: this.table.tableName, BUCKET_NAME: this.bucket.bucketName },
+      bundling: {
+        format: nodejs.OutputFormat.CJS,
+        minify: true,
+        sourceMap: false,
+        bundleAwsSDK: true,
+        inject: [writeDataModule('__DU_SEED_DATA__', props.seed ?? loadSeedData({ wwwRules: stage === 'prod' }))],
+      },
+    });
+    this.productsSeed.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'SeedTable',
+        actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem'],
+        resources: [this.table.tableArn],
+        conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': SEED_KEY_PREFIXES } },
+      }),
+    );
+    this.productsSeed.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'SeedListProducts',
+        actions: ['dynamodb:Query'],
+        resources: [this.table.tableArn],
+        conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': PUBLIC_PRODUCT_PREFIXES } },
+      }),
+    );
+    this.productsSeed.addToRolePolicy(
+      new iam.PolicyStatement({ sid: 'SeedShopObjects', actions: ['s3:PutObject'], resources: [this.bucket.arnForObjects('data/shop/*')] }),
+    );
+    const providerName = `du-${stage}-products-seed-provider`;
+    const seedProvider = new cr.Provider(this.stack, 'ProductsSeedProvider', {
+      onEventHandler: this.productsSeed,
+      providerFunctionName: providerName,
+      logGroup: new logs.LogGroup(this.stack, 'ProductsSeedProviderLogs', {
+        logGroupName: `/aws/lambda/${providerName}`,
+        retention: logs.RetentionDays.ONE_MONTH,
+        removalPolicy: RemovalPolicy.DESTROY,
+      }),
+    });
+    const seed = new CustomResource(this.stack, 'ProductsSeed', {
+      serviceToken: seedProvider.serviceToken,
+      resourceType: 'Custom::ProductsSeed',
+      properties: { seedVersion: SEED_RESOURCE_VERSION },
+    });
+    seed.node.addDependency(this.table, this.bucket);
 
     // AD-21, E04-REQ-24/58: one operator, created by hand; password and TOTP on every sign-in, no sign-up.
     this.userPool = new cognito.UserPool(this.stack, 'AdminUserPool', {
@@ -264,6 +449,12 @@ export class ApiStage {
       { authorizerName: `du-${stage}-admin`, jwtAudience: [this.adminClient.userPoolClientId] },
     );
     const adminIntegration = new HttpLambdaIntegration('OrdersAdminIntegration', this.ordersAdmin);
+    // Story 2.4, E04-REQ-79: product routes go to products-admin, behind the same authorizer; API Gateway
+    // prefers them over {proxy+} (more specific path).
+    const productsIntegration = new HttpLambdaIntegration('ProductsAdminIntegration', this.productsAdmin);
+    for (const route of PRODUCT_ROUTES) {
+      this.httpApi.addRoutes({ path: route.path, methods: [route.method], integration: productsIntegration, authorizer });
+    }
     for (const route of ADMIN_ROUTES) {
       this.httpApi.addRoutes({ path: route.path, methods: [route.method], integration: adminIntegration, authorizer });
     }
@@ -272,6 +463,12 @@ export class ApiStage {
     new CfnOutput(this.stack, 'OrdersTableName', { value: this.table.tableName });
     new CfnOutput(this.stack, 'AdminUserPoolId', { value: this.userPool.userPoolId, description: 'User pool of the admin: create the operator here (README)' });
     new CfnOutput(this.stack, 'AdminLoginDomain', { value: this.userPoolDomain.baseUrl() });
+    new CfnOutput(this.stack, 'ShopBucketName', { value: this.bucket.bucketName });
+  }
+
+  /** The shop bucket for the behavior /data/shop/* of the web stack (AD-34). */
+  get shopBucket(): ShopBucketRef {
+    return { bucketName: this.bucket.bucketName, bucketRegionalDomainName: this.bucket.bucketRegionalDomainName };
   }
 
   /** Values of /admin/config.json for the web stack of the stage (AD-21). */

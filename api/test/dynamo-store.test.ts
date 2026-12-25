@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { GetCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { describe, expect, it } from 'vitest';
-import { dynamoStore } from '../src/dynamo-store.ts';
+import { dynamoStore, productReader } from '../src/dynamo-store.ts';
 import type { OrderRecord } from '../src/orders.ts';
 
 function fakeClient(answer: (command: unknown) => unknown = () => ({})) {
@@ -72,6 +72,28 @@ describe('dynamoStore', () => {
       ConditionExpression: 'attribute_exists(PK)',
     });
     expect(String(commands[0].input.UpdateExpression)).toContain('list_append');
+  });
+
+  it('Story 2.4: reads products with a consistent BatchGetItem on PRODUCT/<slug> and retries unprocessed keys', async () => {
+    let call = 0;
+    const { client, commands } = fakeClient(() => {
+      call++;
+      return call === 1
+        ? { Responses: { t: [{ slug: 'a', price: 100 }] }, UnprocessedKeys: { t: { Keys: [{ PK: 'PRODUCT', SK: 'b' }] } } }
+        : { Responses: { t: [{ slug: 'b', price: 200 }] } };
+    });
+    const waits: number[] = [];
+    const read = productReader(client, 't', async (ms) => {
+      waits.push(ms);
+    });
+    expect((await read(['a', 'b', 'a'])).map((p) => p.slug)).toEqual(['a', 'b']);
+    expect(commands.map((c) => c.name)).toEqual(['BatchGetCommand', 'BatchGetCommand']);
+    expect(commands[0].input).toEqual({ RequestItems: { t: { Keys: [{ PK: 'PRODUCT', SK: 'a' }, { PK: 'PRODUCT', SK: 'b' }], ConsistentRead: true } } });
+    expect(commands[1].input).toEqual({ RequestItems: { t: { Keys: [{ PK: 'PRODUCT', SK: 'b' }], ConsistentRead: true } } });
+    expect(waits).toHaveLength(1);
+    const stuck = fakeClient(() => ({ Responses: { t: [] }, UnprocessedKeys: { t: { Keys: [{ PK: 'PRODUCT', SK: 'x' }] } } }));
+    await expect(productReader(stuck.client, 't', async () => {})(['x'])).rejects.toThrow(/unprocessed/);
+    expect(await productReader(stuck.client, 't')([])).toEqual([]);
   });
 
   it('the API source never queries, scans or deletes', () => {

@@ -8,21 +8,24 @@ import { fileURLToPath } from 'node:url';
 import { experimental_AstroContainer as AstroContainer } from 'astro/container';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WindsportsShop from '../src/components/WindsportsShop.astro';
-import { products, shopEnabled, shopPath, shopUi, teaserProduct, type Product, type ShopSettings } from '../src/shop';
+import { shopEnabled, shopPath, shopUi, teaserProduct, type Product, type ShopSettings } from '../src/shop';
 import { storeUrl, TEASER_SLUGS, TEASER_SRC, windsportsPath, windsportsText } from '../src/windsports';
 import { pagePath } from '../src/i18n';
+import { fixture } from './fixtures';
+import { seedProducts } from '../../shared/src/seed.ts';
 
 const langs = ['de', 'en'] as const;
 const settings: ShopSettings = { vatNote: { de: 'MWST-Test', en: 'VAT test' }, absence: { de: '', en: '' } };
 
-const real = (slug: string) => products.find((p) => p.slug === slug)!;
-const guard: Product = { ...real('windsurf-nose-guard'), status: 'visible', price: 3900 };
-const lock: Product = { ...real('sup-board-lock'), status: 'visible', price: 2900 };
+const guard: Product = { ...fixture('windsurf-nose-guard'), status: 'visible', price: 3900 };
+const lock: Product = { ...fixture('sup-board-lock'), status: 'visible', price: 2900 };
 const with_ = (changes: Partial<Record<'guard' | 'lock', Partial<Product>>>): Product[] => [
   { ...guard, ...changes.guard },
   { ...lock, ...changes.lock },
 ];
 
+// Component scripts (live catalogue, Story 2.4) are rendered even when the section is empty.
+const withoutScripts = (html: string) => html.replace(/<script\b[^>]*><\/script>/g, '');
 const teaserSlugs = (html: string) => [...html.matchAll(/data-product-teaser="([^"]+)"/g)].map((m) => m[1]);
 
 beforeEach(() => {
@@ -35,7 +38,8 @@ afterEach(() => {
 describe('TEASER_SLUGS', () => {
   it('E02-REQ-13: Windsurf Nose Guard before SUP Board Lock, both product files exist', () => {
     expect(TEASER_SLUGS).toEqual(['windsurf-nose-guard', 'sup-board-lock']);
-    for (const slug of TEASER_SLUGS) expect(products.some((p) => p.slug === slug), slug).toBe(true);
+    const seeded = seedProducts(fileURLToPath(new URL('../../content', import.meta.url)), { wwwRules: false, now: new Date() }).products;
+    for (const slug of TEASER_SLUGS) expect(seeded.some((p) => p.slug === slug), slug).toBe(true);
   });
 
   it('E02-REQ-13: microcopy of the section (ux-epic), intro in first person, per du', () => {
@@ -50,7 +54,7 @@ describe('TEASER_SLUGS', () => {
 
 describe('WindsportsShop component', () => {
   const render = async (lang: 'de' | 'en', list: readonly Product[]) =>
-    (await AstroContainer.create()).renderToString(WindsportsShop, { props: { lang, products: list, settings } });
+    withoutScripts(await (await AstroContainer.create()).renderToString(WindsportsShop, { props: { lang, products: list, settings } }));
 
   it.each(langs)('T1: both visible: section with label, h2, intro, Swiss pill and two teasers in order (%s)', async (lang) => {
     const html = await render(lang, with_({}));
@@ -101,7 +105,9 @@ describe('WindsportsShop component', () => {
     const html = await render(lang, with_({ lock: { status: 'sold-out' } }));
     expect(teaserSlugs(html)).toEqual(['windsurf-nose-guard', 'sup-board-lock']);
     expect(html).toMatch(/<a\b[^>]*class="teaser sold"[^>]*href="\/[a-z]{2}\/shop\/sup-board-lock\/\?src=windsports"/);
-    expect(html.match(new RegExp(shopUi[lang].soldOut, 'g'))).toHaveLength(1);
+    // Every teaser carries the sold-out pill for the live catalogue; only the sold-out one shows it.
+    expect(html.match(new RegExp(`<span[^>]*data-sold-out(?![^>]*hidden)[^>]*>${shopUi[lang].soldOut}<`, "g"))).toHaveLength(1);
+    expect(html.match(new RegExp(`<span[^>]*data-sold-out[^>]*hidden[^>]*>${shopUi[lang].soldOut}<`, "g"))).toHaveLength(1);
   });
 
   it('T3: one hidden or unknown: the other one alone (single column, max. 560px)', async () => {
@@ -140,8 +146,14 @@ describe('built microsite: shop section', () => {
   for (const lang of langs) {
     const path = windsportsPath(lang);
 
-    if (shopEnabled()) {
-      const expected = TEASER_SLUGS.filter((slug) => teaserProduct(slug));
+    const expected = TEASER_SLUGS.filter((slug) => teaserProduct(slug));
+    if (shopEnabled() && expected.length === 0) {
+      it(`Story 2.4: ${path} has no shop section while no teaser product is listed in the build catalogue`, () => {
+        const html = read(path);
+        expect(html).not.toContain('data-shop-band');
+        expect(html).not.toContain('data-product-teaser');
+      });
+    } else if (shopEnabled()) {
 
       it(`E02-REQ-13: ${path} shows the section after the features and before the closing`, () => {
         const html = read(path);
@@ -170,7 +182,7 @@ describe('built microsite: shop section', () => {
           expect(page).toContain(`data-product-page="${product.slug}"`);
           expect(inner).toContain(product.name[lang]);
           expect(inner).toContain(product.short[lang]);
-          expect(inner).toMatch(/<img\b[^>]*src="\/_astro\/[^"]+"[^>]*\salt(="")?[\s>]/);
+          expect(inner).toMatch(/<img\b[^>]*src="\/data\/shop\/img\/[^"]+"[^>]*\salt(="")?[\s>]/);
           expect(inner).toMatch(/<span\b[^>]*aria-hidden="true"[^>]*>→<\/span>/);
         });
       });

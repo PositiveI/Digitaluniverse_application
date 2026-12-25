@@ -5,8 +5,8 @@
 // (ink-muted when sold out; the arrow is hidden from screen readers). The whole card is one link to the
 // product page in the same language; with `src` the link carries ?src=<value> for the access-log
 // evaluation (E02-REQ-17, AD-31). Renders nothing for an unknown or hidden product, a product without
-// image (teaserProduct, E04-REQ-06, EXPERIENCE T3/T5) and on prod.
-import { Image } from 'astro:assets';
+// image (teaserProduct, E04-REQ-06, EXPERIENCE T3/T5). Story 2.4: the live catalogue updates or removes it
+// (scripts/catalog-live.ts); the image comes from the shop bucket.
 import Price from './Price.astro';
 import { products as allProducts, shopEnabled, shopPath, shopSettings, shopUi, teaserProduct, type Product, type ShopSettings } from '../../shop';
 import type { Lang } from '../../i18n';
@@ -34,19 +34,20 @@ const status = t.viewProduct.replace(/\s*→\s*$/, '');
 {
   product && image && (
     <a class:list={['teaser', { sold: soldOut }]} href={href} data-product-teaser={product.slug} data-product-status={product.status}>
-      <Image
+      <img
         class="photo"
-        src={image.image}
+        src={image.srcSmall}
         alt=""
-        width={Math.min(240, image.image.width)}
-        widths={[120, 240]}
-        sizes="(max-width: 899.98px) 88px, 120px"
+        width={image.width}
+        height={image.height}
+        loading="lazy"
+        decoding="async"
       />
       <span class="body">
         <span class="label">{t.productLabel}</span>
-        {soldOut && <span class="sold-out label">{t.soldOut}</span>}
-        <span class="name">{product.name[lang]}</span>
-        <span class="short">{product.short[lang]}</span>
+        <span class="sold-out label" data-sold-out hidden={!soldOut}>{t.soldOut}</span>
+        <span class="name" data-live-name>{product.name[lang]}</span>
+        <span class="short" data-live-short>{product.short[lang]}</span>
         <Price price={product.price} lang={lang} vatNote={settings.vatNote[lang]} />
         <span class="status" data-teaser-status>
           {status} <span aria-hidden="true">→</span>
@@ -56,7 +57,16 @@ const status = t.viewProduct.replace(/\s*→\s*$/, '');
   )
 }
 
+<script>
+  // Story 2.4, E04-REQ-66: live price, status and texts; a teaser of a product no longer listed goes away.
+  import { initCatalogLive } from '../../scripts/catalog-live';
+  initCatalogLive();
+</script>
+
 <style>
+  .sold-out[hidden] {
+    display: none;
+  }
   .teaser {
     display: flex;
     align-items: center;

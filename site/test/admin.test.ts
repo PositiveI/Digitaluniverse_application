@@ -22,8 +22,60 @@ import {
   trackSteps,
   type AdminOrder,
 } from '../src/admin';
-import { authorizeUrl, base64url, codeChallenge, logoutUrl, parseConfig, parsePendingLogin, parseToken, redirectUri, tokenRequest } from '../src/scripts/admin/auth';
+import {
+  actorName,
+  catalogStale,
+  checkForm,
+  checkLine,
+  deleteConfirm,
+  deletedLine,
+  draftText,
+  errorSummaryTitle,
+  fieldErrors,
+  fieldId,
+  formBody,
+  formFromProduct,
+  leaveText,
+  listSummary,
+  logLine,
+  moveItem,
+  moveLabel,
+  movedNote,
+  orderItems,
+  paragraphsToText,
+  parsePrice,
+  parseProductDraft,
+  positionAnnouncement,
+  priceCell,
+  priceInputText,
+  productPath,
+  productRow,
+  PRODUCTS_PATH,
+  sameForm,
+  sameOrder,
+  saveButtonLabel,
+  saveStateText,
+  statusChangeHint,
+  statusOptionText,
+  textToParagraphs,
+  wwwHints,
+} from '../src/admin';
+import {
+  authorizeUrl,
+  base64url,
+  codeChallenge,
+  idTokenClaims,
+  logoutUrl,
+  parseConfig,
+  parsePendingLogin,
+  parseToken,
+  parseUser,
+  redirectUri,
+  tokenRequest,
+} from '../src/scripts/admin/auth';
+import { ifMatch, versionFromEtag } from '../src/scripts/admin/products-api';
 import { computeMetrics } from '../../shared/src/metrics.ts';
+import type { StoredProduct } from '../../shared/src/products.ts';
 
 const now = new Date('2027-01-08T10:00:00Z');
 
@@ -81,6 +133,13 @@ describe('routing', () => {
     ['/admin/orders/DU-2027-0001', { view: 'order', orderNumber: 'DU-2027-0001' }],
     ['/admin/orders/<script>', { view: 'notfound' }],
     ['/admin/other', { view: 'notfound' }],
+    ['/admin/artikel', { view: 'products' }],
+    ['/admin/artikel/', { view: 'products' }],
+    ['/admin/artikel/sup-board-lock', { view: 'product', slug: 'sup-board-lock' }],
+    ['/admin/artikel/sup-board-lock/', { view: 'product', slug: 'sup-board-lock' }],
+    ['/admin/artikel/SUP_Lock', { view: 'notfound' }],
+    ['/admin/artikel/-lock', { view: 'notfound' }],
+    ['/admin/artikel/a/b', { view: 'notfound' }],
   ])('%s', (path, route) => {
     expect(parseRoute(path)).toEqual(route);
   });
@@ -282,6 +341,339 @@ describe('login (AD-21: code flow with PKCE, client without secret, sessionStora
   });
 });
 
+// ---------------------------------------------------------------------------------------------------------
+// Artikel (Story 2.4, EXPERIENCE «Artikel»)
+
+function product(fields: Partial<StoredProduct> = {}): StoredProduct {
+  return {
+    slug: 'sup-board-lock',
+    order: 10,
+    status: 'visible',
+    price: 3900,
+    name: { de: 'SUP Board Lock', en: 'SUP Board Lock' },
+    short: { de: 'Ein Schloss für dein SUP-Board.', en: 'A lock for your SUP board.' },
+    description: { de: ['Erster Absatz.', 'Zweiter Absatz.'], en: ['First paragraph.'] },
+    images: [
+      { id: '01JFA00000000000000000000A', ext: 'png', width: 700, height: 525, alt: { de: 'Schloss', en: 'Lock' }, rendering: true },
+      { id: '01JFA00000000000000000000B', ext: 'webp', width: 700, height: 525, alt: { de: 'Am Board', en: 'On the board' } },
+    ],
+    version: 3,
+    createdAt: '2026-12-20T08:00:00Z',
+    updatedAt: '2026-12-24T20:14:00Z',
+    updatedBy: 'seed',
+    ...fields,
+  };
+}
+
+describe('Artikel: paths, price and paragraphs', () => {
+  it('paths of the page', () => {
+    expect(PRODUCTS_PATH).toBe('/admin/artikel');
+    expect(productPath('sup-board-lock')).toBe('/admin/artikel/sup-board-lock');
+  });
+
+  it.each([
+    ['39', 3900],
+    ['39.5', 3950],
+    ['39,5', 3950],
+    ['39.50', 3950],
+    ['39,50', 3950],
+    ['CHF 39.50', 3950],
+    ['chf39', 3900],
+    ['  42.00 ', 4200],
+    ["1'234.50", 123450],
+    ['1.00', 100],
+    ['10000', 1_000_000],
+    ['10000.00', 1_000_000],
+  ])('price «%s» → %i Rappen', (text, rappen) => {
+    expect(parsePrice(text)).toEqual({ ok: true, value: rappen });
+  });
+
+  it('empty price = no price; invalid or out of range → German message', () => {
+    expect(parsePrice('')).toEqual({ ok: true, value: null });
+    expect(parsePrice('   ')).toEqual({ ok: true, value: null });
+    for (const bad of ['abc', '39.505', '-5', '39.', '.5', '3 9,5x', '39.5.0']) {
+      expect(parsePrice(bad)).toEqual({ ok: false, message: 'Gib den Preis in Franken ein, zum Beispiel 39 oder 39.50.' });
+    }
+    expect(parsePrice('0')).toEqual({ ok: false, message: 'Der Preis muss mindestens CHF 1.00 sein.' });
+    expect(parsePrice('0.99')).toEqual({ ok: false, message: 'Der Preis muss mindestens CHF 1.00 sein.' });
+    expect(parsePrice('10000.05')).toEqual({ ok: false, message: "Der Preis ist ungewöhnlich hoch. Prüf ihn; erlaubt sind höchstens CHF 10'000.00." });
+    expect(parsePrice('99999999999999999999').ok).toBe(false);
+  });
+
+  it('Rappen → field «39.50» and list «CHF 42.50» / «–»', () => {
+    expect(priceInputText(3950)).toBe('39.50');
+    expect(priceInputText(3900)).toBe('39.00');
+    expect(priceInputText(123405)).toBe('1234.05');
+    expect(priceInputText(null)).toBe('');
+    expect(priceCell(4250)).toBe('CHF 42.50');
+    expect(priceCell(123450)).toBe("CHF 1'234.50");
+    expect(priceCell(null)).toBe('–');
+    for (const rappen of [100, 3950, 123405, 1_000_000]) expect(parsePrice(priceInputText(rappen))).toEqual({ ok: true, value: rappen });
+  });
+
+  it('paragraphs ↔ textarea: blank line separates, trimmed, empty ones dropped', () => {
+    const paragraphs = ['Erster Absatz.', 'Zweiter Absatz\nmit Zeilenumbruch.'];
+    expect(paragraphsToText(paragraphs)).toBe('Erster Absatz.\n\nZweiter Absatz\nmit Zeilenumbruch.');
+    expect(textToParagraphs(paragraphsToText(paragraphs))).toEqual(paragraphs);
+    expect(textToParagraphs('  Eins  \r\n\r\n\r\n   \n Zwei \n  \nDrei\n\n')).toEqual(['Eins', 'Zwei', 'Drei']);
+    expect(textToParagraphs('   \n\n  ')).toEqual([]);
+  });
+});
+
+describe('Artikel: list', () => {
+  it('check line with the www rules: price, 3D rendering, PLATZHALTER; also for hidden products', () => {
+    expect(checkLine(product())).toBe('3D-Darstellung statt Foto');
+    expect(checkLine(product({ price: null, status: 'hidden' }))).toBe('Kein Preis · 3D-Darstellung statt Foto');
+    expect(checkLine(product({ short: { de: 'PLATZHALTER', en: 'x' } }))).toBe('3D-Darstellung statt Foto · Text mit PLATZHALTER');
+    const photo = product().images.map(({ rendering: _r, ...rest }) => rest);
+    expect(checkLine(product({ images: photo }))).toBe('');
+    expect(checkLine(product({ images: [] }))).toBe('Kein Bild');
+    expect(checkLine(product({ images: [{ ...photo[0], alt: { de: 'PLATZHALTER', en: 'x' } }] }))).toBe('Text mit PLATZHALTER');
+  });
+
+  it('row: position, link, names, thumb URL, price, status, changed in Swiss time', () => {
+    expect(productRow(product(), 1)).toEqual({
+      slug: 'sup-board-lock',
+      href: '/admin/artikel/sup-board-lock',
+      position: 2,
+      nameDe: 'SUP Board Lock',
+      nameEn: 'SUP Board Lock',
+      thumb: '/data/shop/img/sup-board-lock/01JFA00000000000000000000A-s.png',
+      price: 'CHF 39.00',
+      status: 'visible',
+      statusLabel: 'Verfügbar',
+      check: '3D-Darstellung statt Foto',
+      changed: '24.12. 21:14',
+      hidden: false,
+    });
+    expect(productRow(product({ status: 'hidden', price: null, images: [] }), 0)).toMatchObject({ price: '–', statusLabel: 'Ausgeblendet', hidden: true });
+    expect(productRow(product({ images: [] }), 0).thumb).toBeUndefined();
+  });
+
+  it('footer, stale catalogue, deleted line', () => {
+    const list = [product(), product({ slug: 'b', status: 'sold-out' }), product({ slug: 'c' }), product({ slug: 'd', status: 'hidden' })];
+    expect(listSummary(list)).toBe('4 Artikel · 3 im Shop · 1 ausgeblendet. Die Reihenfolge hier ist die Reihenfolge im Katalog.');
+    expect(catalogStale({ revision: 5, publishedRevision: 4 })).toBe(true);
+    expect(catalogStale({ revision: 5, publishedRevision: 5 })).toBe(false);
+    const me = { username: 'a1b2c3', email: 'betreiber@digitaluniverse.ch' };
+    expect(deletedLine({ slug: 'action-cam-hardcase', by: 'a1b2c3', at: '2027-01-02T09:00:00Z' }, me)).toBe(
+      'action-cam-hardcase · gelöscht 02.01. 10:00 von betreiber@digitaluniverse.ch',
+    );
+  });
+
+  it('order mode: move up/down, stays at the edges, one body with all versions', () => {
+    const list = [product({ slug: 'a', version: 1 }), product({ slug: 'b', version: 4 }), product({ slug: 'c', version: 2 })];
+    expect(moveItem(list, 1, -1).map((p) => p.slug)).toEqual(['b', 'a', 'c']);
+    expect(moveItem(list, 1, 1).map((p) => p.slug)).toEqual(['a', 'c', 'b']);
+    expect(moveItem(list, 0, -1).map((p) => p.slug)).toEqual(['a', 'b', 'c']);
+    expect(moveItem(list, 2, 1).map((p) => p.slug)).toEqual(['a', 'b', 'c']);
+    expect(list.map((p) => p.slug)).toEqual(['a', 'b', 'c']);
+    const moved = moveItem(list, 1, -1);
+    expect(orderItems(moved)).toEqual([
+      { slug: 'b', version: 4 },
+      { slug: 'a', version: 1 },
+      { slug: 'c', version: 2 },
+    ]);
+    expect(sameOrder(list, moved)).toBe(false);
+    expect(sameOrder(list, [...list])).toBe(true);
+    expect(movedNote('b', 0, list)).toBe('verschoben, war 2');
+    expect(movedNote('c', 2, list)).toBe('');
+    expect(positionAnnouncement('SUP Board Lock', 0, 4)).toBe('SUP Board Lock ist jetzt an Position 1 von 4.');
+    expect(moveLabel('SUP Board Lock', -1)).toBe('SUP Board Lock nach oben');
+    expect(moveLabel('SUP Board Lock', 1)).toBe('SUP Board Lock nach unten');
+  });
+});
+
+describe('Artikel: editor', () => {
+  it('form ↔ PUT body: whole form without slug/order, images unchanged except rendering', () => {
+    const p = product();
+    const form = formFromProduct(p);
+    expect(form).toEqual({
+      status: 'visible',
+      price: '39.00',
+      name: { de: 'SUP Board Lock', en: 'SUP Board Lock' },
+      short: { de: 'Ein Schloss für dein SUP-Board.', en: 'A lock for your SUP board.' },
+      description: { de: 'Erster Absatz.\n\nZweiter Absatz.', en: 'First paragraph.' },
+      rendering: [true, false],
+    });
+    const body = formBody({ ...form, rendering: [false, true], name: { de: ' Lock ', en: 'Lock' } }, p, 4250);
+    expect(Object.keys(body).sort()).toEqual(['description', 'images', 'name', 'price', 'short', 'status']);
+    expect(body.name).toEqual({ de: 'Lock', en: 'Lock' });
+    expect(body.price).toBe(4250);
+    expect(body.images).toEqual([
+      { id: '01JFA00000000000000000000A', ext: 'png', width: 700, height: 525, alt: { de: 'Schloss', en: 'Lock' } },
+      { id: '01JFA00000000000000000000B', ext: 'webp', width: 700, height: 525, alt: { de: 'Am Board', en: 'On the board' }, rendering: true },
+    ]);
+    expect(checkForm(form, p)).toMatchObject({ ok: true });
+  });
+
+  it('dirty only on a real change («39.5» = «39.50», spaces and extra blank lines do not count)', () => {
+    const form = formFromProduct(product());
+    expect(sameForm(form, { ...form, price: '39', name: { de: ' SUP Board Lock ', en: 'SUP Board Lock' } })).toBe(true);
+    expect(sameForm(form, { ...form, description: { ...form.description, de: 'Erster Absatz.\n\n\n\nZweiter Absatz.\n' } })).toBe(true);
+    expect(sameForm(form, { ...form, price: '42' })).toBe(false);
+    expect(sameForm(form, { ...form, status: 'hidden' })).toBe(false);
+    expect(sameForm(form, { ...form, rendering: [false, false] })).toBe(false);
+  });
+
+  it('E04-REQ-68: «Verfügbar» without price → error at the price, same rule as the API', () => {
+    const p = product();
+    const check = checkForm({ ...formFromProduct(p), price: '' }, p);
+    expect(check.ok).toBe(false);
+    if (!check.ok) {
+      expect(check.errors).toEqual([
+        {
+          path: 'price',
+          kind: 'product_not_listable',
+          label: 'Preis',
+          message: 'Ohne Preis kann der Artikel nicht verfügbar sein. Gib einen Preis ein oder wähl «Ausverkauft» oder «Ausgeblendet».',
+        },
+      ]);
+    }
+    expect(checkForm({ ...formFromProduct(p), price: '', status: 'sold-out' }, p).ok).toBe(true);
+    expect(checkForm({ ...formFromProduct(p), price: '', status: 'hidden' }, p).ok).toBe(true);
+  });
+
+  it('E04-REQ-69: field errors keep the paths and name the contract limits', () => {
+    const p = product();
+    const form = formFromProduct(p);
+    const check = checkForm({ ...form, price: '39.999', name: { de: 'x'.repeat(92), en: '' }, short: { de: 'ok', en: 'y'.repeat(201) }, description: { de: '  ', en: 'ok' } }, p);
+    expect(check.ok).toBe(false);
+    if (!check.ok) {
+      expect(check.errors.map((e) => [e.path, e.label, e.message])).toEqual([
+        ['price', 'Preis', 'Gib den Preis in Franken ein, zum Beispiel 39 oder 39.50.'],
+        ['name.de', 'Name Deutsch', 'Der Name ist 92 Zeichen lang. Erlaubt sind 80.'],
+        ['name.en', 'Name Englisch', 'Gib den Namen auf Englisch ein.'],
+        ['short.en', 'Kurztext Englisch', 'Der Kurztext ist 201 Zeichen lang. Erlaubt sind 200.'],
+        ['description.de', 'Beschreibung Deutsch', 'Gib mindestens einen Absatz auf Deutsch ein.'],
+      ]);
+    }
+    expect(errorSummaryTitle(1)).toBe('Speichern geht noch nicht. Bitte korrigier 1 Angabe:');
+    expect(errorSummaryTitle(3)).toBe('Speichern geht noch nicht. Bitte korrigier 3 Angaben:');
+  });
+
+  it('API field paths → German text and field id (incl. www blockers)', () => {
+    const errors = fieldErrors(['description.de', 'images[0].rendering', 'images[1].alt.en', 'images', 'order'], 'product_not_listable');
+    expect(errors.map((e) => e.label)).toEqual(['Beschreibung Deutsch', 'Bild 1, 3D-Darstellung, kein Foto', 'Bild 2, Bildbeschreibung Englisch', 'Bilder', 'Position']);
+    expect(errors[0].message).toContain('PLATZHALTER');
+    expect(errors[1].message).toBe('Bild 1 ist eine 3D-Darstellung. Auf www braucht ein Artikel im Shop Fotos des echten Teils; wähl «Ausgeblendet», bis Fotos da sind.');
+    expect(fieldErrors(['images[1].alt.en'], 'invalid_product')[0].message).toBe('Beschreib Bild 2 auf Englisch.');
+    expect(fieldErrors(['price'], 'invalid_product', { price: 50 })[0].message).toBe('Der Preis muss mindestens CHF 1.00 sein.');
+    expect(fieldErrors(['description.en'], 'invalid_product', { description: { de: [], en: Array(9).fill('x') } })[0].message).toBe(
+      'Die Beschreibung hat 9 Absätze. Erlaubt sind 8.',
+    );
+    expect(fieldErrors(['images'], 'invalid_product')[0].message).toBe('Die Bilder passen nicht zum gespeicherten Stand. Lade den Artikel neu.');
+    expect(['price', 'name.de', 'short.en', 'description.de', 'images[1].rendering', 'images[1].alt.de', 'images', 'status'].map(fieldId)).toEqual([
+      'f-price',
+      'f-name-de',
+      'f-short-en',
+      'f-description-de',
+      'f-img-1-rendering',
+      'f-img-1',
+      'f-images',
+      'f-status-visible',
+    ]);
+  });
+
+  it('save button, status hints, save state, delete confirmation, leave text', () => {
+    expect(saveButtonLabel('visible')).toBe('Speichern und veröffentlichen');
+    expect(saveButtonLabel('sold-out')).toBe('Speichern und veröffentlichen');
+    expect(saveButtonLabel('hidden')).toBe('Als Entwurf speichern');
+    expect(statusChangeHint('visible', 'visible')).toBe('');
+    expect(statusChangeHint('hidden', 'visible')).toBe('Nach dem Speichern erscheint der Artikel im Shop.');
+    expect(statusChangeHint('hidden', 'sold-out')).toBe('Nach dem Speichern erscheint der Artikel im Shop.');
+    expect(statusChangeHint('visible', 'hidden')).toContain('verschwindet der Artikel aus dem Shop');
+    expect(statusChangeHint('visible', 'sold-out')).toBe('Nach dem Speichern ist der Artikel nicht mehr bestellbar. Die Produktseite zeigt «Frag per Mail nach».');
+    expect(statusOptionText('visible', '')).toBe('Im Shop, bestellbar. Braucht einen Preis.');
+    expect(statusOptionText('visible', '39')).toBe('Im Shop, bestellbar.');
+    expect(saveStateText('clean', 'visible')).toBe('Keine Änderungen · live im Shop');
+    expect(saveStateText('clean', 'hidden')).toBe('Keine Änderungen · ausgeblendet, nicht im Shop');
+    expect(saveStateText('saved', 'visible', '2027-01-08T08:14:00Z')).toBe('Gespeichert um 09:14 · jetzt live im Shop');
+    expect(saveStateText('saved', 'hidden', '2027-07-08T07:14:00Z')).toBe('Gespeichert um 09:14 · ausgeblendet, nicht im Shop');
+    expect(saveStateText('failed', 'visible')).toBe('Nicht gespeichert');
+    expect(deleteConfirm(product())).toEqual({
+      title: '«SUP Board Lock» löschen?',
+      text: 'Der Artikel und seine 2 Bilder verschwinden sofort aus dem Shop und aus der Verwaltung. Wer ihn im Warenkorb hat, kann ihn nicht mehr bestellen. Bestehende Bestellungen bleiben unverändert. Das lässt sich nicht rückgängig machen.',
+    });
+    expect(deleteConfirm(product({ images: [product().images[0]] })).text).toMatch(/^Der Artikel und sein Bild verschwinden/);
+    expect(leaveText('/admin/')).toBe('Wenn du jetzt zu «Bestellungen» wechselst, gehen sie verloren.');
+    expect(leaveText('/admin/kennzahlen')).toBe('Wenn du jetzt zu «Kennzahlen» wechselst, gehen sie verloren.');
+    expect(leaveText('/admin/artikel')).toBe('Wenn du jetzt zu «Artikel» wechselst, gehen sie verloren.');
+  });
+
+  it('www hints: 3D rendering and PLATZHALTER as notices, nothing for photos', () => {
+    const p = product();
+    expect(wwwHints(p)).toEqual([{ title: 'Bild 1 ist eine 3D-Darstellung.', text: 'Für den Go-live auf www braucht es Fotos des echten Teils.' }]);
+    const photo = product({ images: p.images.map(({ rendering: _r, ...rest }) => rest), description: { de: ['PLATZHALTER'], en: ['x'] } });
+    expect(wwwHints(photo)).toEqual([{ title: 'Ein Text enthält PLATZHALTER.', text: 'Auf www blockiert das den Go-live.' }]);
+  });
+
+  it('a draft kept over a new login comes back only for the same product and version', () => {
+    const form = { ...formFromProduct(product()), price: '42' };
+    const text = draftText('sup-board-lock', 3, form);
+    expect(parseProductDraft(text, 'sup-board-lock', 3, 2)).toEqual(form);
+    expect(parseProductDraft(text, 'sup-board-lock', 4, 2)).toBeUndefined();
+    expect(parseProductDraft(text, 'other', 3, 2)).toBeUndefined();
+    expect(parseProductDraft(text, 'sup-board-lock', 3, 3)).toBeUndefined();
+    expect(parseProductDraft('{', 'sup-board-lock', 3, 2)).toBeUndefined();
+    expect(parseProductDraft(null, 'sup-board-lock', 3, 2)).toBeUndefined();
+  });
+
+  it('If-Match and ETag', () => {
+    expect(ifMatch(3)).toBe('"3"');
+    expect(versionFromEtag('"4"', 3)).toBe(4);
+    expect(versionFromEtag('W/"5"', 3)).toBe(5);
+    expect(versionFromEtag(undefined, 3)).toBe(3);
+    expect(versionFromEtag('abc', 3)).toBe(3);
+  });
+});
+
+describe('Artikel: change log (E04-REQ-73, -74)', () => {
+  const me = { username: '7f3c-uuid', email: 'betreiber@digitaluniverse.ch' };
+
+  it('who: own user name → e-mail, seed → «Übernahme», others raw', () => {
+    expect(actorName('7f3c-uuid', me)).toBe('betreiber@digitaluniverse.ch');
+    expect(actorName('seed', me)).toBe('Übernahme');
+    expect(actorName('other-uuid', me)).toBe('other-uuid');
+    expect(actorName('7f3c-uuid', {})).toBe('7f3c-uuid');
+    expect(actorName('7f3c-uuid', { username: '7f3c-uuid' })).toBe('7f3c-uuid');
+  });
+
+  it('line: Swiss time, who, changed fields in German, version from → to', () => {
+    expect(logLine({ at: '2027-01-08T08:14:00Z', action: 'update', by: '7f3c-uuid', fromVersion: 1, toVersion: 2, changed: ['price', 'status'] }, me)).toEqual({
+      when: '08.01. 09:14',
+      who: 'betreiber@digitaluniverse.ch',
+      what: 'Geändert: Preis, Status · Version 1 → 2',
+    });
+    expect(logLine({ at: '2027-07-08T08:14:00Z', action: 'seed', by: 'seed', toVersion: 1 }, me)).toEqual({
+      when: '08.07. 10:14',
+      who: 'Übernahme',
+      what: 'Übernommen · Version 1',
+    });
+    expect(logLine({ at: '2027-01-08T08:14:00Z', action: 'reorder', by: 'x', fromVersion: 2, toVersion: 3, changed: ['order'] }, me).what).toBe(
+      'Reihenfolge geändert · Version 2 → 3',
+    );
+    expect(logLine({ at: '2027-01-08T08:14:00Z', action: 'update', by: 'x', changed: ['images', 'description', 'name', 'short'] }, me).what).toBe(
+      'Geändert: Bilder, Beschreibung, Name, Kurztext',
+    );
+    expect(logLine({ at: '2027-01-08T08:14:00Z', action: 'delete', by: 'x', fromVersion: 4 }, me).what).toBe('Gelöscht · Version 4');
+  });
+
+  it('ID token: e-mail and Cognito user name for the display, nothing else', () => {
+    const payload = btoa(JSON.stringify({ 'cognito:username': '7f3c-uuid', email: 'betreiber@digitaluniverse.ch', sub: 's', 'custom:x': 'ü' }))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    expect(idTokenClaims(`h.${payload}.sig`)).toEqual({ username: '7f3c-uuid', email: 'betreiber@digitaluniverse.ch' });
+    expect(idTokenClaims('nope')).toBeUndefined();
+    expect(idTokenClaims('a.!!!.b')).toBeUndefined();
+    expect(idTokenClaims(undefined)).toBeUndefined();
+    expect(parseUser(JSON.stringify({ username: 'u', email: 'e@x.ch' }))).toEqual({ username: 'u', email: 'e@x.ch' });
+    expect(parseUser(null)).toEqual({});
+    expect(parseUser('{')).toEqual({});
+  });
+});
+
 describe('AD-21: customer text only as text', () => {
   const dir = fileURLToPath(new URL('../src/scripts/admin/', import.meta.url));
   const sources = [
@@ -290,6 +682,11 @@ describe('AD-21: customer text only as text', () => {
     fileURLToPath(new URL('../src/pages/admin/index.astro', import.meta.url)),
     fileURLToPath(new URL('../src/components/admin/AdminShell.astro', import.meta.url)),
   ];
+
+  it('the check covers the scripts of the page «Artikel»', () => {
+    const names = sources.map((f) => f.replace(/\\/g, '/').split('/').pop());
+    expect(names).toEqual(expect.arrayContaining(['app.ts', 'api.ts', 'auth.ts', 'views.ts', 'products-api.ts', 'products-views.ts', 'admin.ts']));
+  });
 
   it('no innerHTML, outerHTML, insertAdjacentHTML, document.write, set:html, cookie or localStorage in the admin', () => {
     for (const file of sources) {
@@ -352,6 +749,24 @@ describe('AD-21: customer text only as text', () => {
       const walk = (n: FakeNode) => (n.kind === 'text' ? texts.push(n.data!) : n.children.forEach(walk));
       created.forEach(walk);
       expect(texts).toContain('<script>alert(1)</script>');
+    });
+
+    it('E04-REQ-64: navigation «Bestellungen · Artikel · Kennzahlen · Abmelden», «Artikel» current on its pages', async () => {
+      Object.defineProperty(globalThis, 'document', { value: fakeDocument, configurable: true });
+      const { nav } = await import('../src/scripts/admin/views');
+      const node = nav('products', () => {}, () => {}) as unknown as FakeNode;
+      expect(node.children.map((c) => c.children[0].data)).toEqual(['Bestellungen', 'Artikel', 'Kennzahlen', 'Abmelden']);
+      expect(node.children.map((c) => c.attrs.href)).toEqual(['/admin/', '/admin/artikel', '/admin/kennzahlen', undefined]);
+      expect(node.children.map((c) => c.attrs['aria-current'])).toEqual([undefined, 'page', undefined, undefined]);
+    });
+
+    it('product status pill: label as a text node, no element from text', async () => {
+      Object.defineProperty(globalThis, 'document', { value: fakeDocument, configurable: true });
+      const { productPill } = await import('../src/scripts/admin/products-views');
+      const pill = productPill('sold-out') as unknown as FakeNode;
+      expect(pill.attrs.class).toBe('status-pill product-sold-out');
+      expect(pill.children[1]).toEqual({ kind: 'text', data: 'Ausverkauft', attrs: {}, children: [] });
+      expect(created.some((n) => n.tag === 'script')).toBe(false);
     });
 
     it('E04-REQ-56: the detail shows «Storno fällig» in error for an order unpaid for 15 days', async () => {
