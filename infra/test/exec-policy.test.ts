@@ -20,7 +20,9 @@ const template = parse(
   readFileSync(fileURLToPath(new URL('../bootstrap/bootstrap-template.yaml', import.meta.url)), 'utf8'),
 );
 const policy = template.Resources.CloudFormationExecutionPolicy;
-const statements: Statement[] = policy.Properties.PolicyDocument.Statement;
+const policy2 = template.Resources.CloudFormationExecutionPolicy2;
+const policies = [policy, policy2];
+const statements: Statement[] = policies.flatMap((p) => p.Properties.PolicyDocument.Statement);
 const actions = (s: Statement) => [s.Action].flat();
 const resources = (s: Statement) => JSON.stringify([s.Resource].flat());
 const allActions = statements.flatMap(actions);
@@ -77,6 +79,31 @@ describe('CloudFormation execution policy (E04-REQ-38)', () => {
   it('is a managed policy named du-cdk-cfn-exec-<region>', () => {
     expect(policy.Type).toBe('AWS::IAM::ManagedPolicy');
     expect(policy.Properties.ManagedPolicyName).toEqual({ 'Fn::Sub': 'du-cdk-cfn-exec-${AWS::Region}' });
+    expect(policy2.Type).toBe('AWS::IAM::ManagedPolicy');
+    expect(policy2.Properties.ManagedPolicyName).toEqual({ 'Fn::Sub': 'du-cdk-cfn-exec-2-${AWS::Region}' });
+  });
+
+  it('keeps each managed policy under the IAM limit of 6144 characters', () => {
+    // Size as IAM counts it: JSON without whitespace, Fn::Sub placeholders replaced by real values.
+    const render = (v: unknown): unknown => {
+      if (Array.isArray(v)) return v.map(render);
+      if (v && typeof v === 'object') {
+        const o = v as Record<string, unknown>;
+        if (typeof o['Fn::Sub'] === 'string') {
+          return o['Fn::Sub']
+            .replaceAll('${AWS::Partition}', 'aws')
+            .replaceAll('${AWS::Region}', 'eu-central-1')
+            .replaceAll('${AWS::AccountId}', '386691060292')
+            .replaceAll('${Qualifier}', 'du');
+        }
+        return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, render(x)]));
+      }
+      return v;
+    };
+    for (const p of policies) {
+      const size = JSON.stringify(render(p.Properties.PolicyDocument)).length;
+      expect(size, p.Properties.ManagedPolicyName['Fn::Sub']).toBeLessThan(5800);
+    }
   });
 
   it('replaces AdministratorAccess on the exec role when no policies are passed', () => {
@@ -84,6 +111,7 @@ describe('CloudFormation execution policy (E04-REQ-38)', () => {
     expect(arns['Fn::If'][0]).toBe('HasCloudFormationExecutionPolicies');
     expect(arns['Fn::If'][1]).toEqual({ Ref: 'CloudFormationExecutionPolicies' });
     expect(JSON.stringify(arns)).toContain('{"Ref":"CloudFormationExecutionPolicy"}');
+    expect(JSON.stringify(arns)).toContain('{"Ref":"CloudFormationExecutionPolicy2"}');
     expect(JSON.stringify(template)).not.toContain('AdministratorAccess');
   });
 

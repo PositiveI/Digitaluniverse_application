@@ -731,6 +731,7 @@ Resources:
               - HasTrustedAccounts
               - Ref: AWS::NoValue
               - - Ref: CloudFormationExecutionPolicy
+                - Ref: CloudFormationExecutionPolicy2
       RoleName:
         Fn::Sub: cdk-${Qualifier}-cfn-exec-role-${AWS::AccountId}-${AWS::Region}
       PermissionsBoundary:
@@ -918,6 +919,17 @@ Resources:
               - ses:UntagResource
             Resource:
               Fn::Sub: arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/digitaluniverse.ch
+  # Part 2 of the execution policy: IAM limits one managed policy to 6144 characters (E04-REQ-38).
+  CloudFormationExecutionPolicy2:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName:
+        Fn::Sub: du-cdk-cfn-exec-2-${AWS::Region}
+      Description: CloudFormation execution policy of the du-* stacks, part 2 (E04-REQ-38)
+      Path: /
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
           - Sid: CognitoUserPools
             Effect: Allow
             Action:

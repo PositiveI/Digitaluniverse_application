@@ -61,8 +61,9 @@ npx cdk bootstrap aws://386691060292/eu-central-1 aws://386691060292/us-east-1 \
 ```
 
 The template limits the CloudFormation execution role (E04-REQ-38): without
-`--cloudformation-execution-policies` it attaches the managed policy `du-cdk-cfn-exec-<region>`
-(resource `CloudFormationExecutionPolicy`) instead of `AdministratorAccess`. The policy allows only the
+`--cloudformation-execution-policies` it attaches the managed policies `du-cdk-cfn-exec-<region>` and
+`du-cdk-cfn-exec-2-<region>` (resources `CloudFormationExecutionPolicy` and `CloudFormationExecutionPolicy2`,
+split because IAM allows at most 6144 characters per policy) instead of `AdministratorAccess`. They allow only the
 services of the `du-*` stacks; IAM only for `role/du-*`, `policy/du-*` and the GitHub OIDC provider,
 Lambda only `function:du-*`, DynamoDB only `table/du-*`; managed policies may be attached only from an
 allowed list (today `AWSLambdaBasicExecutionRole`). `infra/test/exec-policy.test.ts` fails when a stack
