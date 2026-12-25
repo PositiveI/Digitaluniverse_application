@@ -4,7 +4,7 @@
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadCatalog, wwwRules, writeCatalog } from '../scripts/fetch-catalog.mjs';
 import { parsePublicCatalog } from '../../shared/src/products.ts';
 import { fixtureCatalog } from './fixtures';
@@ -15,6 +15,8 @@ const answer = (status: number, body?: unknown) => async () =>
 const now = new Date('2026-12-25T10:00:00Z');
 
 describe('fetch-catalog', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it('reads the catalogue of DU_CATALOG_URL (200) and checks it', async () => {
     const urls: string[] = [];
     const result = await loadCatalog({
@@ -31,6 +33,8 @@ describe('fetch-catalog', () => {
   });
 
   it('falls back to content/products/ with a warning when DU_CATALOG_URL is unset or answers 404', async () => {
+    // The deploy workflows set DU_CATALOG_URL; the «unset» cases must not read it.
+    vi.stubEnv('DU_CATALOG_URL', '');
     for (const options of [{ url: '' }, { url: undefined }, { url: URL_, fetchImpl: answer(404) }]) {
       const result = await loadCatalog({ stage: '', now, ...options });
       expect(result.source).toBe('fallback');
