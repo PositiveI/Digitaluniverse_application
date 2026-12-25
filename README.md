@@ -5,10 +5,11 @@ Website of Digital Universe: static pages in German and English (Astro) on AWS
 
 | Directory | Content |
 |---|---|
-| `site/` | Astro site, pages under `/de/` and `/en/`, shared layout with language switch and footer |
+| `site/` | Astro site, pages under `/de/` and `/en/`, shared layout with language switch and footer, design «Orbit» |
 | `infra/` | CDK app: stacks `du-shared`, `du-<stage>-cert`, `du-<stage>-web`; CloudFront Function `functions/lang-redirect.js` |
 | `infra/bootstrap/` | CDK bootstrap template (qualifier `du`, deploy role limited to `du-*` stacks) |
-| `.github/workflows/` | `deploy-test.yml`: every push to `main` goes to `test.digitaluniverse.ch` |
+| `.github/workflows/` | `deploy-test.yml`: every push to `main` goes to `test.digitaluniverse.ch`; `deploy-prod.yml`: every tag `v*` goes to `www.digitaluniverse.ch` |
+| `hoststar/` | `.htaccess` for the Hoststar webspace: 301 from `digitaluniverse.ch` to `https://www.digitaluniverse.ch` |
 
 ## Development
 
@@ -63,6 +64,55 @@ npx cdk bootstrap aws://386691060292/eu-central-1 aws://386691060292/us-east-1 \
 2. `npx cdk deploy du-test-web --profile du`, then set the CNAME `test` at Hoststar to the
    output `DistributionDomainName`.
 3. Push to GitHub; from then on every push to `main` deploys `du-test-*` via OIDC (role `du-github-deploy`).
+
+`du-shared` is never deployed by a workflow. After a change to it (e.g. the trust of the deploy role,
+which admits `refs/heads/main` and `refs/tags/v*`), deploy it locally:
+`npx cdk deploy du-shared --profile du`.
+
+## Release to www (prod)
+
+`www.digitaluniverse.ch` is the stage `prod` (stacks `du-prod-cert` in us-east-1 and `du-prod-web`).
+It is deployed by `.github/workflows/deploy-prod.yml` when a tag `v*` is pushed:
+`npm ci` → typecheck → `npm test` (builds) → `npm run check:release -w site` → OIDC login →
+`cdk deploy 'du-prod-*'`. The `du-test-*` stacks are not touched.
+
+`check:release` fails and names the files while `site/dist` contains `PLATZHALTER`. The operator data
+of the imprint and the privacy policy lives in `site/src/imprint.ts`; fields not delivered yet are
+marked `PLATZHALTER`, so no release can go to www before the imprint is complete.
+
+```sh
+npm run build && npm run check:release -w site   # locally: exit 1 while a PLATZHALTER is left
+git tag v1.0.0 && git push origin v1.0.0         # release
+```
+
+### Steps of the operator for the first release
+
+1. Deliver the imprint data (name, postal address, e-mail, UID if any) and enter it in
+   `site/src/imprint.ts`; check the texts on `test.digitaluniverse.ch`.
+2. Set the tag `v1.0.0` (see above). The first run creates `du-prod-cert`; the wildcard certificate
+   `*.digitaluniverse.ch` validates with the CNAME that is already at Hoststar.
+3. At Hoststar, set the CNAME `www` to the output `DistributionDomainName` of `du-prod-web`.
+   The old `www` record is replaced and the old site disappears.
+4. At Hoststar, first enable SSL (Let's Encrypt) for `digitaluniverse.ch`: the ACM wildcard
+   `*.digitaluniverse.ch` does not cover the apex, so without it `https://digitaluniverse.ch` fails
+   with a certificate error instead of redirecting. Then upload `hoststar/.htaccess` to the web root of
+   `digitaluniverse.ch`: it redirects
+   `http(s)://digitaluniverse.ch/<path>` with 301 to `https://www.digitaluniverse.ch/<path>`.
+   The apex record, MX and SPF stay unchanged; never set a CNAME on the apex (mail).
+5. Check: `curl -I http://digitaluniverse.ch/` and `curl -I https://digitaluniverse.ch/` (valid
+   certificate, no `-k`) → 301 to `https://www.digitaluniverse.ch/`;
+   `curl -I https://www.digitaluniverse.ch/` → 302 to `/de/` or `/en/` (cookie `lang`, then `Accept-Language`).
+
+## Design
+
+Design «Orbit» from the brand folder (DESIGN.md, BRAND.md): tokens as CSS variables in
+`site/src/styles/tokens.css`, base styles in `site/src/styles/global.css`, web dark only.
+Fonts Poppins, Inter and JetBrains Mono come from `@fontsource` (latin subset) and are served from the
+own domain; logo `site/src/assets/du-mark.svg`, favicon `site/public/favicon.svg`. Nothing is loaded
+from other domains at runtime (a test checks the build).
+
+The home page shows the areas from `site/src/areas.ts`. A card links only when its `href` is set
+(«Zur Seite →» / «Zum Shop →»); otherwise it is no link and says «Seite folgt» / «Shop folgt».
 
 The budget `du-monthly-cost` (USD 5 per month) e-mails `info@digitaluniverse.ch`.
 CloudFront access logs are written to the access log bucket (output `AccessLogBucketName`,

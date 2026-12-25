@@ -1,0 +1,10 @@
+# E01-REQ-14: digitaluniverse.ch (Hoststar webspace) redirects permanently to the main address
+# https://www.digitaluniverse.ch, keeping path and query: /x?y -> https://www.digitaluniverse.ch/x?y
+# Upload this file to the web root of digitaluniverse.ch at Hoststar. The DNS (apex A record, MX,
+# SPF) stays as it is; www points via CNAME to CloudFront (du-prod-web).
+# Prerequisite: enable SSL (Let's Encrypt) for digitaluniverse.ch at Hoststar first. The ACM
+# wildcard *.digitaluniverse.ch does not cover the apex, so without it https://digitaluniverse.ch
+# fails with a certificate error before this redirect can answer.
+RewriteEngine On
+RewriteCond %{HTTP_HOST} ^digitaluniverse\.ch$ [NC]
+RewriteRule ^(.*)$ https://www.digitaluniverse.ch/$1 [R=301,L]

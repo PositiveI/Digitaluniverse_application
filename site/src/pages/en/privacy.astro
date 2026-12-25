@@ -1,8 +1,109 @@
 ---
+// Privacy policy under the Swiss FADP / revDSG (E01-REQ-08, INV-4). Operator data from src/imprint.ts.
+// Facts from operations: AWS Frankfurt, CloudFront with access logs (395 days),
+// the only cookie "lang" (AD-3, AD-12), no tracking, self-hosted fonts.
 import Base from '../../layouts/Base.astro';
+import OperatorAddress from '../../components/OperatorAddress.astro';
+import { operator } from '../../imprint';
 ---
 
-<Base lang="en" title="Privacy">
-  <h1>Privacy</h1>
-  <p>Placeholder: the privacy policy follows in story 1.2.</p>
+<Base
+  lang="en"
+  title="Privacy"
+  description="Privacy policy of digitaluniverse.ch: hosting at AWS, access logs, one cookie for the language, no tracking."
+>
+  <article class="prose wrap">
+    <span class="label">Legal</span>
+    <h1>Privacy policy</h1>
+    <p class="lead">
+      This website needs very little data: no tracking, no advertising, a single cookie for the language. This
+      page explains what is still collected during a visit and why.
+    </p>
+    <p>
+      It is governed by the Swiss Federal Act on Data Protection (FADP, in German revDSG). The policy applies to
+      the website digitaluniverse.ch and all its pages.
+    </p>
+
+    <h2>Controller</h2>
+    <OperatorAddress lang="en" />
+
+    <h2>Hosting at Amazon Web Services</h2>
+    <p>
+      The website is hosted by Amazon Web Services (AWS) in the Frankfurt am Main data centre, Germany (region
+      eu-central-1). Pages are delivered through the Amazon CloudFront network: each request is answered by a
+      nearby location in Europe or North America. The contracting party is Amazon Web Services EMEA SARL,
+      Luxembourg.
+    </p>
+    <p>
+      AWS belongs to a group based in the USA, so access from the USA cannot be ruled out. AWS is certified under
+      the Swiss-U.S. Data Privacy Framework; in addition, the standard contractual clauses of the AWS data
+      processing addendum apply.
+    </p>
+
+    <h2>Access logs</h2>
+    <p>For every page request, CloudFront stores an entry in the access log:</p>
+    <ul>
+      <li>IP address of the device;</li>
+      <li>date and time;</li>
+      <li>requested address and response code;</li>
+      <li>the previously visited page (referrer), if the browser sends it;</li>
+      <li>browser and operating system (user agent).</li>
+    </ul>
+    <p>
+      Cookies are not logged. The logs serve secure operation, troubleshooting and an evaluation of visits that is
+      not related to individual persons, for example how many visitors go from here to the Windsports app. They are
+      kept in non-public storage at AWS in Frankfurt and deleted automatically after 13 months.
+    </p>
+
+    <h2>Cookie "lang"</h2>
+    <p>
+      The website sets exactly one cookie: <code>lang</code>. It is only created when someone changes the language
+      with the switch "DE · EN", and it contains only <code>de</code> or <code>en</code>. On the next visit the
+      website opens in the same language. The cookie lasts one year and can be deleted in the browser at any
+      time. Without the cookie, the language follows the language setting of the browser.
+    </p>
+
+    <h2>No tracking</h2>
+    <p>
+      There is no Google Analytics and no other analytics or tracking tool, no advertising and no embedded content
+      from social networks.
+    </p>
+
+    <h2>Fonts</h2>
+    <p>
+      The fonts Poppins, Inter and JetBrains Mono are self-hosted and come from our own server. A visit creates no
+      connection to Google Fonts or any other provider.
+    </p>
+
+    <h2>Disclosure</h2>
+    <p>
+      Data is not sold and not passed on to third parties. The exceptions are AWS as processor for the hosting,
+      and legal obligations.
+    </p>
+
+    <h2>Your rights under the FADP (revDSG)</h2>
+    <p>Anyone who believes we hold data about them has in particular these rights under the FADP:</p>
+    <ul>
+      <li>access to the data processed;</li>
+      <li>correction of incorrect data;</li>
+      <li>deletion or restriction of processing;</li>
+      <li>receiving the data in a common format;</li>
+      <li>objection to processing.</li>
+    </ul>
+    <p>
+      An e-mail to <a href={`mailto:${operator.email}`}>{operator.email}</a> is enough. Proof of identity may be
+      requested.
+    </p>
+    <p>
+      Complaints can be filed with the Federal Data Protection and Information Commissioner (FDPIC, in German
+      EDÖB): <a href="https://www.edoeb.admin.ch/">www.edoeb.admin.ch</a>.
+    </p>
+
+    <h2>Changes</h2>
+    <p>
+      When new features are added, such as a shop or an enquiry form, this policy will be updated. The version
+      published here applies.
+    </p>
+    <p class="label">Last updated: December 2026</p>
+  </article>
 </Base>

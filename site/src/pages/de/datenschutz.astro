@@ -1,8 +1,110 @@
 ---
+// Datenschutzerklärung nach revDSG (E01-REQ-08, INV-4). Betreiberangaben aus src/imprint.ts.
+// Fakten aus dem Betrieb: AWS Frankfurt, CloudFront mit Zugriffsprotokollen (395 Tage),
+// einziges Cookie «lang» (AD-3, AD-12), kein Tracking, Schriften selbst ausgeliefert.
 import Base from '../../layouts/Base.astro';
+import OperatorAddress from '../../components/OperatorAddress.astro';
+import { operator } from '../../imprint';
 ---
 
-<Base lang="de" title="Datenschutz">
-  <h1>Datenschutz</h1>
-  <p>Platzhalter: Die Datenschutzerklärung folgt in Story 1.2.</p>
+<Base
+  lang="de"
+  title="Datenschutz"
+  description="Datenschutzerklärung von digitaluniverse.ch: Hosting bei AWS, Zugriffsprotokolle, ein Cookie für die Sprache, kein Tracking."
+>
+  <article class="prose wrap">
+    <span class="label">Rechtliches</span>
+    <h1>Datenschutz</h1>
+    <p class="lead">
+      Diese Website kommt mit sehr wenigen Daten aus: kein Tracking, keine Werbung, ein einziges Cookie für die
+      Sprache. Hier steht, was beim Besuch trotzdem anfällt und warum.
+    </p>
+    <p>
+      Massgebend ist das Schweizer Datenschutzgesetz (revDSG). Die Erklärung gilt für die Website
+      digitaluniverse.ch mit allen Unterseiten.
+    </p>
+
+    <h2>Verantwortlicher</h2>
+    <OperatorAddress lang="de" />
+
+    <h2>Hosting bei Amazon Web Services</h2>
+    <p>
+      Die Website liegt bei Amazon Web Services (AWS) im Rechenzentrum Frankfurt am Main, Deutschland
+      (Region eu-central-1). Ausgeliefert werden die Seiten über das Netz Amazon CloudFront: Eine Anfrage
+      beantwortet jeweils ein nahe gelegener Standort in Europa oder Nordamerika. Vertragspartner ist Amazon Web
+      Services EMEA SARL, Luxemburg.
+    </p>
+    <p>
+      AWS gehört zu einem Konzern mit Sitz in den USA. Ein Zugriff aus den USA ist darum nicht ausgeschlossen.
+      AWS ist nach dem Swiss-U.S. Data Privacy Framework zertifiziert; zusätzlich gelten die
+      Standardvertragsklauseln der Datenschutzvereinbarung von AWS.
+    </p>
+
+    <h2>Zugriffsprotokolle</h2>
+    <p>Bei jedem Aufruf einer Seite speichert CloudFront einen Eintrag im Zugriffsprotokoll:</p>
+    <ul>
+      <li>IP-Adresse des Geräts;</li>
+      <li>Datum und Uhrzeit;</li>
+      <li>aufgerufene Adresse und Antwortcode;</li>
+      <li>die zuvor besuchte Seite (Referrer), falls der Browser sie mitschickt;</li>
+      <li>Browser und Betriebssystem (User-Agent).</li>
+    </ul>
+    <p>
+      Cookies werden nicht protokolliert. Die Protokolle dienen dem sicheren Betrieb, der Fehlersuche und einer
+      Auswertung der Besuche ohne Bezug auf einzelne Personen, zum Beispiel wie viele Besucher von hier zur
+      Windsports-App gehen. Sie liegen in einem nicht öffentlichen Speicher bei AWS in Frankfurt und werden nach
+      13 Monaten automatisch gelöscht.
+    </p>
+
+    <h2>Cookie «lang»</h2>
+    <p>
+      Die Website setzt genau ein Cookie: <code>lang</code>. Es entsteht erst, wenn jemand über die Umschaltung
+      «DE · EN» die Sprache wechselt, und enthält nur <code>de</code> oder <code>en</code>. Beim nächsten Besuch
+      öffnet sich die Website damit in derselben Sprache. Das Cookie gilt ein Jahr und lässt sich im Browser
+      jederzeit löschen. Ohne Cookie richtet sich die Sprache nach der Spracheinstellung des Browsers.
+    </p>
+
+    <h2>Kein Tracking</h2>
+    <p>
+      Es gibt kein Google Analytics und kein anderes Analyse- oder Tracking-Werkzeug, keine Werbung und keine
+      eingebetteten Inhalte sozialer Netzwerke.
+    </p>
+
+    <h2>Schriften</h2>
+    <p>
+      Die Schriften Poppins, Inter und JetBrains Mono sind selbst gehostet und kommen vom eigenen Server. Beim
+      Besuch entsteht keine Verbindung zu Google Fonts oder anderen Anbietern.
+    </p>
+
+    <h2>Weitergabe</h2>
+    <p>
+      Daten werden nicht verkauft und nicht an Dritte weitergegeben. Ausnahme ist AWS als Auftragsbearbeiter für
+      das Hosting, oder eine gesetzliche Pflicht.
+    </p>
+
+    <h2>Rechte nach revDSG</h2>
+    <p>Wer Daten über sich vermutet, hat nach dem revDSG insbesondere diese Rechte:</p>
+    <ul>
+      <li>Auskunft über die bearbeiteten Daten;</li>
+      <li>Berichtigung unrichtiger Daten;</li>
+      <li>Löschung oder Einschränkung der Bearbeitung;</li>
+      <li>Herausgabe der Daten in einem gängigen Format;</li>
+      <li>Widerspruch gegen eine Bearbeitung.</li>
+    </ul>
+    <p>
+      Eine E-Mail an <a href={`mailto:${operator.email}`}>{operator.email}</a> genügt. Zur Prüfung der Identität
+      kann ein Nachweis verlangt werden.
+    </p>
+    <p>
+      Beschwerden nimmt der Eidgenössische Datenschutz- und Öffentlichkeitsbeauftragte (EDÖB) entgegen:
+      {' '}<a href="https://www.edoeb.admin.ch/">www.edoeb.admin.ch</a>.
+    </p>
+
+    <h2>Änderungen</h2>
+    <p>
+      Kommen neue Funktionen hinzu, etwa ein Shop oder ein Anfrageformular, wird diese Erklärung angepasst. Es
+      gilt die hier veröffentlichte Fassung.
+    </p>
+    <p class="label">Stand: Dezember 2026</p>
+  </article>
 </Base>

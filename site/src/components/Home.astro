@@ -1,0 +1,68 @@
+---
+// Home page «Labor» for both languages (E01-REQ-09): stage with pill, title with one
+// gradient highlight, intro and the three area cards from areas.ts.
+import Base from '../layouts/Base.astro';
+import AreaCard from './AreaCard.astro';
+import { areas } from '../areas';
+import { ui, type Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const t = ui[lang];
+---
+
+<Base lang={lang} title={t.homeTitle} description={t.homeDescription}>
+  <section class="stage wrap">
+    <span class="pill">{t.homePill}</span>
+    <h1>
+      {t.homeHeadingBefore}<span class="grad">{t.homeHeadingHighlight}</span>{t.homeHeadingAfter}
+    </h1>
+    <p class="intro">{t.homeIntro}</p>
+  </section>
+  <section class="areas wrap" aria-label={t.areasLabel}>
+    {areas.map((area) => <AreaCard area={area} lang={lang} />)}
+  </section>
+</Base>
+
+<style>
+  .stage {
+    padding-top: var(--space-18);
+    padding-bottom: var(--space-18);
+    text-align: center;
+  }
+  h1 {
+    max-width: 880px;
+    margin: var(--space-4) auto 18px;
+    font-size: var(--text-display);
+    line-height: 1.06;
+    letter-spacing: -0.02em;
+  }
+  .intro {
+    max-width: 620px;
+    margin: 0 auto;
+    font-size: var(--text-body-lg);
+    color: var(--ink-muted);
+  }
+  .areas {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 18px;
+    padding-bottom: var(--section-gap);
+  }
+  @media (max-width: 899.98px) {
+    .stage {
+      padding-top: var(--space-12);
+      padding-bottom: var(--space-12);
+    }
+    h1 {
+      font-size: var(--text-display-mobile);
+      line-height: 1.1;
+    }
+    .areas {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

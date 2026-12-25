@@ -1,5 +1,6 @@
 // UI texts and slug pairs for both languages (AD-3, INV-8).
-// Page content lives in the pages; this file only holds what the shared layout needs.
+// Texts of the shared layout and the home page; the legal texts live in their pages,
+// the areas in areas.ts and the operator data in imprint.ts.
 
 export const languages = ['de', 'en'] as const;
 export type Lang = (typeof languages)[number];
@@ -7,25 +8,55 @@ export type Lang = (typeof languages)[number];
 export const ui = {
   de: {
     siteName: 'Digital Universe',
+    homeLabel: 'Digital Universe, zur Startseite',
     switchLabel: 'Sprache',
     switchTo: 'English',
     imprint: 'Impressum',
     privacy: 'Datenschutz',
     footerLabel: 'Rechtliches',
     notFoundTitle: 'Seite nicht gefunden',
+    notFoundLabel: 'Fehler 404',
     notFoundText: 'Diese Seite gibt es nicht.',
-    backHome: 'Zur Startseite',
+    backHome: 'Zurück zur Startseite',
+    homeTitle: 'Das Labor',
+    homeDescription:
+      'Digital Universe ist ein Labor für eigene Ideen: Garmin-Apps, 3D-Druckteile und Enterprise Architektur.',
+    homePill: 'Das Labor von Digital Universe',
+    homeHeadingBefore: 'Aus Ideen werden ',
+    homeHeadingHighlight: 'Produkte, die laufen',
+    homeHeadingAfter: '.',
+    homeIntro: 'Garmin-Apps, 3D-Druckteile und Enterprise Architektur – digital gedacht, Ende zu Ende gebaut.',
+    areasLabel: 'Bereiche',
+    areaLivePage: 'Zur Seite →',
+    areaLiveShop: 'Zum Shop →',
+    areaSoonPage: 'Seite folgt',
+    areaSoonShop: 'Shop folgt',
   },
   en: {
     siteName: 'Digital Universe',
+    homeLabel: 'Digital Universe, home page',
     switchLabel: 'Language',
     switchTo: 'Deutsch',
     imprint: 'Imprint',
     privacy: 'Privacy',
     footerLabel: 'Legal',
     notFoundTitle: 'Page not found',
+    notFoundLabel: 'Error 404',
     notFoundText: 'This page does not exist.',
-    backHome: 'Go to the home page',
+    backHome: 'Back to the home page',
+    homeTitle: 'The lab',
+    homeDescription:
+      'Digital Universe is a lab for its own ideas: Garmin apps, 3D-printed parts and enterprise architecture.',
+    homePill: 'The Digital Universe lab',
+    homeHeadingBefore: 'Turning ideas into ',
+    homeHeadingHighlight: 'products that work',
+    homeHeadingAfter: '.',
+    homeIntro: 'Garmin apps, 3D-printed parts and enterprise architecture – digital first, built end to end.',
+    areasLabel: 'Areas',
+    areaLivePage: 'Visit page →',
+    areaLiveShop: 'Visit shop →',
+    areaSoonPage: 'Page coming soon',
+    areaSoonShop: 'Shop coming soon',
   },
 } as const satisfies Record<Lang, Record<string, string>>;
 

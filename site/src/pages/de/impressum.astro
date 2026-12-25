@@ -1,8 +1,44 @@
 ---
+// Impressum (E01-REQ-08, INV-4). Betreiberangaben aus src/imprint.ts.
 import Base from '../../layouts/Base.astro';
+import OperatorAddress from '../../components/OperatorAddress.astro';
+import { operator } from '../../imprint';
+import { pagePath } from '../../i18n';
 ---
 
-<Base lang="de" title="Impressum">
-  <h1>Impressum</h1>
-  <p>Platzhalter: Das Impressum folgt in Story 1.2.</p>
+<Base lang="de" title="Impressum" description="Impressum von digitaluniverse.ch: Verantwortlicher, Adresse und Kontakt.">
+  <article class="prose wrap">
+    <span class="label">Rechtliches</span>
+    <h1>Impressum</h1>
+    <p class="lead">Angaben zum Betreiber der Website digitaluniverse.ch.</p>
+
+    <h2>Verantwortlich für den Inhalt</h2>
+    <OperatorAddress lang="de" />
+    {operator.uid && <p>UID: {operator.uid}</p>}
+
+    <h2>Kontakt</h2>
+    <p>
+      Fragen zur Website, zu Produkten oder zur Beratung gehen per E-Mail an
+      {' '}<a href={`mailto:${operator.email}`}>{operator.email}</a>.
+    </p>
+
+    <h2>Haftung</h2>
+    <p>
+      Die Inhalte dieser Website werden sorgfältig erstellt und geprüft. Für ihre Richtigkeit, Vollständigkeit
+      und Aktualität wird keine Gewähr übernommen. Für die Inhalte verlinkter Websites sind allein deren
+      Betreiber verantwortlich.
+    </p>
+
+    <h2>Urheberrecht</h2>
+    <p>
+      Texte, Bilder und das Logo auf dieser Website gehören Digital Universe. Wer sie verwenden möchte,
+      braucht vorher eine schriftliche Zustimmung.
+    </p>
+
+    <h2>Datenschutz</h2>
+    <p>
+      Welche Daten beim Besuch dieser Website anfallen und wie lange sie gespeichert werden, steht in der
+      {' '}<a href={pagePath('de', 'privacy')}>Datenschutzerklärung</a>.
+    </p>
+  </article>
 </Base>

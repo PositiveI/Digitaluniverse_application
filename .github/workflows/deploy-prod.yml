@@ -1,0 +1,53 @@
+# E01-REQ-13: every release tag v* is deployed to www.digitaluniverse.ch (stacks du-prod-*).
+# The release is blocked while the built site still contains PLATZHALTER (e.g. missing imprint
+# data); that check runs before the AWS login.
+# AD-14: AWS login via OIDC only, no stored AWS keys. The role du-github-deploy (stack du-shared)
+# trusts refs/heads/main and refs/tags/v* of this repository; this workflow only deploys du-prod-*,
+# deploy-test.yml only du-test-*.
+# Do not add a GitHub "environment" to the job: it changes the OIDC subject claim and the
+# trust policy (ref:refs/tags/v*) would no longer match.
+name: deploy-prod
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run typecheck
+
+      # Builds the site, then runs all Vitest suites (function matrix, CDK assertions, build output).
+      - run: npm test
+
+      # Release gate: fails and names the files while PLATZHALTER is in site/dist.
+      - run: npm run check:release -w site
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::386691060292:role/du-github-deploy
+          role-session-name: github-deploy-prod-${{ github.run_id }}
+          aws-region: eu-central-1
+
+      - name: cdk deploy du-prod-*
+        working-directory: infra
+        run: npx cdk deploy 'du-prod-*' --require-approval never --progress events

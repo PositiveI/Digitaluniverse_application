@@ -1,0 +1,77 @@
+// E01-REQ-09/10/11: area data, status line and the rendered card with and without a live target.
+import { experimental_AstroContainer as AstroContainer } from 'astro/container';
+import { describe, expect, it } from 'vitest';
+import AreaCard from '../src/components/AreaCard.astro';
+import { areaStatus, areas, type Area } from '../src/areas';
+
+const page: Area = {
+  id: 'test-page',
+  icon: 'watch',
+  kind: 'page',
+  title: { de: 'Seite', en: 'Page' },
+  text: { de: 'Text', en: 'Text' },
+};
+const shop: Area = { ...page, id: 'test-shop', kind: 'shop' };
+const live = (area: Area): Area => ({ ...area, href: { de: '/de/ziel/', en: '/en/target/' } });
+
+describe('areas', () => {
+  it('E01-REQ-09: three areas with title and text in both languages', () => {
+    expect(areas.map((a) => a.title.de)).toEqual(['Garmin-Apps', '3D-Druckteile', 'Enterprise Architektur']);
+    for (const area of areas) {
+      for (const lang of ['de', 'en'] as const) {
+        expect(area.title[lang].trim()).not.toBe('');
+        expect(area.text[lang].trim()).not.toBe('');
+      }
+    }
+    expect(new Set(areas.map((a) => a.id)).size).toBe(3);
+  });
+
+  it('E01-REQ-11: no target is live at the start', () => {
+    for (const area of areas) expect(area.href).toBeUndefined();
+  });
+});
+
+describe('areaStatus', () => {
+  it.each([
+    [page, 'de', 'Seite folgt'],
+    [page, 'en', 'Page coming soon'],
+    [shop, 'de', 'Shop folgt'],
+    [shop, 'en', 'Shop coming soon'],
+  ] as const)('E01-REQ-11: without href %#: no link, "%s"', (area, lang, label) => {
+    expect(areaStatus(area, lang)).toEqual({ label });
+  });
+
+  it.each([
+    [page, 'de', '/de/ziel/', 'Zur Seite →'],
+    [page, 'en', '/en/target/', 'Visit page →'],
+    [shop, 'de', '/de/ziel/', 'Zum Shop →'],
+    [shop, 'en', '/en/target/', 'Visit shop →'],
+  ] as const)('E01-REQ-10: with href %#: link and live label', (area, lang, href, label) => {
+    expect(areaStatus(live(area), lang)).toEqual({ href, label });
+  });
+
+  it('treats an empty or "#" target as not live', () => {
+    expect(areaStatus({ ...page, href: { de: '', en: '#' } }, 'de')).toEqual({ label: 'Seite folgt' });
+    expect(areaStatus({ ...page, href: { de: '', en: '#' } }, 'en')).toEqual({ label: 'Page coming soon' });
+  });
+});
+
+describe('AreaCard', () => {
+  const render = async (area: Area, lang: 'de' | 'en') =>
+    (await AstroContainer.create()).renderToString(AreaCard, { props: { area, lang } });
+
+  it('E01-REQ-10: a live card is one link to the target', async () => {
+    const html = await render(live(shop), 'de');
+    expect(html.match(/<a\b/g)).toHaveLength(1);
+    expect(html).toMatch(/^<a\b[^>]*href="\/de\/ziel\/"/);
+    expect(html).toContain('Zum Shop →');
+    expect(html).toMatch(/<\/a>\s*$/);
+  });
+
+  it('E01-REQ-11: a card without target has no link and no href', async () => {
+    const html = await render(page, 'en');
+    expect(html).not.toMatch(/<a\b/);
+    expect(html).not.toContain('href=');
+    expect(html).toContain('Page coming soon');
+  });
+});

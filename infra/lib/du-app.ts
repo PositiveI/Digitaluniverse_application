@@ -25,7 +25,7 @@ export function buildDuApp(app: App, options: DuAppOptions) {
     description: 'digitaluniverse: GitHub OIDC deploy role and cost budget',
     // GitHub sends immutable subjects (owner@id/repo@id), see repos/{repo}/actions/oidc/customization/sub.
     githubRepo: 'PositiveI@39872538/Digitaluniverse_application@1510179680',
-    githubBranch: 'main',
+    githubRefs: ['refs/heads/main', 'refs/tags/v*'],
     bootstrapQualifier: BOOTSTRAP_QUALIFIER,
     budgetUsd: 5,
     budgetEmail: 'info@digitaluniverse.ch',
@@ -40,5 +40,17 @@ export function buildDuApp(app: App, options: DuAppOptions) {
     siteDir: options.siteDir,
   });
 
-  return { shared, test };
+  // E01-REQ-13: production at www, deployed by release tags v* (.github/workflows/deploy-prod.yml).
+  // Own certificate stack with the same wildcard name: ACM validates it with the CNAME that is
+  // already at Hoststar, and the stages stay independent of each other.
+  const prod = new WebStage(app, {
+    stage: 'prod',
+    domainName: 'www.digitaluniverse.ch',
+    certificateDomainName: '*.digitaluniverse.ch',
+    env,
+    tags: PROJECT_TAGS,
+    siteDir: options.siteDir,
+  });
+
+  return { shared, test, prod };
 }

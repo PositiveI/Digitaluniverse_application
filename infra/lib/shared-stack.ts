@@ -6,8 +6,11 @@ import type { Construct } from 'constructs';
 export interface SharedStackProps extends StackProps {
   /** GitHub repository "owner/name" allowed to deploy. */
   readonly githubRepo: string;
-  /** Branch allowed to deploy (E01-REQ-12: pushes to main go to test). */
-  readonly githubBranch: string;
+  /**
+   * Git refs allowed to deploy, IAM StringLike patterns (E01-REQ-12: refs/heads/main goes to test;
+   * E01-REQ-13: release tags refs/tags/v* go to prod). The workflow decides which stacks.
+   */
+  readonly githubRefs: readonly string[];
   /** CDK bootstrap qualifier; the deploy role may only assume the cdk-<qualifier>-* roles. */
   readonly bootstrapQualifier: string;
   /** Monthly cost budget in USD (AD-13). */
@@ -31,12 +34,15 @@ export class SharedStack extends Stack {
 
     this.deployRole = new iam.Role(this, 'GithubDeployRole', {
       roleName: 'du-github-deploy',
-      description: `GitHub Actions deploy of ${props.githubRepo} (${props.githubBranch} only)`,
+      description: `GitHub Actions deploy of ${props.githubRepo} (${props.githubRefs.join(', ')} only)`,
       maxSessionDuration: Duration.hours(1),
       assumedBy: new iam.WebIdentityPrincipal(provider.oidcProviderArn, {
         StringEquals: {
           'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
-          'token.actions.githubusercontent.com:sub': `repo:${props.githubRepo}:ref:refs/heads/${props.githubBranch}`,
+        },
+        // StringLike for the tag pattern; the repository part stays literal (immutable owner@id/repo@id).
+        StringLike: {
+          'token.actions.githubusercontent.com:sub': props.githubRefs.map((ref) => `repo:${props.githubRepo}:ref:${ref}`),
         },
       }),
     });

@@ -1,19 +1,25 @@
 ---
-// Shared layout for every page: language switch in the header (INV-8),
-// footer with imprint and privacy links (INV-4). No design yet (story 1.2).
-import { alternatePath, pagePath, ui, type Lang } from '../i18n';
+// Shared layout for every page, design «Orbit» (DESIGN.md): header with the «d», the
+// wordmark as text and the language switch «DE · EN» (INV-8); footer with imprint and
+// privacy links and copyright (INV-4). Fonts and logo come from the own domain only.
+import '../styles/global.css';
+import mark from '../assets/du-mark.svg';
+import { alternatePath, languages, pagePath, ui, type Lang } from '../i18n';
 
 interface Props {
   lang: Lang;
   title: string;
+  /** Meta description of the page. */
+  description?: string;
   /** Render header and footer in both languages (404 page); a script hides one. */
   bilingual?: boolean;
 }
 
-const { lang, title, bilingual = false } = Astro.props;
+const { lang, title, description, bilingual = false } = Astro.props;
 const path = Astro.url.pathname;
 const blocks: Lang[] = bilingual ? ['de', 'en'] : [lang];
 const switchHref = (l: Lang) => (bilingual ? pagePath(l === 'de' ? 'en' : 'de', 'home') : alternatePath(path));
+const year = new Date().getFullYear();
 ---
 
 <!doctype html>
@@ -21,6 +27,8 @@ const switchHref = (l: Lang) => (bilingual ? pagePath(l === 'de' ? 'en' : 'de', 
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0B0A18" />
+    {description && <meta name="description" content={description} />}
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>{title} – {ui[lang].siteName}</title>
   </head>
@@ -28,19 +36,37 @@ const switchHref = (l: Lang) => (bilingual ? pagePath(l === 'de' ? 'en' : 'de', 
     {
       blocks.map((l) => (
         <header class="site-header" data-lang-block={bilingual ? l : undefined} lang={bilingual ? l : undefined}>
-          <a class="site-name" href={pagePath(l, 'home')}>
-            {ui[l].siteName}
-          </a>
-          <nav class="lang-switch" aria-label={ui[l].switchLabel}>
-            <a
-              href={switchHref(l)}
-              hreflang={l === 'de' ? 'en' : 'de'}
-              lang={l === 'de' ? 'en' : 'de'}
-              data-lang-switch={l === 'de' ? 'en' : 'de'}
-            >
-              {ui[l].switchTo}
+          <div class="wrap header-inner">
+            <a class="brand" href={pagePath(l, 'home')} aria-label={ui[l].homeLabel}>
+              <img src={mark.src} alt="" width="25" height="34" />
+              <span class="wordmark" aria-hidden="true">
+                <b>Digital</b>
+                <span>Universe</span>
+              </span>
             </a>
-          </nav>
+            <nav class="lang-switch" aria-label={ui[l].switchLabel}>
+              {languages.map((code, i) => (
+                <>
+                  {i > 0 && <span class="sep" aria-hidden="true">·</span>}
+                  {code === l ? (
+                    <span class="current" aria-current="true">
+                      {code.toUpperCase()}
+                    </span>
+                  ) : (
+                    <a
+                      href={switchHref(l)}
+                      hreflang={code}
+                      lang={code}
+                      data-lang-switch={code}
+                      aria-label={`${code.toUpperCase()}, ${ui[l].switchTo}`}
+                    >
+                      {code.toUpperCase()}
+                    </a>
+                  )}
+                </>
+              ))}
+            </nav>
+          </div>
         </header>
       ))
     }
@@ -50,10 +76,13 @@ const switchHref = (l: Lang) => (bilingual ? pagePath(l === 'de' ? 'en' : 'de', 
     {
       blocks.map((l) => (
         <footer class="site-footer" data-lang-block={bilingual ? l : undefined} lang={bilingual ? l : undefined}>
-          <nav aria-label={ui[l].footerLabel}>
-            <a href={pagePath(l, 'imprint')}>{ui[l].imprint}</a>
-            <a href={pagePath(l, 'privacy')}>{ui[l].privacy}</a>
-          </nav>
+          <div class="wrap footer-inner">
+            <nav aria-label={ui[l].footerLabel}>
+              <a href={pagePath(l, 'imprint')}>{ui[l].imprint}</a>
+              <a href={pagePath(l, 'privacy')}>{ui[l].privacy}</a>
+            </nav>
+            <p class="copyright">© {year} Digital Universe</p>
+          </div>
         </footer>
       ))
     }
@@ -87,28 +116,93 @@ const switchHref = (l: Lang) => (bilingual ? pagePath(l === 'de' ? 'en' : 'de', 
 </html>
 
 <style>
-  :global(body) {
-    font-family: system-ui, sans-serif;
-    line-height: 1.5;
-    max-width: 48rem;
-    margin: 0 auto;
-    padding: 1rem;
+  .site-header {
+    border-bottom: 1px solid var(--line);
   }
-  .site-header,
-  .site-footer nav {
+  .header-inner {
     display: flex;
+    align-items: center;
     justify-content: space-between;
-    gap: 1rem;
+    gap: var(--space-6);
+    min-height: var(--nav-height);
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    text-decoration: none;
+  }
+  .brand img {
+    display: block;
+    height: 34px;
+    width: auto;
+  }
+  .wordmark {
+    font: 400 20px / 1 var(--font-display);
+    white-space: nowrap;
+  }
+  .wordmark b {
+    font-weight: 800;
+    font-style: italic;
+    color: var(--wordmark-digital);
+  }
+  .wordmark span {
+    color: var(--wordmark-universe);
+  }
+  .lang-switch {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-small);
+    font-weight: 500;
+  }
+  .lang-switch .current {
+    color: var(--ink);
+  }
+  .lang-switch a {
+    color: var(--ink-muted);
+    text-decoration: none;
+    padding: var(--space-1) 2px;
+  }
+  .lang-switch a:hover {
+    color: var(--ink);
+  }
+  .lang-switch .sep {
+    color: var(--ink-muted);
   }
   .site-footer {
-    margin-top: 3rem;
-    border-top: 1px solid #ccc;
-    padding-top: 1rem;
+    border-top: 1px solid var(--line);
+    color: var(--ink-muted);
+    font-size: var(--text-small);
+    line-height: 1.5;
   }
-  .site-footer nav {
-    justify-content: flex-start;
+  .footer-inner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-4) var(--space-6);
+    padding-top: var(--space-6);
+    padding-bottom: var(--space-12);
   }
-  [hidden] {
-    display: none !important;
+  .footer-inner nav {
+    display: flex;
+    gap: 18px;
+  }
+  .footer-inner a {
+    color: var(--ink-muted);
+  }
+  .footer-inner a:hover {
+    color: var(--ink);
+  }
+  .copyright {
+    margin: 0 0 0 auto;
+  }
+  @media (max-width: 480px) {
+    .wordmark {
+      font-size: 17px;
+    }
+    .copyright {
+      margin-left: 0;
+    }
   }
 </style>

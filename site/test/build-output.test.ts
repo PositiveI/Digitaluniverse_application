@@ -1,10 +1,14 @@
 // E01-REQ-07, INV-4, INV-8: every built page has the footer with imprint and privacy
 // links in the page language, and a language switch.
+// E01-REQ-08/09/10/11: home page with three area cards, legal pages with their required content,
+// no dead links and nothing loaded from other domains.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { areaStatus, areas } from '../src/areas';
 import { alternatePath, pagePath, ui, type Lang } from '../src/i18n';
+import { operator } from '../src/imprint';
 
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
 
@@ -115,6 +119,82 @@ describe('build output', () => {
       expect(html).not.toMatch(/<script[^>]+src=/);
     }
   });
+
+  it('E01-REQ-11: no empty or "#" href anywhere in the build', () => {
+    for (const file of files) {
+      const html = readFileSync(file, 'utf8');
+      expect(html, urlPath(file)).not.toMatch(/\shref=(""|''|"#"|'#'|\s|>)/);
+      expect(html, urlPath(file)).not.toMatch(/\shref="#/);
+    }
+  });
+
+  it('every internal link and resource exists in the build', () => {
+    for (const file of files) {
+      const html = readFileSync(file, 'utf8');
+      for (const m of html.matchAll(/\s(?:href|src)="(\/[^"]*)"/g)) {
+        const target = m[1].split(/[?#]/)[0];
+        const onDisk = join(dist, ...target.split('/').filter(Boolean), target.endsWith('/') ? 'index.html' : '');
+        expect(existsSync(onDisk), `${urlPath(file)} -> ${m[1]}`).toBe(true);
+      }
+    }
+  });
+
+  it('loads stylesheets, scripts, images, fonts, logo and favicon only from the own domain', () => {
+    for (const file of files) {
+      const html = readFileSync(file, 'utf8');
+      for (const m of html.matchAll(/<(link|script|img|source|iframe)\b[^>]*>/g)) {
+        expect(m[0], urlPath(file)).not.toMatch(/\s(href|src|srcset)="(https?:)?\/\//);
+      }
+      expect(html).toContain('<link rel="icon" type="image/svg+xml" href="/favicon.svg">');
+    }
+    const assets = readdirSync(join(dist, '_astro'));
+    for (const css of assets.filter((f) => f.endsWith('.css'))) {
+      const text = readFileSync(join(dist, '_astro', css), 'utf8');
+      expect(text).not.toMatch(/@import|url\(\s*['"]?(https?:)?\/\//);
+    }
+    for (const family of ['poppins', 'inter', 'jetbrains-mono']) {
+      expect(assets.some((f) => f.startsWith(`${family}-latin-`) && f.endsWith('.woff2'))).toBe(true);
+    }
+    expect(assets.some((f) => /^du-mark\..*\.svg$/.test(f))).toBe(true);
+  });
+
+  for (const lang of ['de', 'en'] as const) {
+    it(`E01-REQ-09/11: /${lang}/ shows the three areas in its language, none linked yet`, () => {
+      const html = readFileSync(join(dist, lang, 'index.html'), 'utf8');
+      const cards = [...html.matchAll(/<(a|div)\b[^>]*data-area-card="([^"]+)"[^>]*>([\s\S]*?)<\/\1>(?=<(?:a|div)\b[^>]*data-area-card|<\/section>)/g)];
+      expect(cards.map((c) => c[2])).toEqual(areas.map((a) => a.id));
+      cards.forEach((card, i) => {
+        const area = areas[i];
+        expect(card[3]).toContain(area.title[lang]);
+        expect(card[3]).toContain(area.text[lang]);
+        expect(card[3]).toContain(areaStatus(area, lang).label);
+        expect(card[1]).toBe(areaStatus(area, lang).href ? 'a' : 'div');
+      });
+      expect(html).toContain(ui[lang].homeHeadingHighlight);
+      expect(html.match(/class="grad"/g)).toHaveLength(1);
+    });
+  }
+
+  const required: Record<string, string[]> = {
+    '/de/impressum/': ['Verantwortlich', 'Kontakt', operator.name, operator.street, operator.postalCodeAndTown, operator.email],
+    '/en/imprint/': ['Responsible', 'Contact', operator.name, operator.street, operator.postalCodeAndTown, operator.email],
+    '/de/datenschutz/': [
+      'Verantwortlicher', operator.name, 'AWS', 'Frankfurt', 'CloudFront', 'Zugriffsprotokoll', '13 Monaten',
+      '<code>lang</code>', 'Kein Tracking', 'selbst gehostet', 'revDSG', 'EDÖB', operator.email,
+    ],
+    '/en/privacy/': [
+      'Controller', operator.name, 'AWS', 'Frankfurt', 'CloudFront', 'Access logs', '13 months',
+      '<code>lang</code>', 'No tracking', 'self-hosted', 'FADP', 'revDSG', 'EDÖB', operator.email,
+    ],
+  };
+  for (const [path, terms] of Object.entries(required)) {
+    it(`E01-REQ-08: ${path} has its required content`, () => {
+      const html = readFileSync(join(dist, ...path.split('/').filter(Boolean), 'index.html'), 'utf8');
+      const main = /<main\b[^>]*>([\s\S]*)<\/main>/.exec(html)?.[1] ?? '';
+      for (const term of terms) expect(main, term).toContain(term);
+      expect(main).not.toMatch(/lorem|ipsum|Platzhalter:|Placeholder:/i);
+    });
+  }
 });
 
 describe('alternatePath', () => {

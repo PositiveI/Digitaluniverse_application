@@ -1,8 +1,43 @@
 ---
+// Imprint (E01-REQ-08, INV-4). Operator data from src/imprint.ts.
 import Base from '../../layouts/Base.astro';
+import OperatorAddress from '../../components/OperatorAddress.astro';
+import { operator } from '../../imprint';
+import { pagePath } from '../../i18n';
 ---
 
-<Base lang="en" title="Imprint">
-  <h1>Imprint</h1>
-  <p>Placeholder: the imprint follows in story 1.2.</p>
+<Base lang="en" title="Imprint" description="Imprint of digitaluniverse.ch: responsible person, address and contact.">
+  <article class="prose wrap">
+    <span class="label">Legal</span>
+    <h1>Imprint</h1>
+    <p class="lead">Information about the operator of the website digitaluniverse.ch.</p>
+
+    <h2>Responsible for the content</h2>
+    <OperatorAddress lang="en" />
+    {operator.uid && <p>Company number (UID): {operator.uid}</p>}
+
+    <h2>Contact</h2>
+    <p>
+      For questions about the website, the products or consulting, write to
+      {' '}<a href={`mailto:${operator.email}`}>{operator.email}</a>.
+    </p>
+
+    <h2>Liability</h2>
+    <p>
+      The content of this website is written and checked with care. No guarantee is given that it is correct,
+      complete or up to date. The operators of linked websites are solely responsible for their content.
+    </p>
+
+    <h2>Copyright</h2>
+    <p>
+      Texts, images and the logo on this website belong to Digital Universe. Using them requires prior written
+      permission.
+    </p>
+
+    <h2>Data protection</h2>
+    <p>
+      Which data a visit to this website produces and how long it is kept is described in the
+      {' '}<a href={pagePath('en', 'privacy')}>privacy policy</a>.
+    </p>
+  </article>
 </Base>

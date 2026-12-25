@@ -2,19 +2,61 @@
 // One error page for the whole distribution (CloudFront allows only one).
 // It holds both languages; a script in the layout shows the one of the path prefix.
 // Without script both are visible, German first.
+// Design (DESIGN.md «Fehlerseite 404»): stage layout, the large «d» in the mono version, a button home.
 import Base from '../layouts/Base.astro';
+import monoMark from '../assets/du-mark-mono.svg?raw';
 import { pagePath, ui } from '../i18n';
 ---
 
 <Base lang="de" title={`${ui.de.notFoundTitle} / ${ui.en.notFoundTitle}`} bilingual>
-  <section data-lang-block="de" lang="de">
-    <h1>{ui.de.notFoundTitle}</h1>
-    <p>{ui.de.notFoundText}</p>
-    <p><a href={pagePath('de', 'home')}>{ui.de.backHome}</a></p>
-  </section>
-  <section data-lang-block="en" lang="en">
-    <h1>{ui.en.notFoundTitle}</h1>
-    <p>{ui.en.notFoundText}</p>
-    <p><a href={pagePath('en', 'home')}>{ui.en.backHome}</a></p>
-  </section>
+  <div class="stage wrap">
+    <div class="mark" aria-hidden="true" set:html={monoMark} />
+    <section data-lang-block="de" lang="de">
+      <span class="label">{ui.de.notFoundLabel}</span>
+      <h1>{ui.de.notFoundTitle}</h1>
+      <p>{ui.de.notFoundText}</p>
+      <a class="button-primary" href={pagePath('de', 'home')}>{ui.de.backHome}</a>
+    </section>
+    <section data-lang-block="en" lang="en">
+      <span class="label">{ui.en.notFoundLabel}</span>
+      <h1>{ui.en.notFoundTitle}</h1>
+      <p>{ui.en.notFoundText}</p>
+      <a class="button-primary" href={pagePath('en', 'home')}>{ui.en.backHome}</a>
+    </section>
+  </div>
 </Base>
+
+<style>
+  .stage {
+    padding-top: var(--space-18);
+    padding-bottom: var(--space-18);
+    text-align: center;
+  }
+  .mark {
+    color: var(--ink-muted);
+    margin-bottom: var(--space-6);
+  }
+  .mark :global(svg) {
+    width: auto;
+    height: 160px;
+  }
+  section + section {
+    margin-top: var(--space-12);
+  }
+  h1 {
+    margin: var(--space-3) 0 var(--space-3);
+  }
+  p {
+    color: var(--ink-muted);
+    margin-bottom: var(--space-6);
+  }
+  @media (max-width: 899.98px) {
+    .stage {
+      padding-top: var(--space-12);
+      padding-bottom: var(--space-12);
+    }
+    .mark :global(svg) {
+      height: 112px;
+    }
+  }
+</style>

@@ -1,0 +1,70 @@
+/*
+ * Design tokens «Orbit» (DESIGN.md, web = dark only).
+ * Source of truth: _bmad-output/branding/brand-identity-digitaluniverse/DESIGN.md.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Brand colours 2021: logo gradient and background glow only, never text. */
+  --brand-violet-deep: #4807a8;
+  --brand-violet: #b040ff;
+  --brand-magenta: #d454ff;
+  --brand-cyan: #00e7eb;
+  --brand-blue: #0083be;
+
+  /* Surfaces and text */
+  --surface: #0b0a18;
+  --surface-raised: #16142a;
+  --surface-overlay: #201d3a;
+  --line: #2b2747;
+  --outline: #625c8c;
+  --ink: #eeeaf8;
+  --ink-muted: #a49fbe;
+  --primary: #d454ff;
+  --primary-hover: #e39bff;
+  --on-primary: #0b0a18;
+  --link: #e39bff;
+  --accent: #00e7eb;
+  --wordmark-digital: #00b4e6;
+  --wordmark-universe: #d454ff;
+  --error: #ff7a88;
+  --gradient-start: #d454ff;
+  --gradient-end: #00e7eb;
+
+  /* Typography */
+  --font-display: 'Poppins', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+
+  --text-display: 62px;
+  --text-display-mobile: 36px;
+  --text-h1: 42px;
+  --text-h2: 30px;
+  --text-h3: 21px;
+  --text-body-lg: 18px;
+  --text-body: 16px;
+  --text-small: 14px;
+  --text-label: 12px;
+
+  /* Shapes */
+  --rounded-sm: 8px;
+  --rounded-md: 12px;
+  --rounded-lg: 18px;
+  --rounded-full: 9999px;
+
+  /* Spacing (4px grid) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --space-18: 72px;
+  --page-max: 1200px;
+  --margin-desktop: 36px;
+  --margin-mobile: 16px;
+  --section-gap: 72px;
+  --nav-height: 72px;
+  --measure: 68ch;
+}

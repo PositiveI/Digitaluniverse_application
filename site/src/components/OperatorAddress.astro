@@ -1,0 +1,20 @@
+---
+// Postal address of the operator from imprint.ts (imprint and privacy policy).
+import { operator } from '../imprint';
+import type { Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+---
+
+<address>
+  Digital Universe<br />
+  {operator.name}<br />
+  {operator.street}<br />
+  {operator.postalCodeAndTown}<br />
+  {operator.country[lang]}<br />
+  <a href={`mailto:${operator.email}`}>{operator.email}</a>
+</address>

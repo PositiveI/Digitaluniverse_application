@@ -1,0 +1,69 @@
+// The three areas of the home page (E01-REQ-09). A card links only when its target is live
+// (E01-REQ-10); otherwise it is no link and says the target follows (E01-REQ-11).
+// The microsites (E02, E03) and the shop (E04) go live by setting `href` here.
+import { ui, type Lang } from './i18n';
+
+/** Kind of target: decides between «Zur Seite» / «Seite folgt» and «Zum Shop» / «Shop folgt». */
+export type AreaKind = 'page' | 'shop';
+
+/** Line icons (24px grid, 2px stroke, round caps; BRAND.md «Symbole»). */
+export type AreaIcon = 'watch' | 'part' | 'architecture';
+
+export interface Area {
+  readonly id: string;
+  readonly icon: AreaIcon;
+  readonly kind: AreaKind;
+  readonly title: Record<Lang, string>;
+  readonly text: Record<Lang, string>;
+  /** Target per language, set only once it is live. Never empty or '#'. */
+  readonly href?: Record<Lang, string>;
+}
+
+export const areas: readonly Area[] = [
+  {
+    id: 'garmin-apps',
+    icon: 'watch',
+    kind: 'page',
+    title: { de: 'Garmin-Apps', en: 'Garmin apps' },
+    text: {
+      de: 'Windsports – Tempo, Distanz und Sessions für Windsurfer und Foiler direkt auf der Uhr.',
+      en: 'Windsports – speed, distance and sessions for windsurfers and foilers, right on the watch.',
+    },
+  },
+  {
+    id: '3d-druckteile',
+    icon: 'part',
+    kind: 'shop',
+    title: { de: '3D-Druckteile', en: '3D-printed parts' },
+    text: {
+      de: 'EBike Chain Butler, SUP Board Lock, Windsurf Nose Guard und mehr – entworfen und selbst getestet.',
+      en: 'EBike Chain Butler, SUP Board Lock, Windsurf Nose Guard and more – designed and tested in real use.',
+    },
+  },
+  {
+    id: 'enterprise-architektur',
+    icon: 'architecture',
+    kind: 'page',
+    title: { de: 'Enterprise Architektur', en: 'Enterprise architecture' },
+    text: {
+      de: 'Beratung für IT-Leitungen: vom Zielbild über die Plattformwahl bis zum stabilen Betrieb.',
+      en: 'Consulting for IT leaders: from the target architecture and the choice of platform to stable operations.',
+    },
+  },
+];
+
+export interface AreaStatus {
+  /** Link target; absent while the target is not live. */
+  readonly href?: string;
+  /** Status line of the card. */
+  readonly label: string;
+}
+
+/** Link and status line of an area card in the given language. */
+export function areaStatus(area: Area, lang: Lang): AreaStatus {
+  const href = area.href?.[lang]?.trim();
+  const live = href !== undefined && href !== '' && href !== '#';
+  const t = ui[lang];
+  if (live) return { href, label: area.kind === 'shop' ? t.areaLiveShop : t.areaLivePage };
+  return { label: area.kind === 'shop' ? t.areaSoonShop : t.areaSoonPage };
+}

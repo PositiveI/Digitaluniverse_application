@@ -1,14 +1,25 @@
 // E01-REQ-12 / E01-REQ-17: the test deploy runs on push to main, logs in via OIDC, no stored keys.
+// E01-REQ-13: the prod deploy runs on tags v* only, checks for placeholders before the login and
+// deploys only the du-prod stacks.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
 
-const file = fileURLToPath(new URL('../../.github/workflows/deploy-test.yml', import.meta.url));
-const text = readFileSync(file, 'utf8');
-const workflow = parse(text);
+type Step = { run?: string; uses?: string; with?: Record<string, string> };
+
+function load(name: string) {
+  const text = readFileSync(fileURLToPath(new URL(`../../.github/workflows/${name}`, import.meta.url)), 'utf8');
+  const workflow = parse(text);
+  const steps: Step[] = workflow.jobs.deploy.steps;
+  const runs = steps.map((s) => s.run ?? s.uses ?? '');
+  const index = (needle: string) => runs.findIndex((r) => r.includes(needle));
+  return { text, workflow, steps, runs, index };
+}
 
 describe('deploy-test workflow', () => {
+  const { text, workflow, steps, runs, index } = load('deploy-test.yml');
+
   it('runs on push to main only', () => {
     expect(workflow.on).toEqual({ push: { branches: ['main'] } });
   });
@@ -23,13 +34,46 @@ describe('deploy-test workflow', () => {
   });
 
   it('tests, builds and deploys only the du-test stacks with the OIDC role', () => {
-    const steps: Array<{ run?: string; uses?: string; with?: Record<string, string> }> = workflow.jobs.deploy.steps;
-    const runs = steps.map((s) => s.run ?? s.uses ?? '');
-    const index = (needle: string) => runs.findIndex((r) => r.includes(needle));
     expect(index('npm ci')).toBeGreaterThanOrEqual(0);
     expect(index('npm test')).toBeGreaterThan(index('npm ci'));
     expect(index('configure-aws-credentials')).toBeGreaterThan(index('npm test'));
     expect(index("cdk deploy 'du-test-*'")).toBeGreaterThan(index('configure-aws-credentials'));
+    expect(runs.join('\n')).not.toContain('du-prod');
+    const login = steps.find((s) => s.uses?.startsWith('aws-actions/configure-aws-credentials'));
+    expect(login?.with?.['role-to-assume']).toBe('arn:aws:iam::386691060292:role/du-github-deploy');
+    expect(login?.with?.['aws-region']).toBe('eu-central-1');
+  });
+});
+
+describe('deploy-prod workflow (E01-REQ-13)', () => {
+  const { text, workflow, steps, runs, index } = load('deploy-prod.yml');
+
+  it('runs on tags v* only', () => {
+    expect(workflow.on).toEqual({ push: { tags: ['v*'] } });
+  });
+
+  it('may request an OIDC token', () => {
+    expect(workflow.permissions).toEqual({ 'id-token': 'write', contents: 'read' });
+  });
+
+  it('uses no stored AWS keys and no GitHub environment (would change the OIDC subject)', () => {
+    expect(text).not.toMatch(/aws-access-key-id|aws-secret-access-key|AWS_ACCESS_KEY_ID|secrets\./i);
+    expect(workflow.jobs.deploy.environment).toBeUndefined();
+  });
+
+  it('typechecks, tests and runs check:release before the AWS login', () => {
+    expect(index('npm ci')).toBeGreaterThanOrEqual(0);
+    expect(index('npm run typecheck')).toBeGreaterThan(index('npm ci'));
+    expect(index('npm test')).toBeGreaterThan(index('npm run typecheck'));
+    expect(index('npm run check:release -w site')).toBeGreaterThan(index('npm test'));
+    expect(index('configure-aws-credentials')).toBeGreaterThan(index('npm run check:release -w site'));
+  });
+
+  it('deploys only the du-prod stacks with the OIDC role, never du-test or du-shared', () => {
+    expect(index("cdk deploy 'du-prod-*'")).toBeGreaterThan(index('configure-aws-credentials'));
+    const deploys = runs.filter((r) => r.includes('cdk deploy'));
+    expect(deploys).toHaveLength(1);
+    expect(deploys[0]).not.toMatch(/du-test|du-shared/);
     const login = steps.find((s) => s.uses?.startsWith('aws-actions/configure-aws-credentials'));
     expect(login?.with?.['role-to-assume']).toBe('arn:aws:iam::386691060292:role/du-github-deploy');
     expect(login?.with?.['aws-region']).toBe('eu-central-1');

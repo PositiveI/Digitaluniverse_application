@@ -31,7 +31,7 @@ export interface WebStageProps {
 
 /**
  * One stage of the website: a certificate stack in us-east-1 (CloudFront needs it there)
- * and a web stack in the main region. Reused for prod later (story 1.2).
+ * and a web stack in the main region. Used for test (test.digitaluniverse.ch) and prod (www.digitaluniverse.ch).
  */
 export class WebStage {
   readonly certStack: Stack;

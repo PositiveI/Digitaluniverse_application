@@ -15,6 +15,8 @@ let stacks: ReturnType<typeof buildDuApp>;
 let shared: Template;
 let cert: Template;
 let web: Template;
+let prodCert: Template;
+let prodWeb: Template;
 
 beforeAll(() => {
   const siteDir = mkdtempSync(join(tmpdir(), 'du-site-'));
@@ -26,23 +28,25 @@ beforeAll(() => {
   shared = Template.fromStack(stacks.shared);
   cert = Template.fromStack(stacks.test.certStack);
   web = Template.fromStack(stacks.test.webStack);
+  prodCert = Template.fromStack(stacks.prod.certStack);
+  prodWeb = Template.fromStack(stacks.prod.webStack);
 });
 
 describe('stack layout (AD-1, AD-11)', () => {
   it('only du-* stacks, in eu-central-1 except the certificate', () => {
     const all = app.node.findAll().filter((c): c is Stack => Stack.isStack(c));
-    expect(all.map((s) => s.stackName).sort()).toEqual(['du-shared', 'du-test-cert', 'du-test-web']);
+    expect(all.map((s) => s.stackName).sort()).toEqual(['du-prod-cert', 'du-prod-web', 'du-shared', 'du-test-cert', 'du-test-web']);
     for (const s of all) {
       expect(s.account).toBe('386691060292');
-      expect(s.region).toBe(s.stackName === 'du-test-cert' ? 'us-east-1' : 'eu-central-1');
+      expect(s.region).toBe(s.stackName.endsWith('-cert') ? 'us-east-1' : 'eu-central-1');
     }
   });
 
   it('every stack and taggable resource carries project=digitaluniverse', () => {
-    for (const stack of [stacks.shared, stacks.test.certStack, stacks.test.webStack]) {
+    for (const stack of [stacks.shared, stacks.test.certStack, stacks.test.webStack, stacks.prod.certStack, stacks.prod.webStack]) {
       expect(stack.tags.tagValues()).toMatchObject({ project: 'digitaluniverse' });
     }
-    for (const template of [web, cert, shared]) {
+    for (const template of [web, cert, shared, prodWeb, prodCert]) {
       for (const type of ['AWS::S3::Bucket', 'AWS::CloudFront::Distribution', 'AWS::CloudFront::Function', 'AWS::IAM::Role', 'AWS::IAM::OIDCProvider', 'AWS::Lambda::Function', 'AWS::CertificateManager::Certificate']) {
         for (const resource of Object.values(template.findResources(type))) {
           expect(resource.Properties.Tags).toEqual(expect.arrayContaining([{ Key: 'project', Value: 'digitaluniverse' }]));
@@ -71,6 +75,45 @@ describe('du-test-cert', () => {
       ValidationMethod: 'DNS',
       DomainValidationOptions: Match.absent(),
     });
+  });
+});
+
+describe('du-prod-cert and du-prod-web (E01-REQ-13)', () => {
+  it('du-prod-cert requests the same DNS-validated wildcard certificate in us-east-1', () => {
+    expect(stacks.prod.certStack.region).toBe('us-east-1');
+    prodCert.hasResourceProperties('AWS::CertificateManager::Certificate', {
+      DomainName: '*.digitaluniverse.ch',
+      ValidationMethod: 'DNS',
+      DomainValidationOptions: Match.absent(),
+    });
+  });
+
+  it('du-prod-web serves www.digitaluniverse.ch with the prod certificate and its own language function', () => {
+    expect(stacks.prod.webStack.region).toBe('eu-central-1');
+    prodWeb.hasResourceProperties('AWS::CloudFront::Function', { Name: 'du-prod-lang-redirect' });
+    const fnId = Object.keys(prodWeb.findResources('AWS::CloudFront::Function'))[0];
+    prodWeb.hasResourceProperties('AWS::CloudFront::Distribution', {
+      DistributionConfig: Match.objectLike({
+        Aliases: ['www.digitaluniverse.ch'],
+        DefaultCacheBehavior: Match.objectLike({
+          ViewerProtocolPolicy: 'redirect-to-https',
+          FunctionAssociations: [{ EventType: 'viewer-request', FunctionARN: { 'Fn::GetAtt': [fnId, 'FunctionARN'] } }],
+        }),
+        ViewerCertificate: Match.objectLike({
+          AcmCertificateArn: Match.objectLike({
+            'Fn::GetStackOutput': Match.objectLike({ StackName: 'du-prod-cert', Region: 'us-east-1' }),
+          }),
+        }),
+        Logging: Match.objectLike({ IncludeCookies: false, Prefix: 'cloudfront/' }),
+      }),
+    });
+  });
+
+  it('prod stacks do not depend on the test stacks', () => {
+    const names = (s: Stack) => s.dependencies.map((d) => d.stackName);
+    for (const s of [stacks.prod.certStack, stacks.prod.webStack]) {
+      expect(names(s).filter((n) => !n.startsWith('du-prod-'))).toEqual([]);
+    }
   });
 });
 
@@ -154,7 +197,7 @@ describe('du-test-web', () => {
   });
 
   it('no Route 53 and no WAF', () => {
-    for (const template of [web, cert, shared]) {
+    for (const template of [web, cert, shared, prodWeb, prodCert]) {
       expect(Object.keys(template.findResources('AWS::Route53::RecordSet'))).toHaveLength(0);
       expect(Object.keys(template.findResources('AWS::Route53::HostedZone'))).toHaveLength(0);
       expect(Object.keys(template.findResources('AWS::WAFv2::WebACL'))).toHaveLength(0);
@@ -182,7 +225,9 @@ describe('du-shared', () => {
     });
   });
 
-  it('E01-REQ-17: deploy role trusts only main of the repository', () => {
+  const repoSub = 'repo:PositiveI@39872538/Digitaluniverse_application@1510179680';
+
+  it('E01-REQ-13/17: deploy role trusts only main and release tags v* of the repository', () => {
     shared.hasResourceProperties('AWS::IAM::Role', {
       RoleName: 'du-github-deploy',
       AssumeRolePolicyDocument: {
@@ -194,7 +239,9 @@ describe('du-shared', () => {
             Condition: {
               StringEquals: {
                 'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
-                'token.actions.githubusercontent.com:sub': 'repo:PositiveI@39872538/Digitaluniverse_application@1510179680:ref:refs/heads/main',
+              },
+              StringLike: {
+                'token.actions.githubusercontent.com:sub': [`${repoSub}:ref:refs/heads/main`, `${repoSub}:ref:refs/tags/v*`],
               },
             },
           },
@@ -202,6 +249,26 @@ describe('du-shared', () => {
         Version: '2012-10-17',
       },
     });
+  });
+
+  it('E01-REQ-13/17: the trusted subjects admit main and v* tags, nothing else', () => {
+    const role = Object.values(shared.findResources('AWS::IAM::Role'))[0];
+    const patterns: string[] = role.Properties.AssumeRolePolicyDocument.Statement[0].Condition.StringLike[
+      'token.actions.githubusercontent.com:sub'
+    ];
+    // IAM StringLike: * matches any characters, ? exactly one.
+    const like = (value: string) =>
+      patterns.some((p) =>
+        new RegExp(`^${p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`).test(value),
+      );
+    expect(like(`${repoSub}:ref:refs/heads/main`)).toBe(true);
+    expect(like(`${repoSub}:ref:refs/tags/v1.0.0`)).toBe(true);
+    expect(like(`${repoSub}:ref:refs/heads/feature`)).toBe(false);
+    expect(like(`${repoSub}:ref:refs/heads/main-old`)).toBe(false);
+    expect(like(`${repoSub}:ref:refs/tags/1.0.0`)).toBe(false);
+    expect(like(`${repoSub}:pull_request`)).toBe(false);
+    expect(like(`${repoSub}:environment:prod`)).toBe(false);
+    expect(like('repo:someone@1/other@2:ref:refs/heads/main')).toBe(false);
   });
 
   it('E01-REQ-17: deploy role may only assume the cdk-du-* roles', () => {
