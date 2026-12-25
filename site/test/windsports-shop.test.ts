@@ -119,10 +119,10 @@ describe('WindsportsShop component', () => {
     }
   });
 
-  it('E02-REQ-06: prod: no section even with visible products', async () => {
+  it('E02-REQ-06: prod shows the section too (since Story 2.3 the release gate check:release blocks www, not the stage)', async () => {
     vi.stubEnv('DU_STAGE', 'prod');
-    expect((await render('de', with_({}))).trim()).toBe('');
-    expect((await render('en', with_({}))).trim()).toBe('');
+    expect(teaserSlugs(await render('de', with_({})))).toEqual(['windsurf-nose-guard', 'sup-board-lock']);
+    expect(teaserSlugs(await render('en', with_({})))).toEqual(['windsurf-nose-guard', 'sup-board-lock']);
   });
 });
 

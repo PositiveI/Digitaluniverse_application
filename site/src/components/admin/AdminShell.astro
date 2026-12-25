@@ -1,0 +1,609 @@
+---
+// Frame of the admin /admin/ (AD-21, EXPERIENCE «Verwaltung»): German only, noindex, no language switch
+// and no lang cookie. Header with the «d», wordmark and «Verwaltung»; the script fills the navigation.
+// Footer with imprint and privacy in German (INV-4). The views are built by site/src/scripts/admin/;
+// their styles are global (under .admin) because the script creates the elements.
+import '../../styles/global.css';
+import mark from '../../assets/du-mark.svg';
+import { adminText } from '../../admin';
+import { pagePath } from '../../i18n';
+
+const year = new Date().getFullYear();
+---
+
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0B0A18" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{adminText.title} – Digital Universe</title>
+  </head>
+  <body class="admin">
+    <header class="site-header adm-head">
+      <div class="wrap adm-head-inner">
+        <a class="brand" href="/admin/">
+          <img src={mark.src} alt="" width="25" height="34" />
+          <span class="wordmark"><b>Digital</b><span>Universe</span></span>
+          <span class="label adm-label">{adminText.title}</span>
+        </a>
+        <div data-admin-nav></div>
+      </div>
+    </header>
+    <main class="wrap adm-page">
+      <slot />
+    </main>
+    <footer class="site-footer">
+      <div class="wrap adm-footer">
+        <nav aria-label={adminText.footerLabel}>
+          <a href={pagePath('de', 'imprint')}>{adminText.imprint}</a>
+          <a href={pagePath('de', 'privacy')}>{adminText.privacy}</a>
+        </nav>
+        <p class="copyright">© {year} Digital Universe</p>
+      </div>
+    </footer>
+  </body>
+</html>
+
+<style is:global>
+  .admin .adm-head {
+    border-bottom: 1px solid var(--line);
+  }
+  .admin .adm-head-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    min-height: 64px;
+    flex-wrap: wrap;
+  }
+  .admin .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    text-decoration: none;
+  }
+  .admin .brand img {
+    height: 34px;
+    width: auto;
+  }
+  .admin .wordmark {
+    font: 400 20px / 1 var(--font-display);
+    white-space: nowrap;
+  }
+  .admin .wordmark b {
+    font-weight: 800;
+    font-style: italic;
+    color: var(--wordmark-digital);
+  }
+  .admin .wordmark span {
+    color: var(--wordmark-universe);
+  }
+  .admin .adm-label {
+    margin-left: 10px;
+  }
+  .admin .adm-nav {
+    display: flex;
+    gap: var(--space-1);
+    flex-wrap: wrap;
+  }
+  .admin .adm-nav a,
+  .admin .nav-button {
+    padding: 8px 14px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    border-radius: var(--rounded-full);
+    color: var(--ink-muted);
+    text-decoration: none;
+    font: 400 var(--text-small) var(--font-body);
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .admin .adm-nav a[aria-current],
+  .admin .adm-nav a:hover,
+  .admin .nav-button:hover {
+    background: var(--surface-overlay);
+    color: var(--ink);
+  }
+  .admin .adm-page {
+    padding-top: var(--space-8);
+    padding-bottom: var(--space-12);
+    display: grid;
+    gap: var(--space-6);
+    min-height: 60vh;
+  }
+  .admin h1 {
+    font-size: var(--text-h2);
+    margin: 0 0 var(--space-6);
+  }
+  .admin h2 {
+    font-size: var(--text-h3);
+    margin: 0 0 var(--space-4);
+  }
+  .admin .muted {
+    color: var(--ink-muted);
+  }
+  .admin .small {
+    font-size: var(--text-small);
+  }
+  .admin .mono {
+    font-family: var(--font-mono);
+  }
+  .admin .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .admin .card {
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--rounded-md);
+    padding: var(--space-6);
+  }
+  .admin .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 0 var(--space-6);
+    border-radius: var(--rounded-full);
+    font: 500 15px var(--font-body);
+    cursor: pointer;
+    border: 1px solid transparent;
+    text-decoration: none;
+  }
+  .admin .btn[disabled] {
+    opacity: 0.6;
+    cursor: progress;
+  }
+  .admin .btn-primary {
+    background: var(--primary);
+    color: var(--on-primary);
+  }
+  .admin .btn-primary:hover {
+    background: var(--primary-hover);
+  }
+  .admin .btn-secondary {
+    background: transparent;
+    color: var(--ink);
+    border-color: var(--outline);
+  }
+  .admin .btn-danger {
+    background: transparent;
+    color: var(--error);
+    border-color: var(--error);
+  }
+  .admin .btn-copy {
+    margin-top: var(--space-2);
+    min-height: 24px;
+    padding: 2px 10px;
+    border-radius: var(--rounded-full);
+    border: 1px solid var(--outline);
+    background: transparent;
+    color: var(--ink);
+    font: 400 13px var(--font-body);
+    cursor: pointer;
+  }
+  .admin .copied {
+    margin-left: var(--space-2);
+    font-size: 13px;
+    color: var(--accent);
+  }
+  .admin .notice {
+    border: 1px solid var(--outline);
+    border-radius: var(--rounded-md);
+    padding: var(--space-4);
+  }
+  .admin .notice.error {
+    border-color: var(--error);
+  }
+  .admin .notice p {
+    margin: 0;
+  }
+  .admin .notice strong {
+    display: block;
+  }
+  .admin .notice .btn {
+    margin-top: var(--space-3);
+  }
+  .admin .login {
+    display: grid;
+    place-items: center;
+    min-height: 50vh;
+  }
+  .admin .login-card {
+    max-width: 420px;
+    display: grid;
+    gap: var(--space-4);
+    text-align: center;
+  }
+  .admin .login-card h1,
+  .admin .login-card p {
+    margin: 0;
+  }
+  .admin .kpis {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: var(--space-4);
+    margin-bottom: var(--space-6);
+  }
+  .admin .kpis-3 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .admin .kpi {
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--rounded-md);
+    padding: var(--space-4);
+    display: grid;
+    gap: var(--space-1);
+  }
+  .admin .kpi b {
+    font: 500 30px / 1.1 var(--font-mono);
+  }
+  .admin .kpi .sub {
+    font-size: 13px;
+    color: var(--ink-muted);
+  }
+  .admin .tabs {
+    display: flex;
+    gap: var(--space-1);
+    border-bottom: 1px solid var(--line);
+    overflow-x: auto;
+  }
+  .admin .tab {
+    white-space: nowrap;
+    padding: 10px 14px;
+    min-height: 44px;
+    color: var(--ink-muted);
+    background: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    font: 400 var(--text-small) var(--font-body);
+    cursor: pointer;
+  }
+  .admin .tab[aria-current] {
+    color: var(--ink);
+    border-color: var(--accent);
+  }
+  .admin .tab .n {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    margin-left: 6px;
+  }
+  .admin table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--text-small);
+  }
+  .admin th {
+    text-align: left;
+    font: 500 12px var(--font-mono);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .admin .orders td {
+    padding: 14px 12px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+  }
+  .admin .orders tr:hover td {
+    background: var(--surface-raised);
+  }
+  .admin .orders a.num {
+    font-family: var(--font-mono);
+    color: var(--ink);
+    font-weight: 500;
+  }
+  .admin .r {
+    text-align: right;
+    font-family: var(--font-mono);
+  }
+  .admin .due {
+    font-size: 13px;
+    color: var(--ink-muted);
+    display: block;
+    margin-top: var(--space-1);
+  }
+  .admin .due.warn,
+  .admin .mailerr,
+  .admin .bad,
+  .admin .field-error {
+    color: var(--error);
+  }
+  .admin .mailerr {
+    display: block;
+    font-size: 13px;
+    margin-top: var(--space-1);
+  }
+  .admin .ok {
+    color: var(--accent);
+  }
+  .admin .test-tag {
+    display: block;
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+  .admin .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    border: 1px solid var(--line);
+    border-radius: var(--rounded-full);
+    padding: 2px 10px;
+    white-space: nowrap;
+  }
+  .admin .status-pill .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 2px solid var(--ink-muted);
+  }
+  .admin .status-paid .dot {
+    border-color: var(--primary-hover);
+  }
+  .admin .status-production .dot {
+    border-color: var(--primary-hover);
+    background: linear-gradient(90deg, var(--primary-hover) 50%, transparent 50%);
+  }
+  .admin .status-shipped .dot {
+    border-color: var(--accent);
+    background: var(--accent);
+  }
+  .admin .status-cancelled {
+    text-decoration: line-through;
+    color: var(--ink-muted);
+  }
+  .admin .status-cancelled .dot {
+    border-style: dashed;
+  }
+  .admin .empty {
+    padding: var(--space-12) 0;
+    text-align: center;
+    display: grid;
+    gap: var(--space-2);
+  }
+  .admin .empty p {
+    margin: 0;
+  }
+  .admin .empty-title {
+    font-size: 18px;
+  }
+  .admin .skeleton {
+    height: 48px;
+    border-radius: var(--rounded-sm);
+    background: var(--surface-raised);
+    margin-bottom: var(--space-2);
+  }
+  .admin .back {
+    margin: 0;
+  }
+  .admin .back a {
+    color: var(--ink-muted);
+    text-decoration: none;
+  }
+  .admin .detail-head {
+    display: flex;
+    gap: var(--space-4);
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .admin .detail-head h1 {
+    margin: 0;
+  }
+  .admin .detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 360px;
+    gap: var(--space-6);
+    align-items: start;
+  }
+  .admin .detail-main {
+    display: grid;
+    gap: var(--space-6);
+  }
+  .admin .track {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: var(--space-2);
+    font-size: var(--text-small);
+  }
+  .admin .track li {
+    display: grid;
+    gap: var(--space-1);
+    color: var(--ink-muted);
+  }
+  .admin .track li.done {
+    color: var(--accent);
+  }
+  .admin .track .dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 2px solid currentColor;
+  }
+  .admin .track .done .dot {
+    background: var(--accent);
+  }
+  .admin .track time {
+    font: 400 12px var(--font-mono);
+    color: var(--ink-muted);
+  }
+  .admin .kv {
+    display: grid;
+    grid-template-columns: 140px 1fr;
+    gap: var(--space-2) var(--space-4);
+    font-size: var(--text-small);
+    margin: 0;
+  }
+  .admin .kv dt {
+    color: var(--ink-muted);
+  }
+  .admin .kv dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .admin .maillog {
+    list-style: none;
+    margin: 0 0 var(--space-4);
+    padding: 0;
+    display: grid;
+    gap: var(--space-2);
+    font-size: var(--text-small);
+  }
+  .admin .maillog li {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+  .admin .action {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .admin .action-area {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .admin .action-area p {
+    margin: 0;
+  }
+  .admin .action hr {
+    border: 0;
+    border-top: 1px solid var(--line);
+    width: 100%;
+    margin: 0;
+  }
+  .admin .confirm {
+    border: 1px solid var(--outline);
+    border-radius: var(--rounded-md);
+    padding: var(--space-4);
+    display: grid;
+    gap: var(--space-3);
+    background: var(--surface-overlay);
+  }
+  .admin .confirm p {
+    margin: 0;
+  }
+  .admin .buttons {
+    display: flex;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+  .admin .field {
+    display: grid;
+    gap: var(--space-1);
+    font-size: var(--text-small);
+  }
+  .admin .field input {
+    min-height: 44px;
+    padding: 0 var(--space-3);
+    border-radius: var(--rounded-sm);
+    border: 1px solid var(--outline);
+    background: var(--surface);
+    color: var(--ink);
+    font: 400 15px var(--font-mono);
+  }
+  .admin .field .hint {
+    color: var(--ink-muted);
+    font-size: 13px;
+  }
+  .admin .check {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    font-size: var(--text-small);
+  }
+  .admin .check input {
+    width: 20px;
+    height: 20px;
+    accent-color: var(--primary);
+    margin-top: 2px;
+  }
+  .admin .table-scroll {
+    overflow-x: auto;
+  }
+  .admin .metrics th,
+  .admin .metrics td {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line);
+    text-align: right;
+  }
+  .admin .metrics td {
+    font-family: var(--font-mono);
+  }
+  .admin .metrics th:first-child,
+  .admin .metrics td:first-child {
+    text-align: left;
+  }
+  .admin .bar {
+    display: inline-block;
+    height: 8px;
+    border-radius: 4px;
+    background: var(--accent);
+    vertical-align: middle;
+    margin-left: var(--space-2);
+  }
+  .admin .adm-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-4) var(--space-6);
+    padding-top: var(--space-6);
+    padding-bottom: var(--space-12);
+    color: var(--ink-muted);
+    font-size: var(--text-small);
+  }
+  .admin .adm-footer nav {
+    display: flex;
+    gap: 18px;
+  }
+  .admin .adm-footer a {
+    color: var(--ink-muted);
+  }
+  .admin .copyright {
+    margin: 0 0 0 auto;
+  }
+  @media (max-width: 899.98px) {
+    .admin .kpis,
+    .admin .kpis-3 {
+      grid-template-columns: 1fr 1fr;
+    }
+    .admin .detail {
+      grid-template-columns: 1fr;
+    }
+    .admin .orders thead {
+      display: none;
+    }
+    .admin .orders tr {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      border-bottom: 1px solid var(--line);
+      padding: var(--space-2) 0;
+    }
+    .admin .orders td {
+      border: 0;
+      padding: var(--space-1) 0;
+    }
+    .admin .orders td.hide-m {
+      display: none;
+    }
+    .admin .kv {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

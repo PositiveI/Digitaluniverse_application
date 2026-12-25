@@ -1,9 +1,9 @@
 // Mail templates (AD-20): content/mail/<template>.<lang>.json with subject, text and html; placeholders
 // in curly braces. Every value is HTML-escaped in the html part, except the pre-rendered blocks whose
 // key ends in «Html» (built here from escaped values). A placeholder without value is an error.
-import { formatLongDate, paymentDeadline } from '../../shared/src/dates.ts';
+import { formatLongDate, paymentDeadline, shippingDeadline } from '../../shared/src/dates.ts';
 import { formatAmount, formatChf, type Lang } from '../../shared/src/products.ts';
-import type { OrderRecord } from './orders.ts';
+import type { OrderRecord, StatusMailName } from './orders.ts';
 
 export interface MailTemplate {
   readonly subject: string;
@@ -14,7 +14,23 @@ export interface MailTemplate {
 /** Keyed by «<template>.<lang>», e.g. «ordered.de», «operator-new-order.de». */
 export type MailTemplates = Readonly<Record<string, MailTemplate>>;
 
-export const REQUIRED_TEMPLATES = ['ordered.de', 'ordered.en', 'operator-new-order.de'] as const;
+export const REQUIRED_TEMPLATES = [
+  'ordered.de',
+  'ordered.en',
+  'paid.de',
+  'paid.en',
+  'production.de',
+  'production.en',
+  'shipped.de',
+  'shipped.en',
+  'cancelled.de',
+  'cancelled.en',
+  'operator-new-order.de',
+] as const;
+
+/** Templates of the status changes (Story 2.3, setStatus and «Mail nochmals senden»). */
+export const STATUS_TEMPLATES = ['paid', 'production', 'shipped', 'cancelled'] as const;
+export type StatusTemplate = (typeof STATUS_TEMPLATES)[number];
 
 export interface RenderedMail {
   readonly subject: string;
@@ -124,9 +140,91 @@ export function operatorMail(order: OrderRecord, templates: MailTemplates, siteU
   });
 }
 
-/** Placeholders the renderer supplies per template family (orderedMail, operatorMail). */
+const STATUS_VARIABLES = [
+  'orderNumber',
+  'name',
+  'total',
+  'orderDate',
+  'shipBy',
+  'itemsText',
+  'itemsHtml',
+  'address',
+  'trackingText',
+  'trackingHtml',
+  'termsUrl',
+  'privacyUrl',
+  'imprintUrl',
+  'shopUrl',
+];
+
+/** Tracking page of Swiss Post for a parcel number. */
+export function trackingUrl(trackingNumber: string): string {
+  return `https://service.post.ch/ekp-web/ui/entry/search/${encodeURIComponent(trackingNumber)}`;
+}
+
+const trackingWords = {
+  de: { number: 'Sendungsnummer', track: 'Sendung verfolgen', noNumber: 'Es kommt in der Regel in 1 bis 3 Werktagen an.' },
+  en: { number: 'Tracking number', track: 'Track parcel', noNumber: 'It usually arrives within 1 to 3 working days.' },
+} as const;
+
+/** Tracking block of the mail «shipped» (E04-REQ-47): number and button, or the delivery time without number. */
+function trackingBlocks(order: OrderRecord, lang: Lang) {
+  const w = trackingWords[lang];
+  const number = order.trackingNumber?.trim();
+  if (!number) return { text: w.noNumber, html: `<p style="margin:0 0 14px;">${escapeHtml(w.noNumber)}</p>` };
+  const url = trackingUrl(number);
+  return {
+    text: `${w.number}: ${number}
+${w.track}: ${url}`,
+    html:
+      `<p style="margin:0 0 14px;"><b>${escapeHtml(w.number)}:</b> <span style="font-family:Consolas,Menlo,monospace;">${escapeHtml(number)}</span><br>` +
+      `<a href="${escapeHtml(url)}" style="display:inline-block;margin-top:10px;background:#7A1FD6;color:#FFFFFF;text-decoration:none;padding:10px 20px;border-radius:999px;font-weight:600;">${escapeHtml(w.track)}</a></p>`,
+  };
+}
+
+/** Long date without weekday: DE «1. Januar 2027», EN «1 January 2027». */
+function dateWithoutWeekday(date: Date, lang: Lang): string {
+  const long = formatLongDate(date, lang);
+  return long.slice(long.indexOf(', ') + 2);
+}
+
+/**
+ * Mail of a status change to the buyer in the language of the order (E04-REQ-29, -40, -47, INV-3):
+ * paid (shipping date = payment + 7 calendar days in Zurich), production, shipped (tracking number
+ * and link, or «1 bis 3 Werktage»), cancelled (reason, «Schon bezahlt? Antworte …», link to the shop).
+ */
+export function statusMail(order: OrderRecord, template: StatusTemplate, templates: MailTemplates, siteUrl: string): RenderedMail {
+  const lang = order.lang;
+  const items = itemBlocks(order, lang);
+  const tracking = trackingBlocks(order, lang);
+  const paidAt = order.timestamps.paid;
+  return renderTemplate(templateOf(templates, `${template}.${lang}`), {
+    orderNumber: order.orderNumber,
+    name: order.customer.name,
+    total: formatChf(order.total),
+    orderDate: dateWithoutWeekday(new Date(order.timestamps.ordered), lang),
+    shipBy: paidAt ? formatLongDate(shippingDeadline(paidAt), lang) : '',
+    itemsText: items.text,
+    itemsHtml: items.html,
+    address: addressLine(order),
+    trackingText: tracking.text,
+    trackingHtml: tracking.html,
+    ...pages(siteUrl, lang),
+  });
+}
+
+/** True for the statuses that have a buyer mail of their own after the order (all but ordered). */
+export function isStatusTemplate(status: StatusMailName): status is StatusTemplate {
+  return (STATUS_TEMPLATES as readonly string[]).includes(status);
+}
+
+/** Placeholders the renderer supplies per template family (orderedMail, statusMail, operatorMail). */
 export const TEMPLATE_VARIABLES: Readonly<Record<string, readonly string[]>> = {
   ordered: ['orderNumber', 'name', 'total', 'amount', 'paymentDeadline', 'itemsText', 'itemsHtml', 'address', 'termsUrl', 'privacyUrl', 'imprintUrl', 'shopUrl'],
+  paid: STATUS_VARIABLES,
+  production: STATUS_VARIABLES,
+  shipped: STATUS_VARIABLES,
+  cancelled: STATUS_VARIABLES,
   'operator-new-order': ['orderNumber', 'total', 'parts', 'lang', 'adminUrl'],
 };
 

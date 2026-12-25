@@ -41,6 +41,8 @@ export const areas: readonly Area[] = [
       de: 'EBike Chain Butler, SUP Board Lock, Windsurf Nose Guard und mehr – entworfen und selbst getestet.',
       en: 'EBike Chain Butler, SUP Board Lock, Windsurf Nose Guard and more – designed and tested in real use.',
     },
+    // E04-REQ-35: the shop is live (Story 2.3, go-live on www behind the release gate).
+    href: { de: '/de/shop/', en: '/en/shop/' },
   },
   {
     id: 'enterprise-architektur',

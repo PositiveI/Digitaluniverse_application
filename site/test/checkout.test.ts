@@ -298,12 +298,14 @@ describe('pages (container)', () => {
     expect(html).toContain(checkoutUi[lang].noJs);
   });
 
-  it.each(['de', 'en'] as const)('terms %s: placeholder, noindex', async (lang) => {
+  it.each(['de', 'en'] as const)('terms %s: at most the release mark as PLATZHALTER, terms link in the footer', async (lang) => {
     const html = await (await container()).renderToString(TermsPage, {
       props: { lang },
       request: new Request(`https://test.digitaluniverse.ch${termsPath(lang)}`),
     });
-    expect(html).toContain('PLATZHALTER');
-    expect(html).toContain('<meta name="robots" content="noindex">');
+    // At most the release mark of the operator; none after approval.
+    expect(html.match(/PLATZHALTER/g)?.length ?? 0).toBe(html.includes('PLATZHALTER: Entwurf, vom Betreiber zu prüfen und freizugeben') ? 1 : 0);
+    const footer = /<footer\b[\s\S]*<\/footer>/.exec(html)?.[0] ?? '';
+    expect(footer).toContain(`href="${termsPath(lang)}"`);
   });
 });

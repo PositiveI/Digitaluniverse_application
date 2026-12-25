@@ -281,7 +281,8 @@ describe('consulting microsite build', () => {
       expect(card, lang).not.toBeNull();
       expect(card![0]).toContain(`href="${consultingPath(lang)}"`);
       expect(card![1]).toContain(lang === 'de' ? 'Zur Seite →' : 'Visit page →');
-      expect(html).toMatch(/<div\b[^>]*data-area-card="3d-druckteile"/);
+      // E04-REQ-35 (Story 2.3): the shop card is a link as well.
+      expect(html).toMatch(/<a\b[^>]*data-area-card="3d-druckteile"/);
     }
   });
 });

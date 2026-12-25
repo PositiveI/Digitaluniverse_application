@@ -23,7 +23,7 @@ const names = JSON.stringify(Object.fromEntries(products.map((p) => [p.slug, { d
 const t = checkoutUi[lang];
 ---
 
-<Base lang={lang} title={t.confirmationTitle} noindex>
+<Base lang={lang} title={t.confirmationTitle} noindex terms>
   <CartLink slot="header-extra" lang={lang} />
   <div class="wrap page" data-confirmation data-lang={lang}>
     <script is:inline type="application/json" data-confirmation-names set:html={names} />

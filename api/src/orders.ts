@@ -13,7 +13,9 @@ import { operatorMail, orderedMail, type MailTemplates } from './mail-render.ts'
 export const IDEMPOTENCY_TTL_SECONDS = 24 * 60 * 60;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export type MailTemplateName = 'ordered' | 'operator-new-order';
+/** Mail templates of the buyer per status (AD-20) plus the operator mail (contract MailLogEntry.template). */
+export type StatusMailName = 'ordered' | 'paid' | 'production' | 'shipped' | 'cancelled';
+export type MailTemplateName = StatusMailName | 'operator-new-order';
 
 export interface MailLogEntry {
   readonly template: MailTemplateName;
@@ -44,7 +46,16 @@ export interface OrderRecord {
   readonly address: OrderInput['address'];
   readonly items: readonly OrderLine[];
   readonly total: number;
-  readonly timestamps: { readonly ordered: string };
+  /** ISO 8601 UTC per status reached (E04-REQ-30); only setStatus adds paid, production, shipped, cancelled. */
+  readonly timestamps: {
+    readonly ordered: string;
+    readonly paid?: string;
+    readonly production?: string;
+    readonly shipped?: string;
+    readonly cancelled?: string;
+  };
+  /** Swiss Post tracking number, 1 to 64 characters, set only on the change to shipped (E04-REQ-47). */
+  readonly trackingNumber?: string;
   readonly knownPerson: boolean;
   readonly isTest: boolean;
   readonly mailLog: readonly MailLogEntry[];
@@ -140,7 +151,7 @@ const MESSAGES: Record<ErrorCode, string> = {
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 
-function respond(statusCode: number, body: unknown): HttpResponse {
+export function respond(statusCode: number, body: unknown): HttpResponse {
   return { statusCode, headers: { ...JSON_HEADERS }, body: JSON.stringify(body) };
 }
 

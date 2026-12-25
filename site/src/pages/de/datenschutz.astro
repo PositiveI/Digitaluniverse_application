@@ -93,6 +93,37 @@ import { operator } from '../../imprint';
       «Rechte nach revDSG».
     </p>
 
+    <h2 id="bestellungen">Bestellungen im Shop</h2>
+    <p>
+      Wer im Shop bestellt, gibt Name, E-Mail-Adresse und Lieferadresse in der Schweiz an. Zur Bestellung
+      gespeichert werden zudem die bestellten Teile, das Total, die Sprache der Bestellung, die Zeitpunkte jedes
+      Status (bestellt, bezahlt, in Produktion, versendet, storniert), eine allfällige Sendungsnummer der Post und
+      ein Protokoll der versendeten Mails.
+    </p>
+    <p>
+      Zweck ist allein die Abwicklung der Bestellung: Zahlung prüfen, Teil drucken, Paket versenden, über den
+      Stand per Mail informieren und Rückfragen oder Rückgaben beantworten. Aus den Bestellungen entstehen
+      zudem Kennzahlen ohne Bezug auf einzelne Personen, etwa wie viele Bestellungen pro Monat bezahlt sind. Es
+      gibt kein Kundenkonto, kein Profil und keine Werbung.
+    </p>
+    <p>
+      Die Bestellungen liegen in einer Datenbank bei AWS in Frankfurt am Main, Deutschland (Region
+      eu-central-1). Die Mails zur Bestellung verschickt der Dienst Amazon Simple Email Service (SES), ebenfalls in
+      Frankfurt. Zugriff hat nur der Betreiber über eine Verwaltung mit Passwort und zweitem Faktor.
+    </p>
+    <p>
+      Empfänger der Daten sind AWS als Auftragsbearbeiter für Datenbank und Mailversand sowie die Schweizerische
+      Post, die Name und Lieferadresse für die Zustellung des Pakets erhält. Die Zahlung mit Twint läuft über
+      die eigene Twint-App; die Website erhält dabei keine Zahlungsdaten.
+    </p>
+    <p>
+      Bestellungen und die zugehörigen Mails werden 10 Jahre aufbewahrt, weil Buchungsbelege nach Schweizer Recht
+      so lange aufzubewahren sind. Danach lösche ich sie von Hand.
+    </p>
+    <p>
+      PLATZHALTER: Entwurf, vom Betreiber zu prüfen und freizugeben. Aufbewahrung 10 Jahre rechtlich prüfen, D-3.
+    </p>
+
     <h2>Cookie «lang»</h2>
     <p>
       Die Website setzt genau ein Cookie: <code>lang</code>. Es entsteht erst, wenn jemand über die Umschaltung
@@ -133,7 +164,8 @@ import { operator } from '../../imprint';
     <h2>Weitergabe</h2>
     <p>
       Daten werden nicht verkauft und nicht an Dritte weitergegeben. Ausnahmen sind AWS als Auftragsbearbeiter für
-      das Hosting, Hoststar als Auftragsbearbeiter für das E-Mail-Postfach, oder eine gesetzliche Pflicht.
+      das Hosting, Hoststar als Auftragsbearbeiter für das E-Mail-Postfach, die Schweizerische Post für die Zustellung von
+      Bestellungen (siehe «Bestellungen im Shop») oder eine gesetzliche Pflicht.
     </p>
 
     <h2>Rechte nach revDSG</h2>
@@ -156,7 +188,7 @@ import { operator } from '../../imprint';
 
     <h2>Änderungen</h2>
     <p>
-      Kommen neue Funktionen hinzu, etwa ein Shop oder ein Anfrageformular, wird diese Erklärung angepasst. Es
+      Kommen neue Funktionen hinzu, etwa ein Anfrageformular, wird diese Erklärung angepasst. Es
       gilt die hier veröffentlichte Fassung.
     </p>
     <p class="label">Stand: Dezember 2026</p>

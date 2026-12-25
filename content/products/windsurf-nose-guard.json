@@ -26,6 +26,7 @@
   "images": [
     {
       "file": "windsurf-nose-guard.png",
+      "rendering": true,
       "alt": {
         "de": "Windsurf Nose Guard: gelbe Schutzkappe mit Schriftzug «Board Protect» und Kordel, 3D-Darstellung",
         "en": "Windsurf Nose Guard: yellow protective cap with the lettering «Board Protect» and a cord, 3D rendering"
@@ -33,6 +34,7 @@
     },
     {
       "file": "windsurf-nose-guard-render.png",
+      "rendering": true,
       "alt": {
         "de": "Windsurf Nose Guard freigestellt, Blick in die Kappe",
         "en": "Windsurf Nose Guard cut out, view into the cap"

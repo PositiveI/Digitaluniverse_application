@@ -7,8 +7,8 @@ Website of Digital Universe: static pages in German and English (Astro) on AWS
 |---|---|
 | `site/` | Astro site, pages under `/de/` and `/en/`, shared layout with language switch and footer, design «Orbit» |
 | `infra/` | CDK app: stacks `du-shared`, `du-<stage>-cert`, `du-<stage>-web`; CloudFront Function `functions/lang-redirect.js` |
+| `infra/bootstrap/` | CDK bootstrap template (qualifier `du`, deploy role limited to `du-*` stacks, CloudFormation execution policy instead of AdministratorAccess) |
 | `stats/` | Usage-figures job of the microsite Windsports (Lambda, bundled by `infra`): reads the app's raw data read-only, writes `/data/windsports-stats.json`; `scripts/okr4-report.ts`: monthly OKR-4 report from the access logs |
-| `infra/bootstrap/` | CDK bootstrap template (qualifier `du`, deploy role limited to `du-*` stacks) |
 | `.github/workflows/` | `deploy-test.yml`: every push to `main` goes to `test.digitaluniverse.ch`; `deploy-prod.yml`: every tag `v*` goes to `www.digitaluniverse.ch` |
 | `hoststar/` | `.htaccess` for the Hoststar webspace: 301 from `digitaluniverse.ch` to `https://www.digitaluniverse.ch` |
 
@@ -41,6 +41,9 @@ cd infra && npx cdk synth
 - Unknown pages get `/404.html` with status 404; it contains both languages and a script shows the
   language of the path prefix.
 - Slugs that differ per language are listed in `site/src/i18n.ts` and in the function (a test keeps them equal).
+- Exception `/admin/` (German only, no language prefix): `/admin` → 301 `/admin/`; every path below
+  `/admin/` without a dot (e.g. `/admin/orders/DU-2027-0001`, `/admin/kennzahlen`) gets `/admin/index.html`;
+  files such as `/admin/config.json` are served unchanged.
 
 ## AWS
 
@@ -56,6 +59,20 @@ npx cdk bootstrap aws://386691060292/eu-central-1 aws://386691060292/us-east-1 \
   --template bootstrap/bootstrap-template.yaml \
   --qualifier du --toolkit-stack-name du-cdk-toolkit --tags project=digitaluniverse --profile du
 ```
+
+The template limits the CloudFormation execution role (E04-REQ-38): without
+`--cloudformation-execution-policies` it attaches the managed policy `du-cdk-cfn-exec-<region>`
+(resource `CloudFormationExecutionPolicy`) instead of `AdministratorAccess`. The policy allows only the
+services of the `du-*` stacks; IAM only for `role/du-*`, `policy/du-*` and the GitHub OIDC provider,
+Lambda only `function:du-*`, DynamoDB only `table/du-*`; managed policies may be attached only from an
+allowed list (today `AWSLambdaBasicExecutionRole`). `infra/test/exec-policy.test.ts` fails when a stack
+gets a resource type no statement covers: extend the policy, then bootstrap again.
+
+**Re-bootstrap after Story 2.3** (once, by the operator or someone with admin rights, profile `du`):
+run the command above again, without `--cloudformation-execution-policies`. An earlier bootstrap with
+`AdministratorAccess` is replaced by the policy. Then check a deploy of `du-test-*` (push to `main`);
+if CloudFormation reports `AccessDenied` for an action, add exactly that action to the matching
+statement in `infra/bootstrap/bootstrap-template.yaml` and bootstrap again.
 
 ### First deployment (once, locally, profile `du`)
 
@@ -109,12 +126,21 @@ error ends with exit code 1 and the name of the error (e.g. `Fehler: AccessDenie
 
 ## Release to www (prod)
 
-`www.digitaluniverse.ch` is the stage `prod` (stacks `du-prod-cert` in us-east-1 and `du-prod-web`).
-It is deployed by `.github/workflows/deploy-prod.yml` when a tag `v*` is pushed:
+`www.digitaluniverse.ch` is the stage `prod` (stacks `du-prod-cert` in us-east-1, `du-prod-api` and
+`du-prod-web`). It is deployed by `.github/workflows/deploy-prod.yml` when a tag `v*` is pushed:
 `npm ci` → typecheck → `npm test` (builds) → `npm run check:release -w site` → OIDC login →
-`cdk deploy 'du-prod-*'`. The `du-test-*` stacks are not touched.
+`cdk deploy 'du-prod-*'`. The `du-test-*` stacks are not touched. Since Story 2.3 the prod build contains
+the shop, the checkout, the terms and the admin `/admin/`; `du-prod-web` routes `/api/*` to `du-prod-api`.
 
-`check:release` fails and names the files while `site/dist` contains `PLATZHALTER`. Placeholders live in:
+**Release gate** (`shared/src/release-check.ts`, the only rule; used by `check:release` and by the CDK
+app with `DU_STAGE=prod`): the release is blocked and every file is named while
+
+- a file of `site/dist` contains `PLATZHALTER` (text files, and PNG files byte-wise, e.g. the
+  placeholder Twint QR `shop/twint-qr.png`);
+- a product with status `visible` has `price: null` (`content/products/<slug>.json`);
+- a product that is not `hidden` shows an image marked `"rendering": true` (3D rendering instead of a photo).
+
+Placeholders live in:
 
 - `site/src/imprint.ts`: operator data of the imprint and the privacy policy;
 - `site/src/consulting.ts`: the consulting microsite Enterprise Architektur still lacks only the name
@@ -122,16 +148,21 @@ It is deployed by `.github/workflows/deploy-prod.yml` when a tag `v*` is pushed:
   while the flag is `true` the page shows `site/src/assets/portrait-placeholder.svg`, which is marked
   `PLATZHALTER` too. Services, profile, experience, credentials and references are filled in;
 - `site/src/pages/de/datenschutz.astro`, `site/src/pages/en/privacy.astro`: the retention period of
-  contact e-mails (2 years), not yet confirmed by the operator.
+  contact e-mails (2 years), not yet confirmed by the operator, and the release mark of the section on
+  orders («PLATZHALTER: Entwurf, vom Betreiber zu prüfen und freizugeben. Aufbewahrung 10 Jahre rechtlich prüfen, D-3.»);
+- `site/src/components/shop/TermsPage.astro`: the release mark of the drafted terms (AGB) DE/EN;
+- `content/shop.json` (VAT note), `content/products/*.json` (prices, facts, `rendering` images),
+  `content/shop/twint-qr.png` (placeholder QR).
 
-No release can go to www before all of them are filled in.
+The operator releases a text by checking it and deleting its release mark.
 
 ```sh
-npm run build && npm run check:release -w site   # locally: exit 1 while a PLATZHALTER is left
-git tag v1.0.0 && git push origin v1.0.0         # release
+npm run build && npm run check:release -w site   # locally: exit 1 and the list of blockers
+cd infra && DU_STAGE=prod npx cdk synth          # fails with the same list while a blocker is left
+git tag v1.0.0 && git push origin v1.0.0         # release (only after check:release passes)
 ```
 
-### Steps of the operator for the first release
+### Steps of the operator for the first release (Story 1)
 
 1. Deliver the imprint data (name, postal address, e-mail, UID if any) and enter it in
    `site/src/imprint.ts`; check the texts on `test.digitaluniverse.ch`.
@@ -174,13 +205,15 @@ prefix `cloudfront/`) and kept 395 days.
 
 ## Shop
 
-The shop (3D-printed parts) is built on `test` only for now: `/de/shop/` (catalogue) and
+The shop (3D-printed parts) is built on every stage: `/de/shop/` (catalogue) and
 `/de/shop/<slug>/` (product page), the same paths under `/en/`. Slugs are equal in both languages,
 so the language switch leads to the same product. Orderable products (status `visible` with a price)
 have «In den Warenkorb»; the cart lives in `localStorage` (`du-cart`, never in a cookie), the checkout
 is `/de/shop/kasse/` / `/en/shop/checkout/`, the confirmation with the Twint QR code
-`/de/shop/bestaetigung/` / `/en/shop/confirmation/`, the terms `/de/agb/` / `/en/terms/` (PLATZHALTER
-until Story 2.3). Product slugs `kasse`, `checkout`, `bestaetigung` and `confirmation` are reserved.
+`/de/shop/bestaetigung/` / `/en/shop/confirmation/`, the terms `/de/agb/` / `/en/terms/` (draft with a
+release mark). The footer of every shop page links the terms of the page language. Product slugs
+`kasse`, `checkout`, `bestaetigung` and `confirmation` are reserved. The area card «3D-Druckteile»
+on the home page links to the shop.
 
 - **Products:** one file per product in `content/products/<slug>.json` (file name = `slug`) with
   `order`, `status`, `price`, `name`, `short`, `description` (paragraphs) and `images`, texts in `de` and `en`.
@@ -192,25 +225,23 @@ until Story 2.3). Product slugs `kasse`, `checkout`, `bestaetigung` and `confirm
 - **Price:** integer in Rappen incl. shipping within Switzerland, VAT as stated in the VAT note of
   `content/shop.json` (`3900` = CHF 39.00);
   `null` while not delivered (shown as `CHF PLATZHALTER`).
-- **Settings:** `content/shop.json` holds the VAT note shown with every price and the absence text.
+- **Settings:** `content/shop.json` holds `launchDate` (start of the shop on `www`, `YYYY-MM-DD`, provisional
+  `2027-01-15`; the metrics count from it; a missing or invalid date fails the build), the VAT note shown
+  with every price and the absence text.
   A text in `absence.de` / `absence.en` appears on the catalogue and every product page; an empty
   string shows nothing. Change it and deploy.
 - **Teaser:** `site/src/components/shop/ProductTeaser.astro` (`slug`, `lang`) shows name, image and price
   with one link to the product page; it renders nothing for an unknown or hidden product.
-- **Stage:** with `DU_STAGE=prod` (set on the job in `deploy-prod.yml`) no shop page and no teaser is
-  built, so `www` has no shop until it goes live. Unset, `test` or `dev` build the shop; any other
-  value fails the build (fail-closed). `deploy-test.yml` runs `DU_STAGE=prod npm test` before the test
-  build, and the CDK app refuses a prod deploy (`DU_STAGE=prod`) whose `site/dist` contains
-  `de/shop` or `en/shop`. Local `npx cdk synth` without `DU_STAGE` is not guarded.
+- **Stage:** unset, `test`, `dev` and `prod` all build the shop; any other value of `DU_STAGE` fails the
+  build (fail-closed). `DU_STAGE=prod` (set on the job in `deploy-prod.yml`) arms the CDK prod guard:
+  the CDK app refuses to synthesize while a release blocker is left (see «Release to www»).
 - **Placeholders:** missing facts (prices, material and dimensions, VAT note) are marked `PLATZHALTER`
-  in the product files and in `content/shop.json`. `check:release` scans the built site, and the prod
-  build has no shop: it names the shop placeholders only once the shop is built for prod (go-live,
-  Story 2.3). Until then run it after a test build (`npm run build && npm run check:release -w site`)
-  to see them.
+  in the product files and in `content/shop.json`; `check:release` names them.
 - **Images:** PNG, JPEG or WebP files in `content/products/images/` (at most ~1400 px wide, at most 3
   per product); the build
-  delivers them as webp under `/_astro/`. The current images are 3D renderings from the operator;
-  BRAND.md «Bildwelt» asks for photos of the real parts in use, to be added before go-live.
+  delivers them as webp under `/_astro/`. An image with `"rendering": true` is a 3D rendering; all current
+  images are. BRAND.md «Bildwelt» asks for photos of the real parts in use: replace them, or approve a
+  rendering by removing the key. While a listed product shows a rendering, the release is blocked.
 
 Steps of the operator: (1) deliver the prices in CHF, material, dimensions and what is in the box,
 and photos of the parts in use; (2) check the drafted product texts and the VAT note in
@@ -218,9 +249,8 @@ and photos of the parts in use; (2) check the drafted product texts and the VAT 
 
 ## Order API and mails
 
-Ordering on `test` (Story 2.2): the checkout sends `POST /api/orders`; CloudFront on `test` forwards `/api/*`
-uncached to the HTTP API of the stage. `du-prod-api` is deployed too, but `www` gets no `/api/*` route
-until the shop goes live (Story 2.3). Logs hold only order number, error code and status.
+The checkout sends `POST /api/orders`; CloudFront forwards `/api/*` uncached to the HTTP API of the stage,
+on `test` and (since Story 2.3) on `www`. Logs hold only order number, error code and status.
 
 - **Stacks:** `du-test-api` / `du-prod-api` (table `du-<stage>-orders` with PITR, deletion protection and
   Retain; Lambda `du-<stage>-orders-public`; HTTP API with throttling 10/s, burst 20). The web stacks
@@ -234,10 +264,13 @@ until the shop goes live (Story 2.3). Logs hold only order number, error code an
   is written to `infra/cdk.out/api-data/` and injected by esbuild (a `define` of that size exceeds the
   Windows command line).
 - **Mails:** «ordered» to the buyer (DE/EN, QR inline) and «Neue Bestellung» to info@digitaluniverse.ch,
-  both from and with reply to info@digitaluniverse.ch. A failed mail never fails the order; it is noted
-  in the order's `mailLog`.
+  both from and with reply to info@digitaluniverse.ch. Every status change in the admin sends the mail of
+  the new status in the order language (`content/mail/{paid,production,shipped,cancelled}.{de,en}.json`;
+  `paid` names the ship date = payment + 7 calendar days, `shipped` the tracking number with a Swiss Post
+  link if one was entered). A failed mail never fails the order or the status change; it is noted in the
+  order's `mailLog` and shown in red in the admin («Mail nochmals senden» sends it again).
 - **Release gate:** `check:release` also searches PNG files, so the placeholder QR
-  (`shop/twint-qr.png`) and the AGB placeholder block `www` as long as the shop is built.
+  (`shop/twint-qr.png`) blocks `www`.
 
 Steps of the operator (once, locally, profile `du`):
 
@@ -250,4 +283,61 @@ Steps of the operator (once, locally, profile `du`):
   word PLATZHALTER).
 5. Enter the prices in `content/products/*.json`; without a price a product cannot be ordered.
 6. Push to `main`: `deploy-test.yml` deploys `du-test-api` and `du-test-web`.
+
+## Admin (Verwaltung)
+
+`/admin/` on `test` and `www` (Story 2.3, AD-21): one static page in German, `noindex`, routing in the
+browser: `/admin/` (orders with tiles, tabs «Zu tun», «Alle», «Versendet», «Storniert» and deadline lines),
+`/admin/orders/<number>` (status track, order, mail log, panel «Nächster Schritt», «Person bekannt»,
+«Testbestellung», «Mail nochmals senden»), `/admin/kennzahlen` (OKR-1, OKR-2, OKR-5 by AD-22; test
+orders never count, months in Swiss time, from `launchDate`).
+
+- **Login:** Cognito user pool `du-<stage>-admin` in `du-<stage>-api` (plan Lite, no self sign-up, sign-in
+  with e-mail, MFA required with an authenticator app (TOTP) only, deletion protection, retained on stack
+  delete). Hosted login page on the domain `du-<stage>-admin-386691060292.auth.eu-central-1.amazoncognito.com`
+  (output `AdminLoginDomain`); app client `du-<stage>-admin` without secret, authorization code flow with
+  PKCE, scope `openid`, callback and logout `<site>/admin/`, tokens 1 h (refresh 12 h, not used).
+  The access token lives in `sessionStorage` only; «Abmelden» clears it and ends the Cognito session.
+- **API:** `GET /api/admin/orders`, `POST /api/admin/orders/{orderNumber}/status`,
+  `PATCH /api/admin/orders/{orderNumber}`, `POST /api/admin/orders/{orderNumber}/mail` and
+  `ANY /api/admin/{proxy+}`, all behind a JWT authorizer (issuer = user pool, audience = app client):
+  without a valid token API Gateway answers 401. Lambda `du-<stage>-orders-admin` may only query the
+  index `GSI1`, read and update `ORDER#*` items and send mail (no put, delete or scan). A status change
+  is conditional on the current status (`from`); a second tab gets 409 and the admin reloads.
+  Nothing cancels an order by itself: «Storno fällig» is only a hint.
+- **Configuration:** the deploy writes `/admin/config.json` (region, user pool, client, login domain) to
+  the web bucket. Locally (`npm run dev -w site`) there is no such file and the page says «Konfiguration fehlt».
+- **CloudFront:** `/api/admin/*` has its own cache policy (`du-<stage>-admin-api`: `Authorization` in the
+  cache key so it reaches the API, TTL 0); the API answers with `cache-control: no-store`.
+
+Create the operator's user (once per stage, profile `du`; never committed, no password in the repo):
+
+```sh
+POOL=$(aws cloudformation describe-stacks --stack-name du-test-api --profile du --region eu-central-1 \
+  --query "Stacks[0].Outputs[?OutputKey=='AdminUserPoolId'].OutputValue" --output text)
+aws cognito-idp admin-create-user --user-pool-id "$POOL" --username info@digitaluniverse.ch \
+  --user-attributes Name=email,Value=info@digitaluniverse.ch Name=email_verified,Value=true \
+  --desired-delivery-mediums EMAIL --profile du --region eu-central-1
+```
+
+Cognito mails a temporary password. At the first login on `/admin/` set a new password (at least 14
+characters) and scan the QR code with an authenticator app; every later login asks for the code.
+For `www` repeat with `--stack-name du-prod-api` after the first prod deploy.
+
+### Go-live of the shop on www: steps of the operator (Story 2.3, in this order)
+
+1. Deliver the prices in Rappen for all 4 parts (`content/products/*.json`, today `price: null`) and the
+   real Twint QR image (`content/shop/twint-qr.png`, today the placeholder PNG).
+2. Create the Cognito user (commands above) on `test` and set up TOTP; try the admin on
+   `test.digitaluniverse.ch/admin/`.
+3. Bootstrap again locally with the execution policy (see «Bootstrap», operator or someone with admin rights).
+4. Check and approve the AGB, the privacy section on orders and the VAT note: delete the release marks
+   in `TermsPage.astro`, `datenschutz.astro`, `privacy.astro` and the `PLATZHALTER` in `content/shop.json`;
+   have the retention of 10 years checked legally (D-3). The system never deletes an order: after 10 years
+   the operator deletes old orders by hand (DynamoDB console, table `du-prod-orders`).
+5. Replace the renderings with photos of the parts in use, or approve them (remove `"rendering": true`).
+6. Confirm `launchDate` in `content/shop.json` (the day of the first release with the shop on `www`).
+7. When `npm run build && npm run check:release -w site` passes, set the tag `v*` (see «Release to www»).
+   Then create the Cognito user for `du-prod-api`.
+8. Place a test order on `www`, mark it «Testbestellung» in the admin and play it through to «versendet».
 

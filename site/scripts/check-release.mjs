@@ -1,52 +1,29 @@
-// E01-REQ-13, E03-REQ-14: release gate for www. Fails (exit 1) while the built site still contains
-// the marker PLATZHALTER, e.g. undelivered operator data in src/imprint.ts or facts and portrait of
-// the consulting microsite in src/consulting.ts, and names the files.
+// E01-REQ-13, E03-REQ-14, Story 2.3 «Release-Sperre»: release gate for www. Fails (exit 1) while
+// - the built site still contains the marker PLATZHALTER (operator data in src/imprint.ts, consulting
+//   facts and portrait, shop texts, VAT note, Twint QR placeholder, AGB and privacy approval), or
+// - a visible product has no price, or a listed product shows an image marked as 3D rendering,
+// and names the files. The rules live in shared/src/release-check.ts (also used by the CDK prod guard).
 // Usage: npm run check:release -w site (after npm run build).
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { filesWithPlaceholder, formatBlocker, MARKER, releaseBlockers } from '../../shared/src/release-check.ts';
 
-export const MARKER = 'PLATZHALTER';
-const TEXT_FILE = /\.(html?|css|js|mjs|json|xml|txt|svg|webmanifest)$/i;
-/** Images searched byte-wise (marker in a text chunk), e.g. the Twint QR placeholder content/shop/twint-qr.png. */
-const BYTE_FILE = /\.png$/i;
-
-/** Files below dir (relative, with /) whose content contains the marker. */
-export function filesWithPlaceholder(dir) {
-  const hits = [];
-  const walk = (current) => {
-    for (const entry of readdirSync(current, { withFileTypes: true })) {
-      const full = join(current, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (
-        (TEXT_FILE.test(entry.name) && readFileSync(full, 'utf8').includes(MARKER)) ||
-        (BYTE_FILE.test(entry.name) && readFileSync(full).includes(MARKER, 0, 'latin1'))
-      ) {
-        hits.push(relative(dir, full).split(sep).join('/'));
-      }
-    }
-  };
-  walk(dir);
-  return hits.sort();
-}
+export { filesWithPlaceholder, MARKER, releaseBlockers };
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const dist = fileURLToPath(new URL('../dist', import.meta.url));
-  if (!existsSync(dist)) {
-    console.error('check:release: site/dist is missing, run "npm run build" first.');
-    process.exit(1);
-  }
-  const hits = filesWithPlaceholder(dist);
-  if (hits.length > 0) {
-    console.error(`check:release: ${MARKER} found in ${hits.length} file(s) of site/dist:`);
-    for (const file of hits) console.error(`  - site/dist/${file}`);
+  const content = fileURLToPath(new URL('../../content', import.meta.url));
+  const blockers = releaseBlockers(dist, content);
+  if (blockers.length > 0) {
+    console.error(`check:release: ${blockers.length} release blocker(s):`);
+    for (const blocker of blockers) console.error(`  - ${formatBlocker(blocker)}`);
     console.error(
       'Fill in the missing data before releasing to www (operator data: site/src/imprint.ts; ' +
         'consulting microsite texts and portrait: site/src/consulting.ts, site/src/assets/portrait-placeholder.svg; ' +
-        'shop: content/products/*.json, content/shop.json, content/shop/twint-qr.png, ' +
-        'AGB text: site/src/components/shop/TermsPage.astro).',
+        'shop: prices and photos in content/products/*.json, VAT note in content/shop.json, content/shop/twint-qr.png; ' +
+        'approval of AGB and privacy: site/src/components/shop/TermsPage.astro, site/src/pages/de/datenschutz.astro, ' +
+        'site/src/pages/en/privacy.astro). See README «Release to www».',
     );
     process.exit(1);
   }
-  console.log(`check:release: no ${MARKER} in site/dist, ready for www.`);
+  console.log('check:release: no release blocker, ready for www.');
 }

@@ -4,7 +4,7 @@
 // privacy links and copyright (INV-4). Fonts and logo come from the own domain only.
 import '../styles/global.css';
 import mark from '../assets/du-mark.svg';
-import { alternatePath, languages, pagePath, ui, type Lang } from '../i18n';
+import { alternatePath, languages, pagePath, termsSlugs, ui, type Lang } from '../i18n';
 
 interface Props {
   lang: Lang;
@@ -17,6 +17,8 @@ interface Props {
   calm?: boolean;
   /** Keep the page out of search engines (checkout, confirmation, terms placeholder). */
   noindex?: boolean;
+  /** Shop pages: the footer also links the terms of the page language (INV-4). */
+  terms?: boolean;
   /**
    * Path of the canonical address (e.g. a product page, E02-REQ-33, AD-31): rendered as
    * <link rel="canonical"> on the public origin, without query or fragment. None without it.
@@ -30,7 +32,8 @@ interface Props {
  */
 const CANONICAL_ORIGIN = 'https://www.digitaluniverse.ch';
 
-const { lang, title, description, bilingual = false, calm = false, noindex = false, canonical } = Astro.props;
+const { lang, title, description, bilingual = false, calm = false, noindex = false, terms = false, canonical } = Astro.props;
+const termsLabel: Record<Lang, string> = { de: 'AGB', en: 'Terms' };
 const canonicalHref = canonical ? new URL(canonical.split(/[?#]/)[0], CANONICAL_ORIGIN).href : undefined;
 const path = Astro.url.pathname;
 const blocks: Lang[] = bilingual ? ['de', 'en'] : [lang];
@@ -102,6 +105,7 @@ const year = new Date().getFullYear();
             <nav aria-label={ui[l].footerLabel}>
               <a href={pagePath(l, 'imprint')}>{ui[l].imprint}</a>
               <a href={pagePath(l, 'privacy')}>{ui[l].privacy}</a>
+              {terms && <a href={`/${l}/${termsSlugs[l]}/`} data-terms-link>{termsLabel[l]}</a>}
             </nav>
             <p class="copyright">© {year} Digital Universe</p>
           </div>

@@ -26,6 +26,7 @@
   "images": [
     {
       "file": "ebike-chain-butler.png",
+      "rendering": true,
       "alt": {
         "de": "EBike Chain Butler: gelbe Halteplatte mit Schriftzug «eChain Butler» und geflochtener Kordel, 3D-Darstellung",
         "en": "EBike Chain Butler: yellow holding plate with the lettering «eChain Butler» and a braided cord, 3D rendering"

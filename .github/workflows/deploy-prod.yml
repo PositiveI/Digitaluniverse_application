@@ -1,6 +1,7 @@
 # E01-REQ-13: every release tag v* is deployed to www.digitaluniverse.ch (stacks du-prod-*).
-# The release is blocked while the built site still contains PLATZHALTER (e.g. missing imprint
-# data); that check runs before the AWS login.
+# Release gate (Story 2.3): the release is blocked while the built site still contains PLATZHALTER
+# (e.g. missing imprint data, Twint QR, AGB and privacy approval), a visible product has no price or a
+# listed product shows a 3D rendering; that check runs before the AWS login and again in the CDK app.
 # AD-14: AWS login via OIDC only, no stored AWS keys. The role du-github-deploy (stack du-shared)
 # trusts refs/heads/main and refs/tags/v* of this repository; this workflow only deploys du-prod-*,
 # deploy-test.yml only du-test-*.
@@ -24,9 +25,9 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # E04 (Decision prod): no shop pages on www until Story 2.3. The site build and the build output
-    # test read DU_STAGE; deploy-test.yml does not set it on the job, so test gets the shop. With
-    # DU_STAGE=prod the CDK app (infra/bin/app.ts) also refuses a site build that has shop pages.
+    # E04-REQ-37 (Story 2.3): the prod build contains the shop, the checkout and the admin /admin/.
+    # DU_STAGE=prod marks the build as prod; any other unknown value fails the build. With DU_STAGE=prod
+    # the CDK app (infra/bin/app.ts) refuses to synthesize while a release blocker is left.
     env:
       DU_STAGE: prod
     steps:
@@ -44,7 +45,7 @@ jobs:
       # Builds the site, then runs all Vitest suites (function matrix, CDK assertions, build output).
       - run: npm test
 
-      # Release gate: fails and names the files while PLATZHALTER is in site/dist.
+      # Release gate: fails and names the files (PLATZHALTER in site/dist, missing prices, renderings).
       - run: npm run check:release -w site
 
       - uses: aws-actions/configure-aws-credentials@v6

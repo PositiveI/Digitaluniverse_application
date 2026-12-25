@@ -1,4 +1,5 @@
-// E04 Story 2.1: product files, status logic, price, absence, teaser and the prod lock.
+// E04 Story 2.1: product files, status logic, price, absence and teaser. Story 2.3: the shop is built on
+// every stage, prod included (the release gate replaces the prod lock); launchDate in content/shop.json.
 // Container tests render the shop components with test data (sold out, hidden, absence set).
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +23,8 @@ import {
   shopPath,
   shopSettings,
   shopUi,
+  launchDate,
+  validateLaunchDate,
   teaserProduct,
   validateProduct,
   validateSettings,
@@ -190,23 +193,19 @@ describe('hasAbsence (E04-REQ-46)', () => {
   });
 });
 
-describe('prod lock (Decision prod)', () => {
-  it('the shop is enabled without DU_STAGE and on test or dev, disabled on prod', () => {
-    vi.stubEnv('DU_STAGE', '');
-    expect(shopEnabled()).toBe(true);
-    vi.stubEnv('DU_STAGE', 'test');
-    expect(shopEnabled()).toBe(true);
-    vi.stubEnv('DU_STAGE', 'dev');
-    expect(shopEnabled()).toBe(true);
-    vi.stubEnv('DU_STAGE', 'prod');
-    expect(shopEnabled()).toBe(false);
+describe('stages (Story 2.3: release gate instead of the prod lock)', () => {
+  it('E04-REQ-37: the shop is enabled without DU_STAGE and on test, dev and prod', () => {
+    for (const stage of ['', 'test', 'dev', 'prod']) {
+      vi.stubEnv('DU_STAGE', stage);
+      expect(shopEnabled(), stage).toBe(true);
+    }
     delete process.env.DU_STAGE;
     expect(shopEnabled()).toBe(true);
   });
 
-  it.each([' prod', 'PROD', 'Prod\n'])('trims and ignores case: %j disables the shop', (value) => {
+  it.each([' prod', 'PROD', 'Prod\n'])('trims and ignores case: %j enables the shop', (value) => {
     vi.stubEnv('DU_STAGE', value);
-    expect(shopEnabled()).toBe(false);
+    expect(shopEnabled()).toBe(true);
   });
 
   it.each(['production', 'www', 'prd'])('fails closed on an unknown stage %j', (value) => {
@@ -215,11 +214,10 @@ describe('prod lock (Decision prod)', () => {
     expect(() => catalogPaths()).toThrow();
   });
 
-  it('getStaticPaths are empty on prod', () => {
+  it('E04-REQ-37: getStaticPaths cover the shop on prod as well', () => {
     vi.stubEnv('DU_STAGE', 'prod');
-    expect(catalogPaths()).toEqual([]);
-    expect(productPaths()).toEqual([]);
-    expect(productPaths(testProducts)).toEqual([]);
+    expect(catalogPaths()).toEqual([{ params: { lang: 'de' } }, { params: { lang: 'en' } }]);
+    expect(productPaths()).toHaveLength(2 * listedProducts().length);
   });
 
   it('getStaticPaths cover both languages and every listed product otherwise', () => {
@@ -295,9 +293,9 @@ describe('components', () => {
       expect((await render({ slug: 'does-not-exist', lang: 'en' })).trim()).toBe('');
     });
 
-    it('renders nothing on prod', async () => {
+    it('renders the teaser on prod as well (Story 2.3)', async () => {
       vi.stubEnv('DU_STAGE', 'prod');
-      expect((await render({ slug: 'test-visible', lang: 'de' })).trim()).toBe('');
+      expect((await render({ slug: 'test-visible', lang: 'de' })).trim()).not.toBe('');
     });
   });
 
@@ -438,5 +436,22 @@ describe('components', () => {
   it('AbsenceNote renders nothing without text', async () => {
     const html = await (await container()).renderToString(AbsenceNote, { props: { lang: 'de', settings } });
     expect(html.trim()).toBe('');
+  });
+});
+
+describe('launchDate (AD-22, Startdatum)', () => {
+  it('content/shop.json has a valid launch date', () => {
+    expect(launchDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(validateLaunchDate({ launchDate: '2027-01-15' })).toBe('2027-01-15');
+  });
+
+  it.each([
+    ['missing', {}],
+    ['not a date', { launchDate: '2027-13-40' }],
+    ['no calendar day', { launchDate: '2027-02-30' }],
+    ['not a string', { launchDate: 20270115 }],
+    ['with time', { launchDate: '2027-01-15T00:00:00Z' }],
+  ])('fails the build when launchDate is %s', (_case, data) => {
+    expect(() => validateLaunchDate(data)).toThrow(/^content\/shop\.json: launchDate /);
   });
 });

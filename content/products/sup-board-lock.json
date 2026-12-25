@@ -26,6 +26,7 @@
   "images": [
     {
       "file": "sup-board-lock.png",
+      "rendering": true,
       "alt": {
         "de": "SUP Board Lock: helles Teil für den Finnenkasten mit rotem Riegel und grünem Schlüssel, 3D-Darstellung",
         "en": "SUP Board Lock: light-coloured fin box part with a red latch and a green key, 3D rendering"
@@ -33,6 +34,7 @@
     },
     {
       "file": "sup-board-lock-render.png",
+      "rendering": true,
       "alt": {
         "de": "SUP Board Lock freigestellt, Riegel und Schlüssel eingesetzt",
         "en": "SUP Board Lock cut out, latch and key in place"

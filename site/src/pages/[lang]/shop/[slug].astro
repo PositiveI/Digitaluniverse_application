@@ -2,7 +2,7 @@
 // /{de,en}/shop/<slug>/: product pages for every visible or sold-out product (E04-REQ-02, E04-REQ-06),
 // plus checkout (/de/shop/kasse/, /en/shop/checkout/) and confirmation (/de/shop/bestaetigung/,
 // /en/shop/confirmation/), D-10. One route: two dynamic routes of the same shape would collide.
-// Same product slug in both languages (INV-8). Nothing on prod (DU_STAGE=prod) until Story 2.3.
+// Same product slug in both languages (INV-8). Built on every stage (Story 2.3 go-live).
 import Checkout from '../../../components/shop/Checkout.astro';
 import Confirmation from '../../../components/shop/Confirmation.astro';
 import ProductPage from '../../../components/shop/ProductPage.astro';

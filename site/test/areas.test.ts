@@ -40,10 +40,11 @@ describe('areas', () => {
     expect(areaStatus(ea, 'en')).toEqual({ href: '/en/enterprise-architecture/', label: 'Visit page →' });
   });
 
-  it('E01-REQ-11: 3D-printed parts are not live yet', () => {
+  it('E04-REQ-35: 3D-printed parts link to the shop in each language', () => {
     const parts = areas.find((a) => a.id === '3d-druckteile')!;
-    expect(parts.href).toBeUndefined();
-    expect(areaStatus(parts, 'de')).toEqual({ label: 'Shop folgt' });
+    expect(parts.href).toEqual({ de: '/de/shop/', en: '/en/shop/' });
+    expect(areaStatus(parts, 'de')).toEqual({ href: '/de/shop/', label: 'Zum Shop →' });
+    expect(areaStatus(parts, 'en')).toEqual({ href: '/en/shop/', label: 'Visit shop →' });
   });
 });
 

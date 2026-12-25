@@ -1,24 +1,183 @@
 ---
-// Terms /de/agb/, /en/terms/ (E04-REQ-44): the checkout links here in the page language. The text is
-// Story 2.3; until then the page holds PLATZHALTER (release gate) and stays out of search engines.
+// Terms /de/agb/, /en/terms/ (E04-REQ-42, -44): order, prices including shipping, payment with Twint within
+// 14 days, delivery within Switzerland only within 7 days, returns and warranty. The checkout and the mails
+// link here in the page language. The text is a draft: the one PLATZHALTER paragraph is the operator's
+// release mark and blocks the deploy to www (release gate) until the operator has checked the text.
 import Base from '../../layouts/Base.astro';
-import type { Lang } from '../../i18n';
+import { pagePath, type Lang } from '../../i18n';
 
 interface Props {
   lang: Lang;
 }
 
 const { lang } = Astro.props;
-const t = {
-  de: { title: 'AGB', lead: 'Allgemeine Geschäftsbedingungen des Shops von Digital Universe.', text: 'PLATZHALTER: Der Text der AGB (Bestellung, Zahlung mit Twint, Lieferung nur Schweiz, Rückgabe) folgt.' },
-  en: { title: 'Terms', lead: 'Terms and conditions of the Digital Universe shop.', text: 'PLATZHALTER: The text of the terms (order, payment with Twint, delivery within Switzerland only, returns) follows.' },
-}[lang];
+
+interface Section {
+  title: string;
+  paragraphs: string[];
+}
+
+interface Terms {
+  title: string;
+  label: string;
+  lead: string;
+  provider: [string, string, string];
+  sections: Section[];
+  privacyLink: string;
+  updated: string;
+}
+
+const RELEASE_MARK = 'PLATZHALTER: Entwurf, vom Betreiber zu prüfen und freizugeben';
+
+const terms: Record<Lang, Terms> = {
+  de: {
+    title: 'AGB',
+    label: 'Rechtliches',
+    lead: 'Allgemeine Geschäftsbedingungen des Shops von Digital Universe: wie du bestellst und bezahlst, was du bekommst und wie eine Rückgabe geht.',
+    provider: ['Der Shop gehört zu Digital Universe. Name und Adresse stehen im ', 'Impressum', '. Diese AGB gelten für jede Bestellung im Shop auf digitaluniverse.ch.'],
+    sections: [
+      {
+        title: 'Bestellung',
+        paragraphs: [
+          'Im Shop wählst du die Teile und gibst Name, E-Mail-Adresse und eine Lieferadresse in der Schweiz an. Mit «Verbindlich bestellen» gibst du eine verbindliche Bestellung ab.',
+          'Du bekommst sofort eine Bestellnummer und eine Mail mit der Zahlungsanweisung. Der Kaufvertrag kommt zustande, sobald ich deine Zahlung erhalten und mit der Mail «Zahlung erhalten» bestätigt habe.',
+          'Es gibt kein Kundenkonto. Über jeden Schritt deiner Bestellung informiere ich dich per Mail.',
+        ],
+      },
+      {
+        title: 'Preise',
+        paragraphs: [
+          'Alle Preise sind in Schweizer Franken (CHF) und enthalten den Versand innerhalb der Schweiz. Weitere Kosten kommen nicht dazu.',
+          'Massgebend ist das Total, das dir die Bestätigung und die Mail zur Bestellung nennen.',
+        ],
+      },
+      {
+        title: 'Zahlung mit Twint',
+        paragraphs: [
+          'Du bezahlst mit Twint: den Betrag, mit der Bestellnummer als Mitteilung, so wie es die Bestätigung und die Mail zur Bestellung zeigen. Andere Zahlarten gibt es nicht.',
+          'Bitte bezahl innert 14 Tagen nach der Bestellung. Kommt bis dahin keine Zahlung an, kann ich die Bestellung stornieren; du bekommst dann die Mail «storniert». Eine stornierte Bestellung kostet dich nichts.',
+        ],
+      },
+      {
+        title: 'Lieferung',
+        paragraphs: [
+          'Ich liefere nur in die Schweiz. Bestellungen mit einer Adresse im Ausland, auch in Liechtenstein, nehme ich nicht an.',
+          'Ich drucke jedes Teil nach der Zahlung und versende es innert 7 Tagen nach Zahlungseingang mit der Schweizerischen Post. Das Paket kommt in der Regel 1 bis 3 Werktage später an. Bin ich länger abwesend, nennt der Shop das Versanddatum vor der Bestellung.',
+          'Mit dem Versand bekommst du die Mail «versendet», wenn vorhanden mit Sendungsnummer.',
+        ],
+      },
+      {
+        title: 'Rückgabe',
+        paragraphs: [
+          'Passt ein Teil nicht oder gefällt es dir nicht, kannst du es innert 14 Tagen nach Erhalt zurückgeben. Schreib mir zuerst eine Mail an info@digitaluniverse.ch mit deiner Bestellnummer; ich nenne dir die Rücksendeadresse.',
+          'Das Teil muss unbenutzt und unbeschädigt sein. Die Kosten der Rücksendung trägst du. Sobald das Teil bei mir ist, erstatte ich dir den bezahlten Betrag innert 14 Tagen über Twint.',
+        ],
+      },
+      {
+        title: 'Gewährleistung',
+        paragraphs: [
+          'Jedes Teil ist ein 3D-Druck. Kleine Spuren des Drucks, leichte Unterschiede in Farbe und Oberfläche und Abweichungen der Masse im Bereich von Zehntelmillimetern sind normal und kein Mangel.',
+          'Hat ein Teil einen Mangel, zum Beispiel einen Bruch, eine Verformung oder eine falsche Passform gegenüber der Beschreibung, melde ihn mir bitte bald nach der Entdeckung per Mail, wenn möglich mit Foto. Ich ersetze das Teil oder erstatte dir den Preis. Es gilt die gesetzliche Gewährleistung nach Schweizer Obligationenrecht.',
+          'Die Teile sind Zubehör für Sport und Freizeit und ersetzen keine Sicherheitsausrüstung. Für Schäden durch unsachgemässe Verwendung hafte ich nicht, soweit das Gesetz es erlaubt.',
+        ],
+      },
+      {
+        title: 'Datenschutz',
+        paragraphs: ['Welche Daten bei einer Bestellung anfallen und wie lange sie bleiben, steht in der Datenschutzerklärung, Abschnitt «Bestellungen im Shop».'],
+      },
+      {
+        title: 'Recht und Gerichtsstand',
+        paragraphs: ['Es gilt Schweizer Recht. Gerichtsstand ist der Wohnsitz des Betreibers; zwingende Gerichtsstände für Konsumentinnen und Konsumenten bleiben vorbehalten.'],
+      },
+    ],
+    privacyLink: 'Zur Datenschutzerklärung',
+    updated: 'Stand: Dezember 2026',
+  },
+  en: {
+    title: 'Terms',
+    label: 'Legal',
+    lead: 'Terms and conditions of the Digital Universe shop: how you order and pay, what you get and how a return works.',
+    provider: ['The shop belongs to Digital Universe. Name and address are in the ', 'imprint', '. These terms apply to every order in the shop on digitaluniverse.ch.'],
+    sections: [
+      {
+        title: 'Order',
+        paragraphs: [
+          'In the shop you choose the parts and enter your name, e-mail address and a delivery address in Switzerland. "Place binding order" places a binding order.',
+          'You get an order number right away and an e-mail with the payment instructions. The contract is concluded once I have received your payment and confirmed it with the e-mail "Payment received".',
+          'There is no customer account. I let you know about every step of your order by e-mail.',
+        ],
+      },
+      {
+        title: 'Prices',
+        paragraphs: [
+          'All prices are in Swiss francs (CHF) and include shipping within Switzerland. There are no further costs.',
+          'The total shown on the confirmation and in the order e-mail applies.',
+        ],
+      },
+      {
+        title: 'Payment with Twint',
+        paragraphs: [
+          'You pay with Twint: the amount, with the order number as message, as shown on the confirmation and in the order e-mail. There are no other payment methods.',
+          'Please pay within 14 days of ordering. If no payment arrives by then, I may cancel the order; you then get the e-mail "Cancelled". A cancelled order costs you nothing.',
+        ],
+      },
+      {
+        title: 'Delivery',
+        paragraphs: [
+          'I only deliver within Switzerland. I do not accept orders with an address abroad, Liechtenstein included.',
+          'I print every part after payment and ship it with Swiss Post within 7 days of receiving the payment. The parcel usually arrives 1 to 3 working days later. If I am away for longer, the shop shows the shipping date before you order.',
+          'When the parcel leaves, you get the e-mail "Shipped", with a tracking number if there is one.',
+        ],
+      },
+      {
+        title: 'Returns',
+        paragraphs: [
+          'If a part does not fit or you do not like it, you can return it within 14 days of receipt. Please first send an e-mail to info@digitaluniverse.ch with your order number; I will give you the return address.',
+          'The part must be unused and undamaged. You pay for the return shipping. Once the part is back with me, I refund the amount paid within 14 days via Twint.',
+        ],
+      },
+      {
+        title: 'Warranty',
+        paragraphs: [
+          'Every part is 3D printed. Small print marks, slight differences in colour and surface and deviations of tenths of a millimetre are normal and not a defect.',
+          'If a part is defective, for example broken, warped or not fitting as described, please report it by e-mail soon after you notice it, with a photo if possible. I replace the part or refund the price. The statutory warranty under the Swiss Code of Obligations applies.',
+          'The parts are accessories for sport and leisure and do not replace safety equipment. I am not liable for damage caused by improper use, as far as the law permits.',
+        ],
+      },
+      {
+        title: 'Privacy',
+        paragraphs: ['Which data an order involves and how long it is kept is described in the privacy policy, section "Orders in the shop".'],
+      },
+      {
+        title: 'Law and jurisdiction',
+        paragraphs: ["Swiss law applies. Place of jurisdiction is the operator's place of residence; mandatory places of jurisdiction for consumers remain reserved."],
+      },
+    ],
+    privacyLink: 'To the privacy policy',
+    updated: 'Last updated: December 2026',
+  },
+};
+const t = terms[lang];
 ---
 
-<Base lang={lang} title={t.title} description={t.lead} noindex>
+<Base lang={lang} title={t.title} description={t.lead} terms>
   <article class="wrap prose" data-terms>
+    <span class="label">{t.label}</span>
     <h1>{t.title}</h1>
     <p class="lead">{t.lead}</p>
-    <p>{t.text}</p>
+    <p data-release-mark>{RELEASE_MARK}</p>
+    <p>{t.provider[0]}<a href={pagePath(lang, 'imprint')}>{t.provider[1]}</a>{t.provider[2]}</p>
+    {
+      t.sections.map((section) => (
+        <section>
+          <h2>{section.title}</h2>
+          {section.paragraphs.map((p) => (
+            <p>{p}</p>
+          ))}
+        </section>
+      ))
+    }
+    <p><a href={pagePath(lang, 'privacy')}>{t.privacyLink}</a></p>
+    <p class="label">{t.updated}</p>
   </article>
 </Base>
