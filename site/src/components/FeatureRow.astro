@@ -1,0 +1,41 @@
+---
+// Compact row of a Windsports feature without screenshot (E02-REQ-23; DESIGN.md «feature-row»):
+// icon tile 44px on the left, title h3 18px, text in ink-muted, divider in line. No image, no
+// link. Rendered inside the list «Ausserdem» of WindsportsFeatures.
+import type { Lang } from '../i18n';
+import type { Feature } from '../windsports';
+import FeatureIcon from './FeatureIcon.astro';
+
+interface Props {
+  feature: Feature;
+  lang: Lang;
+}
+
+const { feature, lang } = Astro.props;
+---
+
+<li class="feature-row" data-feature-row={feature.id}>
+  <FeatureIcon icon={feature.icon} />
+  <div>
+    <h3>{feature.title[lang]}</h3>
+    <p>{feature.text[lang]}</p>
+  </div>
+</li>
+
+<style>
+  .feature-row {
+    display: grid;
+    grid-template-columns: 44px 1fr;
+    gap: var(--space-4);
+    padding: 20px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  h3 {
+    margin: 0 0 var(--space-1);
+    font-size: 18px;
+  }
+  p {
+    margin: 0;
+    color: var(--ink-muted);
+  }
+</style>

@@ -39,6 +39,10 @@ export const windsportsText = {
     storeButton: 'Zum Connect IQ Store',
     featuresLabel: 'Funktionen',
     featuresHeading: 'Was Windsports kann',
+    moreHeading: 'Ausserdem',
+    storeLabel: 'Connect IQ Store',
+    storeHeading: 'Windsports auf deine Uhr',
+    storeText: 'Gratis im Connect IQ Store. Installieren, Sportart wählen, aufs Wasser.',
     homeLabel: 'Digital Universe',
     homeHeading: 'Mehr aus dem Labor',
     homeText: 'Windsports ist ein Projekt von Digital Universe. Auf der Hauptseite findest du die anderen Bereiche.',
@@ -57,6 +61,10 @@ export const windsportsText = {
     storeButton: 'Open in the Connect IQ Store',
     featuresLabel: 'Features',
     featuresHeading: 'What Windsports does',
+    moreHeading: 'Also',
+    storeLabel: 'Connect IQ Store',
+    storeHeading: 'Get Windsports on your watch',
+    storeText: 'Free in the Connect IQ Store. Install, pick your sport, go out on the water.',
     homeLabel: 'Digital Universe',
     homeHeading: 'More from the lab',
     homeText: 'Windsports is a Digital Universe project. The home page shows the other areas.',
@@ -64,7 +72,7 @@ export const windsportsText = {
   },
 } as const satisfies Record<Lang, Record<string, string>>;
 
-/** Line icons of the feature cards (24px grid, 2px stroke, round caps; BRAND.md «Symbole»). */
+/** Line icons of the features, shared by cards and rows (24px grid, 2px stroke, round caps; BRAND.md «Symbole»). */
 export type FeatureIcon = 'speed' | 'trophy' | 'jibe' | 'lap' | 'map' | 'clock' | 'activity' | 'connect' | 'settings';
 
 export interface Screenshot {
@@ -82,7 +90,10 @@ export interface Feature {
   readonly icon: FeatureIcon;
   readonly title: Record<Lang, string>;
   readonly text: Record<Lang, string>;
-  /** Screenshot on the real watch, delivered by the operator (OQ-6). Without it the card has no image. */
+  /**
+   * Screenshot on the real watch, delivered by the operator (OQ-6). With it the feature is a card
+   * among the views; without it the feature appears as a row under «Ausserdem» (splitFeatures).
+   */
   readonly screenshot?: Screenshot;
 }
 
@@ -198,3 +209,15 @@ export const features: readonly Feature[] = [
     },
   },
 ];
+
+/**
+ * Splits the features by the field `screenshot` (E02-REQ-22, E02-REQ-23): views with a
+ * screenshot become cards, all others rows under «Ausserdem». Both groups keep the order of the
+ * list, so a feature that gets a screenshot later moves from the rows to the cards by itself.
+ */
+export function splitFeatures(list: readonly Feature[]): { views: Feature[]; more: Feature[] } {
+  return {
+    views: list.filter((feature) => feature.screenshot),
+    more: list.filter((feature) => !feature.screenshot),
+  };
+}
