@@ -1,13 +1,15 @@
-// E02-REQ-01/03/04/06/21, INV-8: microsite Windsports. Feature data, the feature card with and
-// without screenshot, and the built pages /de/windsports/ and /en/windsports/.
+// E02-REQ-01/03/04/06/21/22/23/24, INV-1/4/8: microsite Windsports. Feature data and their split
+// into views and rows, the feature card with and without screenshot, the feature section with
+// test data, and the built pages /de/windsports/ and /en/windsports/.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { experimental_AstroContainer as AstroContainer } from 'astro/container';
 import { describe, expect, it } from 'vitest';
 import FeatureCard from '../src/components/FeatureCard.astro';
+import WindsportsFeatures from '../src/components/WindsportsFeatures.astro';
 import { pagePath, type Lang } from '../src/i18n';
-import { features, storeUrl, windsportsPath, windsportsText, type Feature } from '../src/windsports';
+import { features, splitFeatures, storeUrl, windsportsPath, windsportsText, type Feature } from '../src/windsports';
 
 const langs = ['de', 'en'] as const;
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
@@ -57,6 +59,73 @@ describe('windsports data', () => {
         expect(text).not.toMatch(/\/shop/);
       }
     }
+  });
+});
+
+describe('splitFeatures', () => {
+  it('E02-REQ-22/23: views with screenshot, the rest as rows, both in data order, each feature once', () => {
+    const { views, more } = splitFeatures(features);
+    expect(views.map((f) => f.id)).toEqual(features.filter((f) => f.screenshot).map((f) => f.id));
+    expect(more.map((f) => f.id)).toEqual(features.filter((f) => !f.screenshot).map((f) => f.id));
+    expect(views.length).toBeGreaterThan(0);
+    expect(more.length).toBeGreaterThan(0);
+    expect([...views, ...more].map((f) => f.id).sort()).toEqual(features.map((f) => f.id).sort());
+  });
+
+  it('E02-REQ-23: a feature that gets a screenshot moves from the rows to the views', () => {
+    const moved = features.find((f) => !f.screenshot)!;
+    const shot = features.find((f) => f.screenshot)!.screenshot;
+    const { views, more } = splitFeatures(features.map((f) => (f.id === moved.id ? { ...f, screenshot: shot } : f)));
+    expect(views.map((f) => f.id)).toContain(moved.id);
+    expect(more.map((f) => f.id)).not.toContain(moved.id);
+  });
+
+  it('E02-REQ-23: empty list gives two empty groups', () => {
+    expect(splitFeatures([])).toEqual({ views: [], more: [] });
+  });
+});
+
+describe('WindsportsFeatures', () => {
+  const render = async (list: readonly Feature[], lang: Lang) =>
+    (await AstroContainer.create()).renderToString(WindsportsFeatures, { props: { features: list, lang } });
+  const cardIds = (html: string) => [...html.matchAll(/<article\b[^>]*data-feature="([^"]+)"/g)].map((m) => m[1]);
+  const rowIds = (html: string) => [...html.matchAll(/<li\b[^>]*data-feature-row="([^"]+)"/g)].map((m) => m[1]);
+  const shot = features.find((f) => f.screenshot)!.screenshot;
+
+  it.each(langs)('E02-REQ-22/23: cards and rows in data order, rows without image and link (%s)', async (lang) => {
+    const html = await render(features, lang);
+    const { views, more } = splitFeatures(features);
+    expect(cardIds(html)).toEqual(views.map((f) => f.id));
+    expect(rowIds(html)).toEqual(more.map((f) => f.id));
+    expect(html).toMatch(new RegExp(`<h3\\b[^>]*class="[^"]*label[^"]*"[^>]*>\\s*${windsportsText[lang].moreHeading}\\s*</h3>`));
+    const rows = [...html.matchAll(/<li\b[^>]*data-feature-row="[^"]+"[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+    rows.forEach((row, i) => {
+      expect(row).toContain(more[i].title[lang]);
+      expect(row).toContain(more[i].text[lang]);
+      expect(row).toMatch(/<svg\b/);
+      expect(row).not.toMatch(/<img\b|<figure\b|<a\b/);
+    });
+    expect(html).not.toMatch(/<a\b/);
+  });
+
+  it('E02-REQ-23: a feature without screenshot that gets one appears as card, not as row', async () => {
+    const moved = features.find((f) => !f.screenshot)!;
+    const html = await render(
+      features.map((f) => (f.id === moved.id ? { ...f, screenshot: shot } : f)),
+      'de',
+    );
+    expect(cardIds(html)).toContain(moved.id);
+    expect(rowIds(html)).not.toContain(moved.id);
+  });
+
+  it('E02-REQ-23: all with screenshot: no heading «Ausserdem», no list', async () => {
+    const html = await render(
+      features.map((f) => ({ ...f, screenshot: f.screenshot ?? shot })),
+      'de',
+    );
+    expect(cardIds(html)).toEqual(features.map((f) => f.id));
+    expect(html).not.toContain(windsportsText.de.moreHeading);
+    expect(html).not.toMatch(/<ul\b|data-feature-row/);
   });
 });
 
@@ -120,28 +189,81 @@ describe('built microsite', () => {
       );
     });
 
-    it(`E02-REQ-03: ${path} shows every feature with title and text, screenshots only where delivered`, () => {
+    it(`E02-REQ-22: ${path} shows every view with screenshot as card, in data order`, () => {
       const html = read(path);
-      const found = cards(html);
-      expect(found.map((c) => c.id)).toEqual(features.map((f) => f.id));
-      expect(features.some((f) => f.screenshot)).toBe(true);
-      expect(features.some((f) => !f.screenshot)).toBe(true);
+      const views = features.filter((f) => f.screenshot);
+      // Cards sit in the views block, which comes before the heading «Ausserdem»/«Also».
+      const start = html.indexOf('data-feature-views');
+      const heading = html.search(new RegExp(`<h3\\b[^>]*class="[^"]*label[^"]*"[^>]*>\\s*${windsportsText[lang].moreHeading}\\s*</h3>`));
+      expect(start).toBeGreaterThan(-1);
+      expect(heading).toBeGreaterThan(start);
+      const found = cards(html.slice(start, heading));
+      expect(found.map((c) => c.id)).toEqual(views.map((f) => f.id));
+      expect(cards(html)).toHaveLength(found.length);
       found.forEach((card, i) => {
-        expect(card.body).toContain(features[i].title[lang]);
-        expect(card.body).toContain(features[i].text[lang]);
-        const shot = features[i].screenshot;
-        if (!shot) {
-          expect(card.body, features[i].id).not.toMatch(/<img\b|<figure\b/);
-        } else {
-          // Optimised by Astro and served from the own domain, alt text in the page language.
-          const imgs = card.body.match(/<img\b[^>]*>/g) ?? [];
-          expect(imgs, features[i].id).toHaveLength(1);
-          expect(imgs[0]).toMatch(/\ssrc="\/_astro\/[^"]+\.webp"/);
-          expect(imgs[0]).toContain(`alt="${shot.alt[lang]}"`);
-          expect(imgs[0]).toMatch(/\swidth="\d+"/);
-        }
+        const shot = views[i].screenshot!;
+        expect(card.body).toContain(views[i].title[lang]);
+        expect(card.body).toContain(views[i].text[lang]);
+        // Optimised by Astro and served from the own domain, alt text in the page language.
+        const imgs = card.body.match(/<img\b[^>]*>/g) ?? [];
+        expect(imgs, views[i].id).toHaveLength(1);
+        expect(imgs[0]).toMatch(/\ssrc="\/_astro\/[^"]+\.webp"/);
+        expect(imgs[0]).toContain(`alt="${shot.alt[lang]}"`);
+        expect(shot.alt[lang].trim()).not.toBe('');
+        expect(imgs[0]).toMatch(/\swidth="\d+"/);
       });
       expect(visible(main(html))).not.toContain('PLATZHALTER');
+    });
+
+    it(`E02-REQ-23: ${path} lists every feature without screenshot under «${windsportsText[lang].moreHeading}», each feature once`, () => {
+      const html = main(read(path));
+      const more = features.filter((f) => !f.screenshot);
+      expect(more.length).toBeGreaterThan(0);
+      const rows = [...html.matchAll(/<li\b[^>]*data-feature-row="([^"]+)"[^>]*>([\s\S]*?)<\/li>/g)].map((m) => ({
+        id: m[1],
+        body: m[2],
+      }));
+      expect(rows.map((r) => r.id)).toEqual(more.map((f) => f.id));
+      rows.forEach((row, i) => {
+        expect(row.body).toContain(more[i].title[lang]);
+        expect(row.body).toContain(more[i].text[lang]);
+        expect(row.body).toMatch(/<svg\b/);
+        expect(row.body, row.id).not.toMatch(/<img\b|<figure\b|<a\b/);
+      });
+      const heading = html.search(new RegExp(`<h3\\b[^>]*class="[^"]*label[^"]*"[^>]*>\\s*${windsportsText[lang].moreHeading}\\s*</h3>`));
+      expect(heading).toBeGreaterThan(-1);
+      expect(heading).toBeLessThan(html.indexOf('data-feature-row'));
+      // Each feature exactly once on the page: as card or as row.
+      const all = [...cards(html).map((c) => c.id), ...rows.map((r) => r.id)];
+      expect(all.sort()).toEqual(features.map((f) => f.id).sort());
+    });
+
+    it(`E02-REQ-24: ${path} closes with two cards: store and home page, both button-secondary`, () => {
+      const html = main(read(path));
+      const t = windsportsText[lang];
+      const closing = /data-closing[^>]*>([\s\S]*)$/.exec(html)?.[1] ?? '';
+      expect(closing).toContain(t.storeHeading);
+      expect(closing).toContain(t.storeText);
+      expect(closing).toContain(t.homeHeading);
+      expect(closing.match(/<section\b/g)).toHaveLength(2);
+      expect(closing).toMatch(new RegExp(`<a\\b(?=[^>]*class="button-secondary")(?=[^>]*href="${storeUrl}")(?=[^>]*data-store-link)[^>]*>`));
+      expect(closing).toMatch(
+        new RegExp(`<a\\b(?=[^>]*class="button-secondary")(?=[^>]*href="${pagePath(lang, 'home')}")(?=[^>]*data-home-link)[^>]*>`),
+      );
+      expect(closing.indexOf(t.storeHeading)).toBeLessThan(closing.indexOf(t.homeHeading));
+    });
+
+    it(`E02-REQ-24: ${path} has exactly one button-primary and exactly two links to the store`, () => {
+      const html = read(path);
+      expect(html.match(/class="button-primary"/g)).toHaveLength(1);
+      expect(html.match(new RegExp(`href="${storeUrl}"`, 'g'))).toHaveLength(2);
+    });
+
+    it(`INV-1/INV-4: ${path} has its language and links to imprint and privacy`, () => {
+      const html = read(path);
+      expect(html).toMatch(new RegExp(`<html lang="${lang}"`));
+      expect(html).toContain(`href="${pagePath(lang, 'imprint')}"`);
+      expect(html).toContain(`href="${pagePath(lang, 'privacy')}"`);
     });
 
     it(`E02-REQ-04: ${path} links to the home page in the same language`, () => {
@@ -167,7 +289,9 @@ describe('built microsite', () => {
   }
 
   it('E02-REQ-03: same number of features in both languages; German page per Du', () => {
+    const rows = (html: string) => (html.match(/data-feature-row="/g) ?? []).length;
     expect(cards(read('/de/windsports/')).length).toBe(cards(read('/en/windsports/')).length);
+    expect(rows(read('/de/windsports/'))).toBe(rows(read('/en/windsports/')));
     expect(visible(main(read('/de/windsports/')))).not.toMatch(FORMAL);
   });
 });
