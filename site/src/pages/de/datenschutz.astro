@@ -3,6 +3,8 @@
 // Fakten aus dem Betrieb: AWS Frankfurt, CloudFront mit Zugriffsprotokollen (395 Tage),
 // einziges Cookie «lang» (AD-3, AD-12), kein Tracking, Schriften selbst ausgeliefert,
 // Kontakt per E-Mail an das Postfach bei Hoststar (E03-REQ-13; Aufbewahrungsfrist noch zu bestätigen).
+// Nutzungsstatistik der App Windsports (E02-REQ-30, D-2): Felder der App, Zählung im Arbeitsspeicher,
+// veröffentlicht nur Summen und Länder ab 10 Uhren (AD-26, AD-27).
 import Base from '../../layouts/Base.astro';
 import OperatorAddress from '../../components/OperatorAddress.astro';
 import { operator } from '../../imprint';
@@ -22,7 +24,8 @@ import { operator } from '../../imprint';
     </p>
     <p>
       Massgebend ist das Schweizer Datenschutzgesetz (revDSG). Die Erklärung gilt für die Website
-      digitaluniverse.ch mit allen Unterseiten.
+      digitaluniverse.ch mit allen Unterseiten und für die Nutzungsstatistik der App Windsports (Abschnitt
+      unten).
     </p>
 
     <h2>Verantwortlicher</h2>
@@ -55,6 +58,37 @@ import { operator } from '../../imprint';
       Auswertung der Besuche ohne Bezug auf einzelne Personen, zum Beispiel wie viele Besucher von hier zur
       Windsports-App gehen. Sie liegen in einem nicht öffentlichen Speicher bei AWS in Frankfurt und werden nach
       13 Monaten automatisch gelöscht.
+    </p>
+
+    <h2 id="nutzungsstatistik-windsports">Nutzungsstatistik der App Windsports</h2>
+    <p>
+      Die Garmin-App Windsports sendet am Ende jeder aufgezeichneten Session einen Datensatz an einen Server bei
+      AWS in Frankfurt am Main, Deutschland (Region eu-central-1):
+    </p>
+    <ul>
+      <li>eine zufällige Kennung der Session (Session-ID);</li>
+      <li>das Uhrenmodell;</li>
+      <li>Name und Version der App;</li>
+      <li>die gewählte Aktivität, zum Beispiel Windsurfen oder Wingfoilen;</li>
+      <li>die Geräte-ID der Uhr;</li>
+      <li>die Startzeit der Session;</li>
+      <li>den Standort einer Session als Breiten- und Längengrad, falls die Uhr ein GPS-Signal hat.</li>
+    </ul>
+    <p>
+      Zweck ist eine Nutzungsstatistik ohne Bezug auf einzelne Personen: wie viele Uhren Windsports nutzen, wie
+      viele Sessions aufgezeichnet sind und in welchen Ländern die App im Einsatz ist. Einmal täglich zählt ein
+      automatischer Lauf diese Werte aus den gespeicherten Datensätzen. Geräte-ID und Standort verwendet er nur im
+      Arbeitsspeicher dieses Laufs; er schreibt sie in keine Datei und in kein Protokoll.
+    </p>
+    <p>
+      Veröffentlicht werden nur Summen: die Anzahl Uhren, die Anzahl Sessions und die Länder, in denen mindestens
+      10 Uhren gezählt sind. Sie erscheinen auf der Seite Windsports dieser Website. Länder mit weniger Uhren,
+      einzelne Datensätze, Geräte-IDs und Standorte werden nicht veröffentlicht.
+    </p>
+    <p>
+      Die Datensätze liegen in einem nicht öffentlichen Speicher bei AWS in Frankfurt. Für Auskunft, Löschung oder
+      andere Rechte genügt eine E-Mail an <a href={`mailto:${operator.email}`}>{operator.email}</a>, siehe
+      «Rechte nach revDSG».
     </p>
 
     <h2>Cookie «lang»</h2>
