@@ -1,5 +1,5 @@
 ---
-// Product page /{de,en}/shop/<slug>/ (E04-REQ-02..05, E04-REQ-08, E04-REQ-39/43/46/59, INV-2): back link,
+// Product page /{de,en}/shop/<slug>/ (E04-REQ-02..05, E04-REQ-08, E04-REQ-43/46/59, E04-REQ-92, INV-2): back link,
 // images, name, price with shipping and VAT note, «In den Warenkorb» for an orderable product, delivery
 // promise (never when sold out) and «Lieferung nur Schweiz», description. Cart link in the header.
 // The language switch of Base leads to the same product in the other language (same slug, INV-8).
@@ -89,7 +89,7 @@ const orderable = product ? isOrderable(product) : false;
         <span class="label">{t.productLabel}</span>
         <h1 data-live-name>{product?.name[lang]}</h1>
         <p class="sold-out label" data-sold-out hidden={!soldOut}>{t.soldOut}</p>
-        <Price price={product?.price ?? null} lang={lang} vatNote={settings.vatNote[lang]} large />
+        <Price price={product?.price ?? null} shipping={product?.shipping ?? null} lang={lang} vatNote={settings.vatNote[lang]} large />
         <div class="buy">
           <div data-buy-action hidden={!orderable}>
             <AddToCart lang={lang} slug={product?.slug ?? ''} />

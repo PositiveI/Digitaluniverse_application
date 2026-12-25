@@ -74,25 +74,46 @@ function templateOf(templates: MailTemplates, name: string): MailTemplate {
 }
 
 const words = {
-  de: { shipping: 'Versand in der Schweiz', included: 'inbegriffen', total: 'Total', parts: (n: number) => (n === 1 ? '1 Teil' : `${n} Teile`) },
-  en: { shipping: 'Shipping within Switzerland', included: 'included', total: 'Total', parts: (n: number) => (n === 1 ? '1 part' : `${n} parts`) },
+  de: {
+    subtotal: 'Zwischensumme',
+    shipping: 'Versand in der Schweiz',
+    included: 'inbegriffen',
+    total: 'Total',
+    parts: (n: number) => (n === 1 ? '1 Teil' : `${n} Teile`),
+  },
+  en: {
+    subtotal: 'Subtotal',
+    shipping: 'Shipping within Switzerland',
+    included: 'included',
+    total: 'Total',
+    parts: (n: number) => (n === 1 ? '1 part' : `${n} parts`),
+  },
 } as const;
 
-/** Positions as text lines and as table rows (mails.html), names in the language of the order. */
+/**
+ * Positions as text lines and as table rows (mails.html), names in the language of the order; the one place
+ * of every buyer mail with positions (Story 2.6, E04-REQ-100): positions, subtotal, shipping with its amount,
+ * total incl. shipping. An order stored before 2.6 has no shipping: no subtotal, shipping «inbegriffen» and
+ * its stored total (E04-REQ-97, -98).
+ */
 function itemBlocks(order: OrderRecord, lang: Lang) {
   const w = words[lang];
-  const rows = order.items.map((line) => ({ label: `${line.quantity} × ${line.name[lang]}`, amount: formatChf(line.lineTotal) }));
-  const text = [
-    ...rows.map((r) => `${r.label}: ${r.amount}`),
-    `${w.shipping}: ${w.included}`,
-    `${w.total}: ${formatChf(order.total)}`,
-  ].join('\n');
+  const subtotal = order.items.reduce((sum, line) => sum + line.lineTotal, 0);
+  const rows = [
+    ...order.items.map((line) => ({ label: `${line.quantity} × ${line.name[lang]}`, amount: formatChf(line.lineTotal) })),
+    ...(order.shipping !== undefined
+      ? [
+          { label: w.subtotal, amount: formatChf(subtotal) },
+          { label: w.shipping, amount: formatChf(order.shipping) },
+        ]
+      : [{ label: w.shipping, amount: w.included }]),
+  ];
+  const text = [...rows.map((r) => `${r.label}: ${r.amount}`), `${w.total}: ${formatChf(order.total)}`].join('\n');
   const cell = 'padding:6px 0;border-bottom:1px solid #E0DDEE;';
   const right = 'text-align:right;font-family:Consolas,Menlo,monospace;white-space:nowrap;';
   const html = [
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:14px;margin:8px 0 16px;">',
     ...rows.map((r) => `<tr><td style="${cell}">${escapeHtml(r.label)}</td><td style="${cell}${right}">${escapeHtml(r.amount)}</td></tr>`),
-    `<tr><td style="${cell}">${escapeHtml(w.shipping)}</td><td style="${cell}${right}">${escapeHtml(w.included)}</td></tr>`,
     `<tr><td style="padding:6px 0;font-weight:700;">${escapeHtml(w.total)}</td><td style="padding:6px 0;font-weight:700;${right}">${escapeHtml(formatChf(order.total))}</td></tr>`,
     '</table>',
   ].join('');

@@ -4,7 +4,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { CATALOG_PATH } from '../../shared/src/products.ts';
+import { CATALOG_PATH, parsePublicCatalog } from '../../shared/src/products.ts';
 import {
   detailPath,
   detailState,
@@ -15,6 +15,7 @@ import {
   notFoundTarget,
   pageState,
   priceText,
+  shippingNote,
   teaserHref,
   teaserPlan,
 } from '../src/scripts/catalog-live';
@@ -143,5 +144,27 @@ describe('Sicherheit: shop scripts never insert catalogue data as HTML', () => {
         expect(text.includes(banned), `${file}: ${banned}`).toBe(false);
       }
     }
+  });
+});
+
+describe('Story 2.6: live shipping note (E04-REQ-108)', () => {
+  const live = (shipping?: number) => {
+    const [first] = fixtureCatalog.products;
+    const { shipping: _s, ...rest } = first;
+    return parsePublicCatalog({ ...fixtureCatalog, products: [shipping === undefined ? rest : { ...rest, shipping }] })!.products[0];
+  };
+
+  it('a live product with shipping 600 shows «zzgl. Versand CHF 6.00» / «plus shipping CHF 6.00»; no note without price', () => {
+    const p = live(600);
+    expect(shippingNote('de', p.price, p.shipping)).toBe('zzgl. Versand CHF 6.00');
+    expect(shippingNote('en', p.price, p.shipping)).toBe('plus shipping CHF 6.00');
+    expect(shippingNote('de', null, p.shipping)).toBe('');
+  });
+
+  it('a live catalogue without shipping means 500; the note follows the live value', () => {
+    const old = live();
+    expect(old.shipping).toBe(500);
+    expect(shippingNote('de', old.price ?? 3900, old.shipping)).toBe('zzgl. Versand CHF 5.00');
+    expect(live(600).shipping).toBe(600);
   });
 });

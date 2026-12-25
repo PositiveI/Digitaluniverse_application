@@ -2,7 +2,7 @@
 // Confirmation /de/shop/bestaetigung/, /en/shop/confirmation/ (E04-REQ-20/45/53/54/60, INV-1/2, mockup
 // bestaetigung.html). The script shows the answer of POST /api/orders from sessionStorage: Twint QR
 // (white tile, download from the own domain), total from the answer, order number as message, payment
-// deadline. On a phone (coarse pointer, below 900px) the order changes: amount and message, the hint
+// deadline; Story 2.6: subtotal and shipping rows when the answer has shipping. On a phone (coarse pointer, below 900px) the order changes: amount and message, the hint
 // «Screenshot in Twint laden» with three steps, then the QR code and the download (E04-REQ-45).
 import Base from '../../layouts/Base.astro';
 import AbsenceNote from './AbsenceNote.astro';
@@ -108,6 +108,8 @@ const t = checkoutUi[lang];
         <section class="card" aria-labelledby="h-sum">
           <h2 id="h-sum">{t.yourOrder}</h2>
           <ul class="small lines" data-order-lines></ul>
+          <p class="small sum-row" data-order-subtotal-row hidden><span>{t.subtotal}</span> <span class="mono" data-order-subtotal></span></p>
+          <p class="small sum-row" data-order-shipping-row hidden><span>{t.shippingSwiss}</span> <span class="mono" data-order-shipping></span></p>
           <p class="small"><b class="mono">{t.total} <span data-order-total></span></b> {t.inclShipping}</p>
           <p class="small" data-mail-sent></p>
           <p class="small muted" data-deadline></p>
@@ -321,6 +323,9 @@ const t = checkoutUi[lang];
   .lines {
     margin: 0 0 var(--space-2);
     padding-left: 18px;
+  }
+  .sum-row {
+    margin: 0 0 var(--space-2);
   }
   @media (min-width: 900px) {
     .two {

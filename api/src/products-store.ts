@@ -200,6 +200,8 @@ export function seedStore(client: DocumentClient, tableName: string): SeedStore 
     listProducts: products.listProducts,
     setPublished: products.setPublished,
     getProduct: products.getProduct,
+    // Story 2.6: the shipping migration writes like a save in the admin (version condition, log, revision).
+    updateProduct: products.updateProduct,
     async getMarker() {
       const result = await client.send(new GetCommand({ TableName: tableName, Key: MARKER_KEY, ConsistentRead: true }));
       return typeof result.Item?.seedVersion === 'number' ? result.Item.seedVersion : undefined;

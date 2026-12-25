@@ -7,14 +7,16 @@
 // list of the product page); a listed product without a static page gets a card or teaser cloned from a
 // <template> with a link to the detail route /de/shop/artikel/?id=<slug> (noindex), which renders it here
 // (initDetailRoute); the 404 page sends /<lang>/shop/<slug>/ of such a product there (initNotFoundRedirect).
+// Story 2.6 (E04-REQ-92, -108): the shipping note «zzgl. Versand CHF x.xx» of every price follows the live
+// shipping of the product (data-price-shipping), also on cards and teasers made from a template.
 // Catalogue data is set only via textContent, setAttribute and createElement / template clones, never as HTML.
 // Pure functions first (tested in site/test/catalog-live.test.ts), DOM code below; nothing runs on import.
 import { CATALOG_PATH, formatChf, isOrderable, parsePublicCatalog, slugProblem, type PublicCatalog, type PublicImage, type PublicProduct } from '../../../shared/src/products.ts';
 import { isLang, ui, type Lang } from '../i18n';
-import { detailPath, imageSrcset, shopPath } from '../shop-paths';
+import { detailPath, imageSrcset, shippingNote, shopPath } from '../shop-paths';
 import { initAddToCart } from './cart';
 
-export { detailPath };
+export { detailPath, shippingNote };
 
 export const LIVE_TIMEOUT_MS = 5_000;
 
@@ -153,11 +155,17 @@ function setMainImage(root: ParentNode, image: PublicImage | undefined, options:
   setAttr(img, 'alt', options.alt ?? '');
 }
 
-/** Name, short text, price, «Ausverkauft» and main image of a card or teaser (built or cloned from a template). */
+/**
+ * Name, short text, price with shipping note, «Ausverkauft» and main image of a card or teaser (built or cloned
+ * from a template).
+ */
 function applyCommon(root: HTMLElement, product: PublicProduct, lang: Lang, image: 'card' | 'teaser' | 'none' = 'none'): void {
   setText(root, '[data-live-name]', product.name[lang]);
   setText(root, '[data-live-short]', product.short[lang]);
   setText(root, '[data-price-amount]', priceText(product.price));
+  const note = shippingNote(lang, product.price, product.shipping);
+  setText(root, '[data-price-shipping]', note);
+  show(root, '[data-price-shipping]', note !== '');
   show(root, '[data-sold-out]', product.status === 'sold-out');
   root.dataset.productStatus = product.status;
   if (image !== 'none') {

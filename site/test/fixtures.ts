@@ -13,12 +13,15 @@ const prices: Record<string, number> = {
   'windsurf-nose-guard': 2950,
   'action-cam-hardcase': 5500,
 };
+/** Story 2.6: one product with another shipping than the default 500, so notes and totals differ per product. */
+const shippings: Record<string, number> = { 'windsurf-nose-guard': 800 };
 
 export const fixtureCatalog: PublicCatalog = toPublicCatalog(
   seedProducts(content, { wwwRules: false, now: new Date('2026-12-25T08:00:00Z') }).products.map((p) => ({
     ...p,
     status: 'visible' as const,
     price: prices[p.slug] ?? 1000,
+    shipping: shippings[p.slug] ?? 500,
   })),
   7,
   new Date('2026-12-25T09:00:00Z'),

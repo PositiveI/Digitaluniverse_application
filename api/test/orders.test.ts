@@ -2,7 +2,9 @@
 // record fields, server prices, every error code, idempotent replay and conflict, mails and mailLog,
 // mail failures, logs without personal data.
 import { describe, expect, it } from 'vitest';
-import { createOrderHandler, IDEMPOTENCY_TTL_SECONDS, type LogEntry, type OrderDeps } from '../src/orders.ts';
+import { priceLines } from '../../shared/src/order-input.ts';
+import { formatChf } from '../../shared/src/products.ts';
+import { confirmationOf, createOrderHandler, IDEMPOTENCY_TTL_SECONDS, type LogEntry, type OrderDeps, type OrderRecord } from '../src/orders.ts';
 import { memoryCatalog, memoryOrderStore, orderProduct, realTemplates, recordingMailer } from './helpers.ts';
 
 const KEY = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
@@ -62,7 +64,9 @@ describe('201: a new order', () => {
         { slug: 'sup-board-lock', name: 'SUP Board Lock', unitPrice: 3900, quantity: 2, lineTotal: 7800 },
         { slug: 'nose-guard', name: 'Nasenschutz', unitPrice: 2950, quantity: 1, lineTotal: 2950 },
       ],
-      total: 10750,
+      subtotal: 10750,
+      shipping: 500,
+      total: 11250,
       currency: 'CHF',
     });
     const record = t.orders.get('DU-2026-0001')!;
@@ -75,7 +79,8 @@ describe('201: a new order', () => {
       lang: 'de',
       customer: { name: 'Anna Muster', email: 'anna@example.ch' },
       address: { street: 'Seeweg 1', zip: '8001', city: 'Zürich', country: 'CH' },
-      total: 10750,
+      shipping: 500,
+      total: 11250,
       timestamps: { ordered: NOW.toISOString() },
       knownPerson: false,
       isTest: false,
@@ -126,7 +131,7 @@ describe('mails', () => {
     const t = setup();
     await t.post(order());
     const operator = t.sent[1];
-    expect(operator.subject).toBe("Neue Bestellung DU-2026-0001 · CHF 107.50");
+    expect(operator.subject).toBe("Neue Bestellung DU-2026-0001 · CHF 112.50");
     expect(operator.text).toContain('3 Teile');
     expect(operator.text).toContain('Sprache: DE');
     expect(operator.text).toContain('https://test.digitaluniverse.ch/admin/orders/DU-2026-0001');
@@ -307,5 +312,150 @@ describe('Story 2.4: prices and status from the product records (AD-37)', () => 
     expect(json(blocked).error).toMatchObject({ code: 'product_unavailable', slugs: ['marked', 'render'] });
     const test = setup({ deps: { loadCatalog: memoryCatalog(products).loadCatalog, wwwRules: false } });
     expect((await test.post(order({ items }))).statusCode).toBe(201);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Story 2.6 «Versand pro Bestellung»: A price 3900 shipping 500, B price 2400 shipping 800 (Rappen).
+// ---------------------------------------------------------------------------------------------------
+
+describe('Story 2.6: shipping per order', () => {
+  const A = 'a-part';
+  const B = 'b-part';
+  function shop(extra: Partial<OrderDeps> = {}) {
+    const products = memoryCatalog([orderProduct(A, 'visible', 3900, 'Teil A', 'Part A', 500), orderProduct(B, 'visible', 2400, 'Teil B', 'Part B', 800)]);
+    const t = setup({ deps: { loadCatalog: products.loadCatalog, ...extra } });
+    return { ...t, products };
+  }
+  const cart = (items: Array<[string, number]>, patch: Record<string, unknown> = {}) =>
+    order({ items: items.map(([slug, quantity]) => ({ slug, quantity })), total: undefined, ...patch });
+
+  it('E04-REQ-93, -95, -96, Versand aus dem Bestand: 2 × A + 1 × B stores 800 / 11000; 5 × A stores 500 / 20000', async () => {
+    const t = shop();
+    const r = await t.post(cart([[A, 2], [B, 1]]));
+    expect(r.statusCode).toBe(201);
+    expect(t.orders.get('DU-2026-0001')).toMatchObject({ shipping: 800, total: 11000 });
+    const five = await t.post(cart([[A, 5]]), OTHER_KEY);
+    expect(json(five)).toMatchObject({ subtotal: 19500, shipping: 500, total: 20000 });
+    expect(t.orders.get('DU-2026-0002')).toMatchObject({ shipping: 500, total: 20000 });
+  });
+
+  it('Betrag aus dem Browser verworfen: total, shipping and subtotal in the body are dropped, same bodyHash', async () => {
+    const t = shop();
+    const r = await t.post(cart([[A, 2], [B, 1]], { total: 100, shipping: 0, subtotal: 1 }));
+    expect(r.statusCode).toBe(201);
+    expect(t.orders.get('DU-2026-0001')).toMatchObject({ shipping: 800, total: 11000 });
+    const plain = shop();
+    await plain.post(cart([[A, 2], [B, 1]]));
+    expect(t.idempotency.get(KEY)!.bodyHash).toBe(plain.idempotency.get(KEY)!.bodyHash);
+  });
+
+  it('Antwort mit Versand: 201 and the replay 200 carry subtotal 10200, shipping 800, total 11000', async () => {
+    const t = shop();
+    const first = await t.post(cart([[A, 2], [B, 1]]));
+    const replay = await t.post(cart([[A, 2], [B, 1]]));
+    expect(replay.statusCode).toBe(200);
+    for (const r of [first, replay]) expect(json(r)).toMatchObject({ subtotal: 10200, shipping: 800, total: 11000, currency: 'CHF' });
+  });
+
+  it('Replay of an order stored before 2.6: without shipping and subtotal, its total unchanged (E04-REQ-97)', async () => {
+    const t = shop();
+    await t.post(cart([[A, 1]]));
+    const stored = t.orders.get('DU-2026-0001')!;
+    const { shipping: _, ...old } = { ...stored, total: 3900 };
+    t.orders.set('DU-2026-0001', old as OrderRecord);
+    const replay = await t.post(cart([[A, 1]]));
+    expect(replay.statusCode).toBe(200);
+    const body = json(replay);
+    expect(body.total).toBe(3900);
+    expect(body).not.toHaveProperty('shipping');
+    expect(body).not.toHaveProperty('subtotal');
+  });
+
+  it('Versand bleibt: changing the shipping of B afterwards leaves the order at 800 / 11000', async () => {
+    const t = shop();
+    await t.post(cart([[A, 2], [B, 1]]));
+    const b = t.products.products.findIndex((p) => p.slug === B);
+    t.products.products[b] = { ...t.products.products[b], shipping: 900 };
+    expect(t.orders.get('DU-2026-0001')).toMatchObject({ shipping: 800, total: 11000 });
+    expect(json(await t.post(cart([[A, 2], [B, 1]])))).toMatchObject({ shipping: 800, total: 11000 });
+    // A new order reads the new amount.
+    expect(json(await t.post(cart([[B, 1]]), OTHER_KEY))).toMatchObject({ shipping: 900, total: 3300 });
+  });
+
+  it('a record not migrated yet (no attribute shipping) counts as 500; shipping null cannot be ordered', async () => {
+    const { shipping: _, ...legacy } = orderProduct(A, 'visible', 3900, 'Teil A', 'Part A');
+    const products = memoryCatalog([legacy, orderProduct(B, 'visible', 2400, 'Teil B', 'Part B', null)]);
+    const t = setup({ deps: { loadCatalog: products.loadCatalog } });
+    expect(json(await t.post(cart([[A, 1]])))).toMatchObject({ shipping: 500, total: 4400 });
+    const r = await t.post(cart([[B, 1]]), OTHER_KEY);
+    expect(r.statusCode).toBe(409);
+    expect(json(r).error).toMatchObject({ code: 'product_unavailable', slugs: [B] });
+  });
+
+  it('E04-REQ-100, Betreiber-Mail: «bestellt» DE/EN with subtotal, shipping and total, amount 110.00; operator total CHF 110.00', async () => {
+    for (const [lang, subtotal, shipping] of [
+      ['de', 'Zwischensumme: CHF 102.00', 'Versand in der Schweiz: CHF 8.00'],
+      ['en', 'Subtotal: CHF 102.00', 'Shipping within Switzerland: CHF 8.00'],
+    ] as const) {
+      const t = shop();
+      await t.post(cart([[A, 2], [B, 1]], { lang }));
+      const [buyer, operator] = t.sent;
+      expect(buyer.text).toContain(subtotal);
+      expect(buyer.text).toContain(shipping);
+      expect(buyer.text).toContain('Total: CHF 110.00');
+      expect(buyer.text).toContain('110.00');
+      expect(buyer.html).toContain('CHF 8.00');
+      expect(buyer.text).not.toMatch(/inbegriffen|included/);
+      expect(operator.subject).toContain('CHF 110.00');
+      expect(operator.text).toContain('CHF 110.00');
+    }
+  });
+
+  it('INV-5: PLZ 9490 and country DE stay 400 country_not_allowed', async () => {
+    const t = shop();
+    const li = await t.post(cart([[A, 1]], { address: { street: 'S 1', zip: '9490', city: 'Vaduz', country: 'CH' } }));
+    expect(json(li).error).toMatchObject({ code: 'country_not_allowed', fields: ['zip'] });
+    const de = await t.post(cart([[A, 1]], { address: { street: 'S 1', zip: '8001', city: 'Berlin', country: 'DE' } }), OTHER_KEY);
+    expect(json(de).error).toMatchObject({ code: 'country_not_allowed', fields: ['country'] });
+  });
+
+  it('20 random carts: answer, stored order, mail «bestellt» and confirmationOf agree with priceLines to the Rappen', async () => {
+    // Fixed seed (mulberry32), 1..5 pieces per part, different shipping amounts.
+    let seed = 0x2d6;
+    const random = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+      return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+    };
+    const parts = [
+      orderProduct('p1', 'visible', 3900, 'P1', 'P1', 500),
+      orderProduct('p2', 'visible', 2400, 'P2', 'P2', 800),
+      orderProduct('p3', 'visible', 12950, 'P3', 'P3', 0),
+      orderProduct('p4', 'visible', 100, 'P4', 'P4', 1250),
+      orderProduct('p5', 'visible', 99900, 'P5', 'P5', 700),
+    ];
+    const catalogEntries = parts.map((p) => ({ slug: p.slug, status: p.status, price: p.price, shipping: p.shipping ?? null, name: p.name }));
+    const products = memoryCatalog(parts);
+    const t = setup({ deps: { loadCatalog: products.loadCatalog } });
+    for (let n = 0; n < 20; n++) {
+      const chosen = parts.filter(() => random() < 0.5);
+      const lines = (chosen.length > 0 ? chosen : [parts[Math.floor(random() * parts.length)]]).map((p) => ({ slug: p.slug, quantity: 1 + Math.floor(random() * 5) }));
+      const expected = priceLines(lines, catalogEntries);
+      expect(expected.shipping).toBe(Math.max(...lines.map((l) => parts.find((p) => p.slug === l.slug)!.shipping as number)));
+      const key = `3f2504e0-4f89-41d3-9a0c-${String(n).padStart(12, '0')}`;
+      const r = await t.post(order({ items: lines, total: 1 }), key);
+      expect(r.statusCode).toBe(201);
+      const body = json(r);
+      expect([body.subtotal, body.shipping, body.total]).toEqual([expected.subtotal, expected.shipping, expected.total]);
+      const record = t.orders.get(body.orderNumber)!;
+      expect([record.shipping, record.total]).toEqual([expected.shipping, expected.total]);
+      expect(confirmationOf(record)).toMatchObject({ subtotal: expected.subtotal, shipping: expected.shipping, total: expected.total });
+      const mail = t.sent.find((m) => m.to === 'anna@example.ch' && m.subject.includes(body.orderNumber))!;
+      expect(mail.text).toContain(`Zwischensumme: ${formatChf(expected.subtotal)}`);
+      expect(mail.text).toContain(`Versand in der Schweiz: ${formatChf(expected.shipping)}`);
+      expect(mail.text).toContain(`Total: ${formatChf(expected.total)}`);
+    }
   });
 });

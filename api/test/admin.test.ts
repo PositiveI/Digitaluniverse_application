@@ -383,3 +383,42 @@ describe('mail texts escape customer text (AD-20)', () => {
     expect(mail.html).toContain('&lt;script&gt;');
   });
 });
+
+describe('Story 2.6: shipping in the admin (E04-REQ-97, -98, -101)', () => {
+  const items = [
+    { slug: 'a', name: { de: 'Teil A', en: 'Part A' }, unitPrice: 3900, quantity: 2, lineTotal: 7800 },
+    { slug: 'b', name: { de: 'Teil B', en: 'Part B' }, unitPrice: 2400, quantity: 1, lineTotal: 2400 },
+  ];
+
+  it('the list passes shipping and total incl. shipping through', async () => {
+    const t = setup([order(1, { items, shipping: 800, total: 11000 })]);
+    const [o] = json(await t.list()).orders;
+    expect(o).toMatchObject({ shipping: 800, total: 11000 });
+  });
+
+  it('Alte Bestellung nicht umgeschrieben: status «bezahlt» and «Mail nochmals senden» keep the record without shipping; mails say «inbegriffen», total 39.00', async () => {
+    const old = order(1, { items: [{ ...items[0], quantity: 1, lineTotal: 3900 }], total: 3900 });
+    const t = setup([old]);
+    const [listed] = json(await t.list()).orders;
+    expect(listed).not.toHaveProperty('shipping');
+    expect(listed.total).toBe(3900);
+    expect((await t.status(N1, { from: 'ordered', to: 'paid' })).statusCode).toBe(200);
+    expect((await t.resend(N1)).statusCode).toBe(200);
+    const stored = t.orders.get(N1)!;
+    expect(stored).not.toHaveProperty('shipping');
+    expect(stored.total).toBe(3900);
+    for (const mail of t.sent) {
+      expect(mail.text).toContain('Versand in der Schweiz: inbegriffen');
+      expect(mail.text).toContain('Total: CHF 39.00');
+    }
+  });
+
+  it('an order with shipping: the status mail names subtotal, shipping 8.00 and total 110.00', async () => {
+    const t = setup([order(1, { items, shipping: 800, total: 11000 })]);
+    await t.status(N1, { from: 'ordered', to: 'paid' });
+    expect(t.sent[0].text).toContain('Zwischensumme: CHF 102.00');
+    expect(t.sent[0].text).toContain('Versand in der Schweiz: CHF 8.00');
+    expect(t.sent[0].text).toContain('Total: CHF 110.00');
+    expect(t.orders.get(N1)).toMatchObject({ shipping: 800, total: 11000 });
+  });
+});

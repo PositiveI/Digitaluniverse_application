@@ -5,6 +5,8 @@
 // ordering needs it. Absence text directly above the summary (EXPERIENCE «Abwesenheit»).
 // Story 2.4: prices and status come from /data/shop/products.json when the script can read it; the data
 // embedded here (build catalogue) is the fallback.
+// Story 2.6 (E04-REQ-94): the summary shows subtotal, the shipping of the order with its amount and the total
+// incl. shipping; shipping row and total stay hidden while no line can be ordered («Leere Kasse»).
 import Base from '../../layouts/Base.astro';
 import AbsenceNote from './AbsenceNote.astro';
 import CartLink from './CartLink.astro';
@@ -137,9 +139,9 @@ const fields = [
         <AbsenceNote lang={lang} settings={settings} />
         <aside class="summary" aria-labelledby="h-sum">
           <h2 id="h-sum">{t.summary}</h2>
-          <div class="row"><span data-summary-count></span><span class="mono" data-summary-subtotal></span></div>
-          <div class="row"><span>{t.shippingSwiss}</span><span>{t.shippingIncluded}</span></div>
-          <div class="total"><span>{t.total}</span><b aria-live="polite" data-summary-total></b></div>
+          <div class="row"><span>{t.subtotal} · <span data-summary-count></span></span><span class="mono" data-summary-subtotal></span></div>
+          <div class="row" data-summary-shipping-row hidden><span>{t.shippingSwiss}</span><span class="mono" data-summary-shipping></span></div>
+          <div class="total" data-summary-total-row hidden><span>{t.total}</span><b aria-live="polite" data-summary-total></b></div>
           <p class="small muted vat">{settings.vatNote[lang]}</p>
           <ul class="notes">
             <li data-delivery-promise>
@@ -481,6 +483,10 @@ const fields = [
   }
   .total b {
     font: 500 var(--text-h3) var(--font-mono);
+  }
+  .row[hidden],
+  .total[hidden] {
+    display: none;
   }
   .vat {
     margin: 0;

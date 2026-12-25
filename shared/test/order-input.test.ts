@@ -6,11 +6,12 @@ import type { CatalogEntry } from '../src/products.ts';
 
 const name = { de: 'Teil', en: 'Part' };
 const catalog: CatalogEntry[] = [
-  { slug: 'ok', status: 'visible', price: 3900, name },
-  { slug: 'ok-two', status: 'visible', price: 1250, name },
-  { slug: 'sold', status: 'sold-out', price: 4500, name },
-  { slug: 'hid', status: 'hidden', price: 5000, name },
-  { slug: 'free', status: 'visible', price: null, name },
+  { slug: 'ok', status: 'visible', price: 3900, shipping: 500, name },
+  { slug: 'ok-two', status: 'visible', price: 1250, shipping: 800, name },
+  { slug: 'sold', status: 'sold-out', price: 4500, shipping: 500, name },
+  { slug: 'hid', status: 'hidden', price: 5000, shipping: 500, name },
+  { slug: 'free', status: 'visible', price: null, shipping: 500, name },
+  { slug: 'no-ship', status: 'visible', price: 2000, shipping: null, name },
 ];
 
 const body = (patch: Record<string, unknown> = {}) => ({
@@ -152,19 +153,31 @@ describe('validateOrderRequest', () => {
   });
 });
 
-describe('priceLines (E04-REQ-11: the server sets the price)', () => {
-  it('takes unit prices from the catalogue and sums them', () => {
+describe('priceLines (E04-REQ-11: the server sets the price; Story 2.6 shipping)', () => {
+  it('takes unit prices from the catalogue, sums them and adds the highest shipping once', () => {
     expect(priceLines([{ slug: 'ok', quantity: 2 }, { slug: 'ok-two', quantity: 1 }], catalog)).toEqual({
       lines: [
         { slug: 'ok', name, unitPrice: 3900, quantity: 2, lineTotal: 7800 },
         { slug: 'ok-two', name, unitPrice: 1250, quantity: 1, lineTotal: 1250 },
       ],
-      total: 9050,
+      subtotal: 9050,
+      shipping: 800,
+      total: 9850,
     });
   });
 
-  it('refuses a product without price', () => {
+  it('matrix: 2 × A + 1 × B = 10200 + 800 = 11000; 5 × A = 19500 + 500 = 20000 (E04-REQ-93, -95)', () => {
+    const ab: typeof catalog = [
+      { slug: 'a', status: 'visible', price: 3900, shipping: 500, name },
+      { slug: 'b', status: 'visible', price: 2400, shipping: 800, name },
+    ];
+    expect(priceLines([{ slug: 'a', quantity: 2 }, { slug: 'b', quantity: 1 }], ab)).toMatchObject({ subtotal: 10200, shipping: 800, total: 11000 });
+    expect(priceLines([{ slug: 'a', quantity: 5 }], ab)).toMatchObject({ subtotal: 19500, shipping: 500, total: 20000 });
+  });
+
+  it('refuses a product without price or shipping', () => {
     expect(() => priceLines([{ slug: 'free', quantity: 1 }], catalog)).toThrow();
+    expect(() => priceLines([{ slug: 'no-ship', quantity: 1 }], catalog)).toThrow(/shipping/);
   });
 });
 

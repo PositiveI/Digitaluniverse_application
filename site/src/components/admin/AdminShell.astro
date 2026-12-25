@@ -768,6 +768,13 @@ const year = new Date().getFullYear();
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-4);
   }
+  /* Story 2.6: price and shipping side by side in the card «Status und Preis». */
+  .admin .amounts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4);
+    align-items: start;
+  }
   .admin .pair-title {
     font-size: 15px;
     font-weight: 600;
@@ -1131,7 +1138,8 @@ const year = new Date().getFullYear();
       position: static;
       order: -1;
     }
-    .admin .pair {
+    .admin .pair,
+    .admin .amounts {
       grid-template-columns: minmax(0, 1fr);
     }
     .admin .pair-head {

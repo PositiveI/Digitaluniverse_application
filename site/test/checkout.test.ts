@@ -43,10 +43,10 @@ import { memoryStore, type Cart } from '../src/scripts/cart';
 
 const name = { de: 'Teil', en: 'Part' };
 const catalog: ClientProduct[] = [
-  { slug: 'ok', status: 'visible', price: 3900, name },
-  { slug: 'sold', status: 'sold-out', price: 4500, name },
-  { slug: 'hid', status: 'hidden', price: 5000, name },
-  { slug: 'free', status: 'visible', price: null, name },
+  { slug: 'ok', status: 'visible', price: 3900, shipping: 500, name },
+  { slug: 'sold', status: 'sold-out', price: 4500, shipping: 500, name },
+  { slug: 'hid', status: 'hidden', price: 5000, shipping: null, name },
+  { slug: 'free', status: 'visible', price: null, shipping: 500, name },
 ];
 const cart = (...items: Array<[string, number]>): Cart => ({ v: 1, items: items.map(([slug, qty]) => ({ slug, qty })) });
 const values = { name: 'Anna Muster', email: 'anna@example.ch', street: 'Seeweg 1', extra: '', zip: '8001', city: 'Zürich' };
@@ -75,7 +75,7 @@ describe('reconcile', () => {
     expect(lines.map((l) => l.state)).toEqual(['ok', 'sold-out', 'hidden', 'no-price']);
     expect(lines[0].lineTotal).toBe(7800);
     expect(canOrder(lines)).toBe(false);
-    expect(totals(lines)).toEqual({ count: 2, total: 7800 });
+    expect(totals(lines)).toEqual({ count: 2, subtotal: 7800, shipping: 500, total: 8300 });
   });
 
   it('only orderable lines allow ordering; an empty cart never does', () => {
@@ -91,7 +91,7 @@ describe('reconcile', () => {
 
   it('clientProducts keeps only what the browser needs', () => {
     const [p] = clientProducts([{ ...products[0], price: 1200 }], { [products[0].slug]: '/data/shop/img/x-s.png' });
-    expect(Object.keys(p).sort()).toEqual(['image', 'name', 'price', 'slug', 'status']);
+    expect(Object.keys(p).sort()).toEqual(['image', 'name', 'price', 'shipping', 'slug', 'status']);
   });
 
   it('Story 2.4: catalogClientProducts takes listed products with the small image and keeps hidden slugs as hidden', () => {
@@ -100,11 +100,11 @@ describe('reconcile', () => {
     expect(list.map((p) => p.slug)).toEqual([...rest.map((p) => p.slug), first.slug]);
     expect(list[0].image).toBe(rest[0].images[0].srcSmall);
     expect(list[0].image).toMatch(/^\/data\/shop\/img\/sup-board-lock\/[^/]+-s\.png$/);
-    expect(list.at(-1)).toEqual({ slug: first.slug, status: 'hidden', price: null, name: { de: first.slug, en: first.slug } });
+    expect(list.at(-1)).toEqual({ slug: first.slug, status: 'hidden', price: null, shipping: null, name: { de: first.slug, en: first.slug } });
     // Hidden live, but in the build data of the page: keeps its real name and thumbnail.
     const built = catalogClientProducts(fixtureCatalog);
     const hiddenLive = catalogClientProducts({ products: rest, hidden: [first.slug] }, built).at(-1);
-    expect(hiddenLive).toEqual({ slug: first.slug, status: 'hidden', price: null, name: first.name, image: first.images[0].srcSmall });
+    expect(hiddenLive).toEqual({ slug: first.slug, status: 'hidden', price: null, shipping: null, name: first.name, image: first.images[0].srcSmall });
     // A deleted product is in neither list: its cart line drops out.
     expect(catalogClientProducts({ products: [], hidden: [] })).toEqual([]);
     // A slug in both lists counts as listed.
@@ -349,5 +349,102 @@ describe('pages (container)', () => {
     expect(html.match(/PLATZHALTER/g)?.length ?? 0).toBe(html.includes('PLATZHALTER: Entwurf, vom Betreiber zu prüfen und freizugeben') ? 1 : 0);
     const footer = /<footer\b[\s\S]*<\/footer>/.exec(html)?.[0] ?? '';
     expect(footer).toContain(`href="${termsPath(lang)}"`);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// Story 2.6 «Versand pro Bestellung»: A price 3900 shipping 500, B price 2400 shipping 800.
+
+describe('Story 2.6: checkout with shipping (E04-REQ-94)', () => {
+  const ab: ClientProduct[] = [
+    { slug: 'a', status: 'visible', price: 3900, shipping: 500, name },
+    { slug: 'b', status: 'visible', price: 2400, shipping: 800, name },
+    { slug: 'gone', status: 'sold-out', price: 2400, shipping: 1200, name },
+    { slug: 'no-ship', status: 'visible', price: 2400, shipping: null, name },
+  ];
+
+  it('Kasse rechnet neu: 2 × A + 1 × B = 102.00 / 8.00 / 110.00; without B 78.00 / 5.00 / 83.00; 5 × A shipping once', () => {
+    expect(totals(reconcile(cart(['a', 2], ['b', 1]), ab).lines)).toEqual({ count: 3, subtotal: 10200, shipping: 800, total: 11000 });
+    expect(totals(reconcile(cart(['a', 2]), ab).lines)).toEqual({ count: 2, subtotal: 7800, shipping: 500, total: 8300 });
+    expect(totals(reconcile(cart(['a', 5]), ab).lines)).toEqual({ count: 5, subtotal: 19500, shipping: 500, total: 20000 });
+  });
+
+  it('Leere Kasse: no line or only a sold-out line: no shipping and no total (count 0)', () => {
+    expect(totals(reconcile(cart(), ab).lines)).toEqual({ count: 0, subtotal: 0, shipping: 0, total: 0 });
+    expect(totals(reconcile(cart(['gone', 1]), ab).lines)).toEqual({ count: 0, subtotal: 0, shipping: 0, total: 0 });
+    // A sold-out line never adds its shipping to the orderable ones.
+    expect(totals(reconcile(cart(['a', 1], ['gone', 1]), ab).lines).shipping).toBe(500);
+  });
+
+  it('a product without shipping cannot be ordered (no-price)', () => {
+    const { lines } = reconcile(cart(['no-ship', 1]), ab);
+    expect(lines[0].state).toBe('no-price');
+    expect(canOrder(lines)).toBe(false);
+  });
+
+  it('E04-REQ-108: the live catalogue brings the shipping of each product into the checkout', () => {
+    const live = catalogClientProducts({ products: fixtureCatalog.products.map((p) => (p.slug === 'sup-board-lock' ? { ...p, shipping: 600 } : p)), hidden: [] });
+    expect(live.find((p) => p.slug === 'sup-board-lock')?.shipping).toBe(600);
+    expect(totals(reconcile(cart(['sup-board-lock', 1]), live).lines).shipping).toBe(600);
+  });
+});
+
+describe('Story 2.6: confirmation with shipping (E04-REQ-99)', () => {
+  const withShipping = {
+    ...confirmation,
+    items: [
+      { slug: 'a', name: 'Teil A', unitPrice: 3900, quantity: 2, lineTotal: 7800 },
+      { slug: 'b', name: 'Teil B', unitPrice: 2400, quantity: 1, lineTotal: 2400 },
+    ],
+    subtotal: 10200,
+    shipping: 800,
+    total: 11000,
+  };
+
+  it('subtotal, shipping and total; the Twint amount is the total incl. shipping; no warning when the cart total matches', () => {
+    const stored = parseConfirmation(JSON.stringify({ order: withShipping, email: '', cartTotal: 11000 }))!;
+    expect(confirmationView(stored, 'de')).toMatchObject({ subtotal: 'CHF 102.00', shipping: 'CHF 8.00', total: 'CHF 110.00', amountPlain: '110.00', priceChanged: false });
+  });
+
+  it('Abweichung erkannt: server 11100 vs. cart 11000 shows «Der Preis hat sich geändert»', () => {
+    const stored = parseConfirmation(JSON.stringify({ order: { ...withShipping, shipping: 900, total: 11100 }, email: '', cartTotal: 11000 }))!;
+    expect(confirmationView(stored, 'de').priceChanged).toBe(true);
+  });
+
+  it('Bestätigung ohne Versandbetrag: an answer without shipping shows only its total, no shipping row', () => {
+    const stored = parseConfirmation(JSON.stringify({ order: confirmation, email: '', cartTotal: 7800 }))!;
+    const view = confirmationView(stored, 'de');
+    expect(view.shipping).toBeUndefined();
+    expect(view.subtotal).toBeUndefined();
+    expect(view.total).toBe('CHF 78.00');
+  });
+
+  it('isOrderConfirmation: subtotal and shipping optional, but whole Rappen', () => {
+    expect(isOrderConfirmation(withShipping)).toBe(true);
+    expect(isOrderConfirmation({ ...withShipping, shipping: 8.5 })).toBe(false);
+    expect(isOrderConfirmation({ ...withShipping, subtotal: '102' })).toBe(false);
+    expect(isOrderConfirmation({ ...withShipping, shipping: -1 })).toBe(false);
+  });
+
+  it.each(['de', 'en'] as const)('pages %s: summary rows subtotal, shipping (amount, no «inbegriffen»), total; confirmation rows', async (lang) => {
+    const t = checkoutUi[lang];
+    const html = await (await AstroContainer.create()).renderToString(Checkout, {
+      props: { lang, products, settings: { vatNote: { de: 'MWST', en: 'VAT' }, absence: { de: '', en: '' } } },
+      request: new Request(`https://test.digitaluniverse.ch${checkoutPath(lang)}`),
+    });
+    expect(html).toContain(t.subtotal);
+    expect(html).toContain(t.shippingSwiss);
+    expect(html).toMatch(/<div class="row"[^>]*data-summary-shipping-row[^>]*hidden/);
+    expect(html).toMatch(/<div class="total"[^>]*data-summary-total-row[^>]*hidden/);
+    expect(html).toContain('data-summary-shipping');
+    expect(html).not.toMatch(/inbegriffen|>included</);
+    const data = JSON.parse(/<script type="application\/json" data-checkout-products>([\s\S]*?)<\/script>/.exec(html)![1]) as ClientProduct[];
+    expect(data.every((p) => typeof p.shipping === 'number' || p.status === 'hidden')).toBe(true);
+    const confirmHtml = await (await AstroContainer.create()).renderToString(Confirmation, {
+      props: { lang, products, settings: { vatNote: { de: 'MWST', en: 'VAT' }, absence: { de: '', en: '' } } },
+      request: new Request(`https://test.digitaluniverse.ch${confirmationPath(lang)}`),
+    });
+    expect(confirmHtml).toMatch(/data-order-subtotal-row[^>]*hidden/);
+    expect(confirmHtml).toMatch(/data-order-shipping-row[^>]*hidden/);
   });
 });

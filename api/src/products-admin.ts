@@ -15,7 +15,10 @@
 // - a hidden product may have no image and no description; listed needs both (product_not_listable);
 // - create only with status hidden and no images (an upload needs the product);
 // - a new image is always stored without rendering;
-// - orphaned uploads (not named by any product, older than 24 h) are deleted after every publish here.
+// - orphaned uploads (not named by any product, older than 24 h) are deleted after every publish here;
+// - Story 2.6: `price` is Rappen without shipping; new field `shipping` (Rappen 0..1'000'000, null only while
+//   hidden) in ProductInput/ProductAdmin, required key of the form (else invalid_product [shipping]), listed
+//   without it → product_not_listable [shipping]; the log names `shipping` in `changed`.
 // Logs hold only slug, action, versions and error code, never product texts.
 import {
   checkProductInput,
@@ -191,7 +194,7 @@ export function actorOf(event: { readonly requestContext?: { readonly authorizer
   return 'unknown';
 }
 
-const PRODUCT_FIELDS = ['order', 'status', 'price', 'name', 'short', 'description', 'images'] as const;
+const PRODUCT_FIELDS = ['order', 'status', 'price', 'shipping', 'name', 'short', 'description', 'images'] as const;
 
 /** Fields whose value differs between two versions (log «changed»). */
 /** JSON with object keys sorted: maps read back from DynamoDB have no guaranteed key order. */

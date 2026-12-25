@@ -1,6 +1,8 @@
 // Checkout /de/shop/kasse/, /en/shop/checkout/ (E04-REQ-09/10/15/16/44/50, EXPERIENCE «Kasse»).
 // Pure functions first (tested in site/test/checkout.test.ts), DOM code below; nothing runs on import.
-// The field rules come from shared/src/order-input.ts, the same as in the API.
+// The field rules come from shared/src/order-input.ts, the same as in the API. Story 2.6: the summary shows
+// subtotal, the shipping of the order (the highest shipping of the orderable lines, once, like priceLines in the
+// API) and the total incl. shipping; the API computes the binding total.
 import {
   checkFields,
   MAX_QUANTITY,
@@ -55,7 +57,7 @@ export function reconcile(cart: Cart, products: readonly ClientProduct[], reject
         ? 'hidden'
         : product.status === 'sold-out'
           ? 'sold-out'
-          : product.price === null
+          : product.price === null || product.shipping === null
             ? 'no-price'
             : 'ok';
     lines.push({ slug: item.slug, qty: item.qty, product, state, lineTotal: (product.price ?? 0) * item.qty });
@@ -63,10 +65,16 @@ export function reconcile(cart: Cart, products: readonly ClientProduct[], reject
   return { cart: { v: 1 as const, items }, lines };
 }
 
-/** Pieces and total of the orderable lines (summary panel). */
-export function totals(lines: readonly CheckoutLine[]): { count: number; total: number } {
+/**
+ * Pieces, subtotal, shipping and total of the orderable lines (summary panel, Story 2.6 E04-REQ-94): shipping is
+ * the highest shipping of those lines, once per order whatever the quantities (same rule as priceLines in the
+ * API); total = subtotal + shipping. Without an orderable line everything is 0.
+ */
+export function totals(lines: readonly CheckoutLine[]): { count: number; subtotal: number; shipping: number; total: number } {
   const ok = lines.filter((l) => l.state === 'ok');
-  return { count: ok.reduce((n, l) => n + l.qty, 0), total: ok.reduce((sum, l) => sum + l.lineTotal, 0) };
+  const subtotal = ok.reduce((sum, l) => sum + l.lineTotal, 0);
+  const shipping = ok.reduce((max, l) => Math.max(max, l.product.shipping ?? 0), 0);
+  return { count: ok.reduce((n, l) => n + l.qty, 0), subtotal, shipping, total: subtotal + shipping };
 }
 
 /** Ordering is possible when there is at least one line and every line is orderable. */
@@ -141,9 +149,17 @@ export interface OrderConfirmationLike {
   readonly createdAt: string;
   readonly lang: Lang;
   readonly items: ReadonlyArray<{ slug: string; name: string; unitPrice: number; quantity: number; lineTotal: number }>;
+  /** Story 2.6: sum of the lines; missing for answers of orders stored before 2.6. */
+  readonly subtotal?: number;
+  /** Story 2.6: shipping charged once; missing for answers of orders stored before 2.6. */
+  readonly shipping?: number;
+  /** Total incl. shipping (the Twint amount). */
   readonly total: number;
   readonly currency: string;
 }
+
+/** Story 2.6: subtotal and shipping are optional, but when given whole Rappen from 0. */
+const optionalRappen = (value: unknown) => value === undefined || (Number.isInteger(value) && (value as number) >= 0);
 
 export function isOrderConfirmation(value: unknown): value is OrderConfirmationLike {
   if (typeof value !== 'object' || value === null) return false;
@@ -155,6 +171,8 @@ export function isOrderConfirmation(value: unknown): value is OrderConfirmationL
     !Number.isNaN(Date.parse(v.createdAt)) &&
     isLang(v.lang as string) &&
     Number.isInteger(v.total) &&
+    optionalRappen(v.subtotal) &&
+    optionalRappen(v.shipping) &&
     Array.isArray(v.items) &&
     v.items.every(
       (i) =>
@@ -189,7 +207,7 @@ export function interpretResponse(status: number, body: unknown): Outcome {
 export interface StoredConfirmation {
   readonly order: OrderConfirmationLike;
   readonly email: string;
-  /** Total of the cart before sending; the confirmation warns when the server total differs. */
+  /** Total of the cart incl. shipping before sending; the confirmation warns when the server total differs. */
   readonly cartTotal: number;
 }
 
@@ -271,6 +289,7 @@ export function initCheckout(): void {
   const summaryBox = q('[data-error-summary]')!;
   const countEl = q('[data-summary-count]')!;
   const subtotalEl = q('[data-summary-subtotal]')!;
+  const shippingEl = q('[data-summary-shipping]')!;
   const totalEl = q('[data-summary-total]')!;
 
   q('[data-checkout-nojs]')?.setAttribute('hidden', '');
@@ -419,10 +438,15 @@ export function initCheckout(): void {
         return li;
       }),
     );
-    const { count, total } = totals(lines);
+    const { count, subtotal, shipping, total } = totals(lines);
     countEl.textContent = count === 1 ? t.partsOne : fill(t.parts, { n: count });
-    subtotalEl.textContent = formatChf(total);
+    subtotalEl.textContent = formatChf(subtotal);
+    shippingEl.textContent = formatChf(shipping);
     totalEl.textContent = formatChf(total);
+    // «Leere Kasse»: without an orderable line neither shipping nor total.
+    const anyOrderable = count > 0;
+    q('[data-summary-shipping-row]')?.toggleAttribute('hidden', !anyOrderable);
+    q('[data-summary-total-row]')?.toggleAttribute('hidden', !anyOrderable);
     const orderable = canOrder(lines);
     blocked.hidden = orderable || lines.length === 0;
     submit.setAttribute('aria-disabled', String(!orderable || sending));

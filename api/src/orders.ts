@@ -2,11 +2,17 @@
 // Core without AWS: store, mailer, catalogue, templates, QR image and clock are injected, so tests call
 // it directly; orders-public.ts wires it to DynamoDB, SES and API Gateway.
 // Logs hold only order number, error code and status (E04-REQ-34), never name, e-mail or address.
+//
+// Story 2.6 «Versand pro Bestellung» (deviations from contract.yaml, the story wins): prices are without
+// shipping; each product has a shipping amount, the order pays the highest of them once (priceLines). The
+// order record gets `shipping` (Rappen) and `total` = subtotal + shipping; OrderConfirmation adds `subtotal` and
+// `shipping`. Orders stored before 2.6 have no `shipping`: they keep their total, their confirmation has
+// neither `subtotal` nor `shipping`, and nothing ever writes `shipping` into them (E04-REQ-97).
 import { createHash } from 'node:crypto';
 import { zurichYear } from '../../shared/src/dates.ts';
 import { MAX_BODY_BYTES, MAX_LINES, priceLines, validateOrderRequest, type ErrorCode, type ErrorField, type OrderInput } from '../../shared/src/order-input.ts';
 import { INITIAL_STATUS, type OrderStatus } from '../../shared/src/order-status.ts';
-import { isOrderableOn, SLUG, type CatalogEntry, type Lang, type ListingCandidate } from '../../shared/src/products.ts';
+import { isOrderableOn, shippingOf, SLUG, type CatalogEntry, type Lang, type ListingCandidate } from '../../shared/src/products.ts';
 import { operatorMail, orderedMail, type MailTemplates } from './mail-render.ts';
 
 /** Idempotency records expire after 24 hours (AD-18, E04-REQ-61). */
@@ -45,6 +51,12 @@ export interface OrderRecord {
   readonly customer: OrderInput['customer'];
   readonly address: OrderInput['address'];
   readonly items: readonly OrderLine[];
+  /**
+   * Shipping in Rappen charged once for the order (Story 2.6, E04-REQ-96): the highest shipping of its products
+   * at order time. Missing on orders stored before 2.6 (shipping was included in the prices).
+   */
+  readonly shipping?: number;
+  /** Rappen: sum of the lines plus shipping (Story 2.6); orders before 2.6: sum of the lines. */
   readonly total: number;
   /** ISO 8601 UTC per status reached (E04-REQ-30); only setStatus adds paid, production, shipped, cancelled. */
   readonly timestamps: {
@@ -144,6 +156,10 @@ export interface OrderConfirmation {
   readonly createdAt: string;
   readonly lang: Lang;
   readonly items: ReadonlyArray<{ slug: string; name: string; unitPrice: number; quantity: number; lineTotal: number }>;
+  /** Sum of the lines (Story 2.6); only for orders with shipping. */
+  readonly subtotal?: number;
+  /** Shipping charged once (Story 2.6); missing for orders stored before 2.6. */
+  readonly shipping?: number;
   readonly total: number;
   readonly currency: 'CHF';
 }
@@ -196,6 +212,9 @@ export function confirmationOf(order: OrderRecord): OrderConfirmation {
       quantity: line.quantity,
       lineTotal: line.lineTotal,
     })),
+    ...(order.shipping !== undefined
+      ? { subtotal: order.items.reduce((sum, line) => sum + line.lineTotal, 0), shipping: order.shipping }
+      : {}),
     total: order.total,
     currency: 'CHF',
   };
@@ -269,6 +288,8 @@ export function createOrderHandler(deps: OrderDeps) {
       slug: p.slug,
       status: isOrderableOn(p, { wwwRules: deps.wwwRules ?? false }) ? p.status : 'hidden',
       price: p.price,
+      // Story 2.6: shipping from the stored product; a record not yet migrated counts as 500.
+      shipping: shippingOf(p),
       name: { de: p.name.de, en: p.name.en },
     }));
   }
@@ -304,7 +325,8 @@ export function createOrderHandler(deps: OrderDeps) {
       const createdAt = now.toISOString();
       const year = zurichYear(now);
       const orderNumber = formatOrderNumber(year, await deps.store.nextOrderNumber(year));
-      const { lines, total } = priceLines(input.items, catalog);
+      // Prices and shipping from the stored products only; amounts in the body were dropped by validateOrderRequest.
+      const { lines, shipping, total } = priceLines(input.items, catalog);
       const order: OrderRecord = {
         PK: `ORDER#${orderNumber}`,
         SK: 'ORDER',
@@ -316,6 +338,7 @@ export function createOrderHandler(deps: OrderDeps) {
         customer: input.customer,
         address: input.address,
         items: lines,
+        shipping,
         total,
         timestamps: { ordered: createdAt },
         knownPerson: false,

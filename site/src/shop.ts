@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { checkoutSlugs, confirmationSlugs, detailSlugs, languages, type Lang } from './i18n';
-import { detailPath, imageSrcset, shopPath, SMALL_IMAGE_EDGE } from './shop-paths';
+import { detailPath, imageSrcset, shippingNote, SHIPPING_NOTE, shopPath, SMALL_IMAGE_EDGE } from './shop-paths';
 import shopFile from '../../content/shop.json';
 import {
   formatChf,
@@ -25,7 +25,7 @@ import {
 import { fallbackCatalog } from '../../shared/src/seed.ts';
 import { isIsoDate } from '../../shared/src/metrics.ts';
 
-export { detailPath, imageSrcset, isOrderable, MAX_IMAGES, productStatuses, shopPath, SMALL_IMAGE_EDGE, type ProductStatus };
+export { detailPath, imageSrcset, isOrderable, MAX_IMAGES, productStatuses, shippingNote, shopPath, SMALL_IMAGE_EDGE, type ProductStatus };
 
 /** An image of the public catalogue: /data/shop/img/<slug>/<id>-l.<ext> and -s.<ext> (shop bucket, AD-34). */
 export type ProductImage = PublicImage;
@@ -34,8 +34,10 @@ export interface Product {
   readonly slug: string;
   readonly order: number;
   readonly status: ProductStatus;
-  /** Price in Rappen incl. shipping in Switzerland, VAT as stated in content/shop.json (vatNote); null = no price. */
+  /** Price in Rappen without shipping (Story 2.6), VAT as stated in content/shop.json (vatNote); null = no price. */
   readonly price: number | null;
+  /** Shipping in Rappen (Story 2.6); each order pays the highest shipping of its products once. */
+  readonly shipping: number;
   readonly name: Record<Lang, string>;
   readonly short: Record<Lang, string>;
   readonly description: Record<Lang, readonly string[]>;
@@ -63,7 +65,8 @@ export const shopUi = {
     productLabel: '3D-Druckteil',
     viewProduct: 'Zum Teil →',
     backToShop: '← Zum Shop',
-    shipping: 'inkl. Versand in der Schweiz',
+    /** Story 2.6: words of the shipping note at a price (shippingNote adds the amount). */
+    shipping: SHIPPING_NOTE.de,
     delivery: 'Lieferung innert 7 Tagen ab Zahlungseingang',
     swissOnly: 'Lieferung nur Schweiz',
     soldOut: 'Ausverkauft',
@@ -88,7 +91,7 @@ export const shopUi = {
     productLabel: '3D-printed part',
     viewProduct: 'View part →',
     backToShop: '← Back to the shop',
-    shipping: 'incl. shipping within Switzerland',
+    shipping: SHIPPING_NOTE.en,
     delivery: 'Delivery within 7 days of payment',
     swissOnly: 'Delivery within Switzerland only',
     soldOut: 'Sold out',

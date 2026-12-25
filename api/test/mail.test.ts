@@ -1,7 +1,7 @@
 // Mail templates content/mail/*.json (E04-REQ-22/23/55, mockup mails.html) and the SES request
 // (From and Reply-To info@digitaluniverse.ch, QR inline as cid:twint-qr).
 import { describe, expect, it } from 'vitest';
-import { escapeHtml, orderedMail, renderTemplate, statusMail, STATUS_TEMPLATES, trackingUrl, validateTemplates } from '../src/mail-render.ts';
+import { escapeHtml, operatorMail, orderedMail, renderTemplate, statusMail, STATUS_TEMPLATES, trackingUrl, validateTemplates } from '../src/mail-render.ts';
 import type { OrderRecord } from '../src/orders.ts';
 import { sendEmailInput, sesMailer } from '../src/ses-mailer.ts';
 import { realTemplates } from './helpers.ts';
@@ -192,5 +192,62 @@ describe('SES request', () => {
     const mailer = sesMailer({ send: async (command: { input: unknown }) => (calls.push(command.input), { MessageId: 'm-1' }) } as never, { from });
     expect(await mailer.send({ to: 'a@b.ch', subject: 'S', text: 'T', html: 'H' })).toEqual({ messageId: 'm-1' });
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe('Story 2.6: shipping in every buyer mail with positions (E04-REQ-100, -97, -98)', () => {
+  const site = 'https://www.digitaluniverse.ch';
+  // 2 × A (3900) + 1 × B (2400), shipping 800: 10200 + 800 = 11000.
+  const withShipping = record({
+    items: [
+      { slug: 'a', name: { de: 'Teil A', en: 'Part A' }, unitPrice: 3900, quantity: 2, lineTotal: 7800 },
+      { slug: 'b', name: { de: 'Teil B', en: 'Part B' }, unitPrice: 2400, quantity: 1, lineTotal: 2400 },
+    ],
+    shipping: 800,
+    total: 11000,
+    timestamps: { ordered: '2027-01-01T13:32:00.000Z', paid: '2027-01-02T09:00:00.000Z', production: '2027-01-03T09:00:00.000Z', shipped: '2027-01-04T09:00:00.000Z' },
+  });
+  const old = record({ items: [{ slug: 'a', name: { de: 'Teil A', en: 'Part A' }, unitPrice: 3900, quantity: 1, lineTotal: 3900 }], total: 3900 });
+  const words = {
+    de: { subtotal: 'Zwischensumme', shipping: 'Versand in der Schweiz', included: 'inbegriffen' },
+    en: { subtotal: 'Subtotal', shipping: 'Shipping within Switzerland', included: 'included' },
+  };
+  const mails = (order: typeof withShipping, lang: 'de' | 'en') => [
+    ['ordered', orderedMail({ ...order, lang }, realTemplates(), site)],
+    ...STATUS_TEMPLATES.map((t) => [t, statusMail({ ...order, lang }, t, realTemplates(), site)] as const),
+  ] as const;
+
+  it.each(['de', 'en'] as const)('ordered, paid, production, shipped, cancelled in %s: subtotal 102.00, shipping 8.00, total 110.00', (lang) => {
+    const w = words[lang];
+    for (const [name, mail] of mails(withShipping, lang)) {
+      expect(mail.text, name).toContain(`${w.subtotal}: CHF 102.00`);
+      expect(mail.text, name).toContain(`${w.shipping}: CHF 8.00`);
+      expect(mail.text, name).toContain('Total: CHF 110.00');
+      expect(mail.text, name).not.toContain(w.included);
+      expect(mail.html, name).toContain(`${w.subtotal}</td>`);
+      expect(mail.html, name).toMatch(new RegExp(`${w.shipping}</td><td[^>]*>CHF 8.00</td>`));
+      expect(mail.html, name).toContain('CHF 110.00');
+    }
+  });
+
+  it('Betrag in der Mail «bestellt»: the amount to pay is 110.00', () => {
+    const mail = orderedMail(withShipping, realTemplates(), site);
+    expect(mail.text).toContain('110.00');
+    expect(mail.html).toContain('CHF 110.00');
+  });
+
+  it('Betreiber-Mail: total CHF 110.00', () => {
+    const mail = operatorMail(withShipping, realTemplates(), site);
+    expect(mail.subject).toContain('CHF 110.00');
+    expect(mail.text).toContain('CHF 110.00');
+  });
+
+  it.each(['de', 'en'] as const)('an order without shipping (before 2.6) in %s: shipping «inbegriffen», no subtotal, total 39.00', (lang) => {
+    const w = words[lang];
+    for (const [name, mail] of mails(old, lang)) {
+      expect(mail.text, name).toContain(`${w.shipping}: ${w.included}`);
+      expect(mail.text, name).not.toContain(w.subtotal);
+      expect(mail.text, name).toContain('Total: CHF 39.00');
+    }
   });
 });

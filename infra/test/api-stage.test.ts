@@ -204,7 +204,8 @@ describe('Story 2.4: shop bucket, products-admin and seed (AD-34, AD-39, AD-40)'
       for (const name of ['products-admin', 'products-seed', 'products-seed-provider']) {
         template.hasResourceProperties('AWS::Logs::LogGroup', { LogGroupName: `/aws/lambda/du-${stage}-${name}`, RetentionInDays: 30 });
       }
-      template.hasResourceProperties('Custom::ProductsSeed', { seedVersion: 1, ServiceToken: Match.anyValue() });
+      // Story 2.6, E04-REQ-106: the property migrations triggers the one Update that sets shipping 500.
+      template.hasResourceProperties('Custom::ProductsSeed', { seedVersion: 1, migrations: ['shipping-default-500'], ServiceToken: Match.anyValue() });
     }
   });
 
@@ -254,7 +255,7 @@ describe('Story 2.4: shop bucket, products-admin and seed (AD-34, AD-39, AD-40)'
     expect(actionsOf(statements).filter((a) => a.startsWith('s3:'))).toEqual(['s3:DeleteObject', 's3:GetObject', 's3:ListBucket', 's3:PutObject']);
   });
 
-  it('AD-39: the seed writes products, log, revision and marker, lists products, puts shop objects; nothing else', () => {
+  it('AD-39, Story 2.6: the seed writes products, log, revision and marker, lists products, puts shop objects; nothing else (the shipping migration needs no new action)', () => {
     const statements = roleStatements(api, 'du-test-products-seed');
     const actions = actionsOf(statements);
     expect(actions).toEqual(['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:Query', 's3:PutObject'].sort());
@@ -280,6 +281,8 @@ describe('Story 2.4: shop bucket, products-admin and seed (AD-34, AD-39, AD-40)'
         ['windsurf-nose-guard', 'hidden'],
       ]);
       expect(seed.images.length).toBeGreaterThanOrEqual(4);
+      // Story 2.6: seeded records carry the default shipping, so the migration never touches them.
+      expect(seed.products.map((p) => p.shipping)).toEqual([500, 500, 500, 500]);
       expect(Buffer.from(seed.images[0].base64, 'base64').subarray(1, 4).toString()).toBe('PNG');
     }
   });

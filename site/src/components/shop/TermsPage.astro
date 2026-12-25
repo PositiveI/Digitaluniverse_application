@@ -1,6 +1,8 @@
 ---
-// Terms /de/agb/, /en/terms/ (E04-REQ-42, -44): order, prices including shipping, payment with Twint within
-// 14 days, delivery within Switzerland only within 7 days, returns and warranty. The checkout and the mails
+// Terms /de/agb/, /en/terms/ (E04-REQ-42, -44): order, prices, payment with Twint within 14 days, delivery
+// within Switzerland only within 7 days, returns and warranty. Story 2.6 (E04-REQ-102, -109): prices are without
+// shipping; per order the highest shipping amount of the ordered parts is added once, no other costs; shipping
+// is refunded only for a defective or wrong part. The operator checks and releases these sentences. The checkout and the mails
 // link here in the page language. The text is a draft: the one PLATZHALTER paragraph is the operator's
 // release mark and blocks the deploy to www (release gate) until the operator has checked the text.
 import Base from '../../layouts/Base.astro';
@@ -47,8 +49,8 @@ const terms: Record<Lang, Terms> = {
       {
         title: 'Preise',
         paragraphs: [
-          'Alle Preise sind in Schweizer Franken (CHF) und enthalten den Versand innerhalb der Schweiz. Weitere Kosten kommen nicht dazu.',
-          'Massgebend ist das Total, das dir die Bestätigung und die Mail zur Bestellung nennen.',
+          'Alle Preise sind in Schweizer Franken (CHF) und gelten ohne Versand. Zu den Preisen kommt pro Bestellung ein Versandbetrag für die Lieferung innerhalb der Schweiz dazu: Jedes Teil nennt seinen Versandbetrag beim Preis, und pro Bestellung gilt einmal der höchste Versandbetrag der bestellten Teile, unabhängig von der Stückzahl.',
+          'Massgebend ist das Total einschliesslich Versand, das dir die Bestätigung und die Mail zur Bestellung nennen.',
         ],
       },
       {
@@ -70,7 +72,8 @@ const terms: Record<Lang, Terms> = {
         title: 'Rückgabe',
         paragraphs: [
           'Passt ein Teil nicht oder gefällt es dir nicht, kannst du es innert 14 Tagen nach Erhalt zurückgeben. Schreib mir zuerst eine Mail an info@digitaluniverse.ch mit deiner Bestellnummer; ich nenne dir die Rücksendeadresse.',
-          'Das Teil muss unbenutzt und unbeschädigt sein. Die Kosten der Rücksendung trägst du. Sobald das Teil bei mir ist, erstatte ich dir den bezahlten Betrag innert 14 Tagen über Twint.',
+          'Das Teil muss unbenutzt und unbeschädigt sein. Die Kosten der Rücksendung trägst du. Sobald das Teil bei mir ist, erstatte ich dir den Preis des Teils innert 14 Tagen über Twint.',
+          'Den Versand erstatte ich nur, wenn das Teil defekt ist oder ich dir ein falsches Teil geschickt habe.',
         ],
       },
       {
@@ -110,8 +113,8 @@ const terms: Record<Lang, Terms> = {
       {
         title: 'Prices',
         paragraphs: [
-          'All prices are in Swiss francs (CHF) and include shipping within Switzerland. There are no further costs.',
-          'The total shown on the confirmation and in the order e-mail applies.',
+          'All prices are in Swiss francs (CHF) and do not include shipping. A shipping amount for delivery within Switzerland is added to the prices per order: every part states its shipping amount next to its price, and each order pays the highest shipping amount of the ordered parts once, whatever the quantity.',
+          'The total including shipping shown on the confirmation and in the order e-mail applies.',
         ],
       },
       {
@@ -133,7 +136,8 @@ const terms: Record<Lang, Terms> = {
         title: 'Returns',
         paragraphs: [
           'If a part does not fit or you do not like it, you can return it within 14 days of receipt. Please first send an e-mail to info@digitaluniverse.ch with your order number; I will give you the return address.',
-          'The part must be unused and undamaged. You pay for the return shipping. Once the part is back with me, I refund the amount paid within 14 days via Twint.',
+          'The part must be unused and undamaged. You pay for the return shipping. Once the part is back with me, I refund the price of the part within 14 days via Twint.',
+          'I refund the shipping only if the part is defective or I sent you the wrong part.',
         ],
       },
       {
