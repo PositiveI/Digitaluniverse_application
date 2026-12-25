@@ -185,7 +185,8 @@ describe('built microsite: shop section', () => {
       });
 
       it(`E02-REQ-14/15/17: ${path} teasers link with ?src=windsports to built product pages, name and short text from the product file`, () => {
-        const body = band(read(path))!;
+        // The hidden <template> for live teasers (Story 2.5) is not a teaser.
+        const body = band(withoutTemplate(read(path)))!;
         const teasers = [...body.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)];
         expect(teasers).toHaveLength(expected.length);
         teasers.forEach(([, attrs, inner], i) => {
