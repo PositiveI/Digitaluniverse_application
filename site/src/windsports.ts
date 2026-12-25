@@ -1,7 +1,7 @@
 // Microsite Windsports (E02): path, Connect IQ Store link, page texts and the app features
 // in both languages. One source for the page and the tests. The page texts live here and not
-// in i18n.ts so that the shared file stays untouched and later stories (usage figures,
-// shop teasers) extend the page in one place.
+// in i18n.ts so that the shared file stays untouched and later stories extend the page in one
+// place: usage figures (Story 3.2, texts stats*; logic in windsports-stats.ts), shop teasers (3.3).
 // Feature texts are drafted from the app code (GarminIqWindsurf) and checked by the operator.
 import type { ImageMetadata } from 'astro';
 import type { Lang } from './i18n';
@@ -37,6 +37,16 @@ export const windsportsText = {
     intro:
       'Windsports zeichnet deine Session auf der Garmin-Uhr auf: Tempo, Bestwerte, Halsen und Distanz. Danach findest du alles in Garmin Connect.',
     storeButton: 'Zum Connect IQ Store',
+    // Usage-figures band under the stage (Story 3.2, EXPERIENCE.md «Kennzahl-Band»).
+    statsHeading: 'Windsports in Zahlen',
+    statsWatches: 'Uhren nutzen Windsports',
+    statsSessions: 'Sessions aufgezeichnet',
+    statsCountries: 'Länder mit mindestens 10 Uhren',
+    statsCountriesList: 'Länder',
+    statsApprox: 'ungefähr',
+    statsMore: '+{n} weitere',
+    statsAsOf: 'Stand: ',
+    statsAsOfTail: ' · täglich aktualisiert · ohne Personendaten',
     featuresLabel: 'Funktionen',
     featuresHeading: 'Was Windsports kann',
     moreHeading: 'Ausserdem',
@@ -59,6 +69,15 @@ export const windsportsText = {
     intro:
       'Windsports records your session on your Garmin watch: speed, best runs, jibes and distance. Afterwards you find everything in Garmin Connect.',
     storeButton: 'Open in the Connect IQ Store',
+    statsHeading: 'Windsports in numbers',
+    statsWatches: 'watches use Windsports',
+    statsSessions: 'sessions recorded',
+    statsCountries: 'countries with at least 10 watches',
+    statsCountriesList: 'Countries',
+    statsApprox: 'about',
+    statsMore: '+{n} more',
+    statsAsOf: 'As of ',
+    statsAsOfTail: ' · updated daily · no personal data',
     featuresLabel: 'Features',
     featuresHeading: 'What Windsports does',
     moreHeading: 'Also',

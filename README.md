@@ -7,6 +7,7 @@ Website of Digital Universe: static pages in German and English (Astro) on AWS
 |---|---|
 | `site/` | Astro site, pages under `/de/` and `/en/`, shared layout with language switch and footer, design «Orbit» |
 | `infra/` | CDK app: stacks `du-shared`, `du-<stage>-cert`, `du-<stage>-web`; CloudFront Function `functions/lang-redirect.js` |
+| `stats/` | Usage-figures job of the microsite Windsports (Lambda, bundled by `infra`): reads the app's raw data read-only, writes `/data/windsports-stats.json` |
 | `infra/bootstrap/` | CDK bootstrap template (qualifier `du`, deploy role limited to `du-*` stacks) |
 | `.github/workflows/` | `deploy-test.yml`: every push to `main` goes to `test.digitaluniverse.ch`; `deploy-prod.yml`: every tag `v*` goes to `www.digitaluniverse.ch` |
 | `hoststar/` | `.htaccess` for the Hoststar webspace: 301 from `digitaluniverse.ch` to `https://www.digitaluniverse.ch` |
@@ -18,7 +19,7 @@ Node 26 (`.nvmrc`), npm workspaces.
 ```sh
 npm ci
 npm run dev -w site      # local dev server
-npm run typecheck        # tsc in site and infra
+npm run typecheck        # tsc in site, infra and stats
 npm test                 # builds the site, then runs all Vitest suites
 npm run ci               # typecheck + test, what CI runs before deploying
 ```
@@ -64,6 +65,19 @@ npx cdk bootstrap aws://386691060292/eu-central-1 aws://386691060292/us-east-1 \
 2. `npx cdk deploy du-test-web --profile du`, then set the CNAME `test` at Hoststar to the
    output `DistributionDomainName`.
 3. Push to GitHub; from then on every push to `main` deploys `du-test-*` via OIDC (role `du-github-deploy`).
+
+### Usage-figures job Windsports
+
+Each `du-<stage>-web` contains the Lambda `du-<stage>-windsports-stats`: daily at 03:15 Europe/Zurich it
+reads the app's raw data (read only) and writes `/data/windsports-stats.json` to the stage's `DataBucket`.
+A failed run leaves the last file and mails the operator via the SNS topic `du-<stage>-alarms`.
+
+After the first deploy of a stage:
+
+1. Confirm the SNS e-mail subscription of `du-<stage>-alarms` (mail to `info@digitaluniverse.ch`).
+2. Invoke the job once by hand, so the file exists before the first scheduled run:
+   `aws lambda invoke --function-name du-test-windsports-stats --profile du out.json`.
+   For prod (`du-prod-windsports-stats`) only after `du-prod-web` is deployed.
 
 `du-shared` is never deployed by a workflow. After a change to it (e.g. the trust of the deploy role,
 which admits `refs/heads/main` and `refs/tags/v*`), deploy it locally:

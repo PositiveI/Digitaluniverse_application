@@ -297,6 +297,32 @@ describe('build output', () => {
       '<h2>Contact by e-mail</h2>', 'Hoststar', 'Hoststar as processor', '2 years',
     ],
   };
+  // E02-REQ-30 (D-2): section on the usage statistics of the Windsports app, after the access logs.
+  const usageStatistics = {
+    '/de/datenschutz/': {
+      heading: '<h2 id="nutzungsstatistik-windsports">Nutzungsstatistik der App Windsports</h2>',
+      after: '<h2>Zugriffsprotokolle</h2>',
+      terms: ['Session-ID', 'Uhrenmodell', 'Name und Version der App', 'Aktivität', 'Geräte-ID der Uhr', 'Startzeit', 'Standort', 'Zweck', 'Arbeitsspeicher', 'nur Summen', 'mindestens 10 Uhren', 'Frankfurt', 'Rechte nach revDSG'],
+    },
+    '/en/privacy/': {
+      heading: '<h2 id="windsports-usage-statistics">Usage statistics of the Windsports app</h2>',
+      after: '<h2>Access logs</h2>',
+      terms: ['session ID', 'watch model', 'name and version of the app', 'activity', 'device ID of the watch', 'start time', 'location', 'purpose', 'working memory', 'Only totals', 'at least 10 watches', 'Frankfurt', 'Your rights under the FADP'],
+    },
+  } as const;
+  for (const [path, { heading, after, terms }] of Object.entries(usageStatistics)) {
+    it(`E02-REQ-30: ${path} has the section on the usage statistics of the Windsports app after the access logs`, () => {
+      const html = readFileSync(join(dist, ...path.split('/').filter(Boolean), 'index.html'), 'utf8');
+      const start = html.indexOf(heading);
+      expect(start).toBeGreaterThan(html.indexOf(after));
+      expect(html.indexOf(after)).toBeGreaterThan(-1);
+      const section = html.slice(start, html.indexOf('<h2', start + heading.length)).replace(/\s+/g, ' ');
+      for (const term of terms) expect(section, term).toContain(term);
+      expect(section.match(/<li\b/g)).toHaveLength(7);
+      expect(section).toContain(`href="mailto:${operator.email}"`);
+    });
+  }
+
   for (const [path, terms] of Object.entries(required)) {
     it(`E01-REQ-08: ${path} has its required content`, () => {
       const html = readFileSync(join(dist, ...path.split('/').filter(Boolean), 'index.html'), 'utf8');

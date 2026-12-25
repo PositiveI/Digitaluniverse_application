@@ -2,6 +2,8 @@
 // Privacy policy under the Swiss FADP / revDSG (E01-REQ-08, INV-4). Operator data from src/imprint.ts.
 // Facts from operations: AWS Frankfurt, CloudFront with access logs (395 days),
 // the only cookie "lang" (AD-3, AD-12), no tracking, self-hosted fonts.
+// Usage statistics of the Windsports app (E02-REQ-30, D-2): fields sent by the app, counting in memory,
+// only totals and countries with at least 10 watches published (AD-26, AD-27).
 import Base from '../../layouts/Base.astro';
 import OperatorAddress from '../../components/OperatorAddress.astro';
 import { operator } from '../../imprint';
@@ -21,7 +23,8 @@ import { operator } from '../../imprint';
     </p>
     <p>
       It is governed by the Swiss Federal Act on Data Protection (FADP, in German revDSG). The policy applies to
-      the website digitaluniverse.ch and all its pages.
+      the website digitaluniverse.ch and all its pages, and to the usage statistics of the Windsports app
+      (section below).
     </p>
 
     <h2>Controller</h2>
@@ -53,6 +56,37 @@ import { operator } from '../../imprint';
       Cookies are not logged. The logs serve secure operation, troubleshooting and an evaluation of visits that is
       not related to individual persons, for example how many visitors go from here to the Windsports app. They are
       kept in non-public storage at AWS in Frankfurt and deleted automatically after 13 months.
+    </p>
+
+    <h2 id="windsports-usage-statistics">Usage statistics of the Windsports app</h2>
+    <p>
+      At the end of every recorded session, the Garmin app Windsports sends a record to a server at AWS in
+      Frankfurt am Main, Germany (region eu-central-1):
+    </p>
+    <ul>
+      <li>a random identifier of the session (session ID);</li>
+      <li>the watch model;</li>
+      <li>name and version of the app;</li>
+      <li>the chosen activity, for example windsurfing or wingfoiling;</li>
+      <li>the device ID of the watch;</li>
+      <li>the start time of the session;</li>
+      <li>the location of a session as latitude and longitude, if the watch has a GPS signal.</li>
+    </ul>
+    <p>
+      The purpose is usage statistics that are not related to individual persons: how many watches use Windsports,
+      how many sessions have been recorded and in which countries the app is used. Once a day an automated run
+      counts these figures from the stored records. It uses the device ID and the location only in the working
+      memory of this run; it writes them to no file and no log.
+    </p>
+    <p>
+      Only totals are published: the number of watches, the number of sessions and the countries in which at least
+      10 watches are counted. They appear on the Windsports page of this website. Countries with fewer watches,
+      individual records, device IDs and locations are not published.
+    </p>
+    <p>
+      The records are kept in non-public storage at AWS in Frankfurt. For access, deletion or other rights, an
+      e-mail to <a href={`mailto:${operator.email}`}>{operator.email}</a> is enough, see "Your rights under the
+      FADP (revDSG)".
     </p>
 
     <h2>Cookie "lang"</h2>

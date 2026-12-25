@@ -1,12 +1,14 @@
 ---
 // Microsite Windsports for both languages (E02-REQ-01): stage with pill, title with the one
 // gradient highlight of the page, intro and the one primary button into the Connect IQ Store
-// (E02-REQ-21); the features from windsports.ts, views with screenshot as cards and the rest
-// under «Ausserdem» (E02-REQ-22, E02-REQ-23); a closing section with two cards: the second way
-// into the store (E02-REQ-24) and the way back to the home page in the same language
-// (E02-REQ-04). No figures and no shop teaser yet (E02-REQ-06).
+// (E02-REQ-21); directly under the stage the usage-figures band, hidden until valid figures are
+// loaded in the browser (WindsportsStats, E02-REQ-10, E02-REQ-11); the features from
+// windsports.ts, views with screenshot as cards and the rest under «Ausserdem» (E02-REQ-22,
+// E02-REQ-23); a closing section with two cards: the second way into the store (E02-REQ-24) and
+// the way back to the home page in the same language (E02-REQ-04). No shop teaser yet (E02-REQ-06).
 import Base from '../layouts/Base.astro';
 import WindsportsFeatures from './WindsportsFeatures.astro';
+import WindsportsStats from './WindsportsStats.astro';
 import { pagePath, type Lang } from '../i18n';
 import { features, storeUrl, windsportsText } from '../windsports';
 
@@ -27,6 +29,8 @@ const t = windsportsText[lang];
     <p class="intro">{t.intro}</p>
     <a class="button-primary" href={storeUrl} data-store-link>{t.storeButton}</a>
   </section>
+
+  <WindsportsStats lang={lang} />
 
   <section class="features wrap" aria-labelledby="features-heading">
     <span class="label">{t.featuresLabel}</span>

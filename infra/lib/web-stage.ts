@@ -5,6 +5,7 @@ import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import { fileURLToPath } from 'node:url';
+import { WindsportsStatsJob, type WindsportsRawSource } from './windsports-stats.ts';
 
 export const LANG_REDIRECT_FUNCTION_FILE = fileURLToPath(new URL('../functions/lang-redirect.js', import.meta.url));
 
@@ -27,6 +28,10 @@ export interface WebStageProps {
   readonly tags: Record<string, string>;
   /** Directory with the built site (site/dist). */
   readonly siteDir: string;
+  /** Raw data of the Windsports app, read by the usage-figures job only (AD-24). */
+  readonly windsportsRaw: WindsportsRawSource;
+  /** Address of the alarm e-mails of the usage-figures job (AD-30). */
+  readonly alarmEmail: string;
 }
 
 /**
@@ -38,9 +43,11 @@ export class WebStage {
   readonly webStack: Stack;
   readonly distribution: cloudfront.Distribution;
   readonly logBucket: s3.Bucket;
+  readonly dataBucket: s3.Bucket;
+  readonly statsJob: WindsportsStatsJob;
 
   constructor(app: App, props: WebStageProps) {
-    const { stage, domainName, certificateDomainName, env, tags, siteDir } = props;
+    const { stage, domainName, certificateDomainName, env, tags, siteDir, windsportsRaw, alarmEmail } = props;
 
     const certStackName = `du-${stage}-cert`;
     this.certStack = new Stack(app, certStackName, {
@@ -73,6 +80,18 @@ export class WebStage {
       enforceSSL: true,
       objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
       removalPolicy: RemovalPolicy.RETAIN,
+    });
+
+    // AD-25: usage figures in a bucket of their own, so the site deploy (prune) never deletes them
+    // and the job gets no right on the pages. Versions keep earlier files 30 days for a rollback.
+    this.dataBucket = new s3.Bucket(this.webStack, 'DataBucket', {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
+      versioned: true,
+      removalPolicy: RemovalPolicy.RETAIN,
+      lifecycleRules: [{ id: 'expire-noncurrent-versions', noncurrentVersionExpiration: Duration.days(30) }],
     });
 
     // Standard CloudFront logging writes with ACLs, so the log bucket needs ObjectWriter/
@@ -113,6 +132,14 @@ export class WebStage {
         cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
         functionAssociations: [{ function: langRedirect, eventType: cloudfront.FunctionEventType.VIEWER_REQUEST }],
       },
+      // AD-25, E02-REQ-29: /data/* from the DataBucket, without the language function.
+      additionalBehaviors: {
+        '/data/*': {
+          origin: origins.S3BucketOrigin.withOriginAccessControl(this.dataBucket),
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
+        },
+      },
       // Private bucket with OAC answers 403 for missing keys; both become the 404 page.
       errorResponses: [notFound(403), notFound(404)],
       enableLogging: true,
@@ -129,11 +156,20 @@ export class WebStage {
       memoryLimit: 512,
     });
 
+    // E02 Story 3.2: daily usage figures of Windsports into the DataBucket (AD-24 to AD-30).
+    this.statsJob = new WindsportsStatsJob(this.webStack, 'WindsportsStats', {
+      stage,
+      dataBucket: this.dataBucket,
+      raw: windsportsRaw,
+      alarmEmail,
+    });
+
     new CfnOutput(this.webStack, 'DistributionDomainName', {
       value: this.distribution.distributionDomainName,
       description: `CNAME target for ${domainName} (set at Hoststar)`,
     });
     new CfnOutput(this.webStack, 'AccessLogBucketName', { value: this.logBucket.bucketName });
     new CfnOutput(this.webStack, 'SiteBucketName', { value: siteBucket.bucketName });
+    new CfnOutput(this.webStack, 'DataBucketName', { value: this.dataBucket.bucketName });
   }
 }

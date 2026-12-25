@@ -128,7 +128,8 @@ describe('du-test-web', () => {
       },
       OwnershipControls: { Rules: [{ ObjectOwnership: 'BucketOwnerEnforced' }] },
     });
-    web.resourceCountIs('AWS::CloudFront::OriginAccessControl', 1);
+    // One OAC for the SiteBucket, one for the DataBucket (/data/*, AD-25).
+    web.resourceCountIs('AWS::CloudFront::OriginAccessControl', 2);
   });
 
   it('E01-REQ-15: access logs go to a log bucket that keeps them 395 days', () => {

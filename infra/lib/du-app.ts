@@ -9,6 +9,14 @@ export const REGION = 'eu-central-1';
 export const BOOTSTRAP_QUALIFIER = 'du';
 /** Tags of every stack (also set as CloudFormation stack tags) and resource. */
 export const PROJECT_TAGS = { project: 'digitaluniverse' };
+/** Operator mailbox for the cost budget and the alarms (E01-REQ-16, AD-30). */
+export const OPERATOR_EMAIL = 'info@digitaluniverse.ch';
+/**
+ * Raw data of the Windsports app (arch-epic E02, Spike S3): one CSV in the app's bucket in this
+ * account, not managed here. The usage-figures job may only GetObject this object (AD-24).
+ * The bucket name lives only here; do not repeat it in tickets, plans or logs.
+ */
+export const WINDSPORTS_RAW = { bucketName: 'windsports', key: 'daten.csv' } as const;
 
 export interface DuAppOptions {
   /** Directory with the built site. */
@@ -47,7 +55,7 @@ export function buildDuApp(app: App, options: DuAppOptions) {
     githubRefs: ['refs/heads/main', 'refs/tags/v*'],
     bootstrapQualifier: BOOTSTRAP_QUALIFIER,
     budgetUsd: 5,
-    budgetEmail: 'info@digitaluniverse.ch',
+    budgetEmail: OPERATOR_EMAIL,
   });
 
   const test = new WebStage(app, {
@@ -57,6 +65,9 @@ export function buildDuApp(app: App, options: DuAppOptions) {
     env,
     tags: PROJECT_TAGS,
     siteDir: options.siteDir,
+    // D-5: the usage-figures job runs on test too, with the same source.
+    windsportsRaw: WINDSPORTS_RAW,
+    alarmEmail: OPERATOR_EMAIL,
   });
 
   if (options.prodRelease) assertNoShopPages(options.siteDir);
@@ -71,6 +82,8 @@ export function buildDuApp(app: App, options: DuAppOptions) {
     env,
     tags: PROJECT_TAGS,
     siteDir: options.siteDir,
+    windsportsRaw: WINDSPORTS_RAW,
+    alarmEmail: OPERATOR_EMAIL,
   });
 
   return { shared, test, prod };

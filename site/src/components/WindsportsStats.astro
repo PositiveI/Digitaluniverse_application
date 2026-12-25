@@ -1,0 +1,180 @@
+---
+// Usage-figures band of the microsite Windsports (E02-REQ-10, -11, -20, -25, -26; EXPERIENCE.md
+// «Kennzahl-Band»). Rendered hidden (K0, and K5 without JavaScript); the script loads
+// /data/windsports-stats.json once, checks it (windsports-stats.ts) and only with valid data not
+// older than 30 days fills in the figures with textContent and shows the band (K1, K1b, K2).
+// Otherwise the whole section stays hidden, heading included (K3, K4). No link, no animation,
+// no aria-live: the band appears once and does not change.
+import type { Lang } from '../i18n';
+import { windsportsText } from '../windsports';
+import type { StatsText } from '../windsports-stats';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const t = windsportsText[lang];
+const scriptText: StatsText = { statsApprox: t.statsApprox, statsMore: t.statsMore };
+---
+
+<section class="stats wrap" hidden data-stats data-lang={lang} data-stats-text={JSON.stringify(scriptText)} aria-labelledby="stats-heading">
+  <h2 id="stats-heading" class="label">{t.statsHeading}</h2>
+  <dl class="tiles" data-stats-tiles>
+    <div class="tile">
+      <dt>{t.statsWatches}</dt>
+      <dd class="figure"><span class="approx">{t.statsApprox}</span> <span class="num" data-stats-watches></span></dd>
+    </div>
+    <div class="tile">
+      <dt>{t.statsSessions}</dt>
+      <dd class="figure"><span class="approx">{t.statsApprox}</span> <span class="num" data-stats-sessions></span></dd>
+    </div>
+    <div class="tile tile-countries" data-stats-countries>
+      <dt>{t.statsCountries}</dt>
+      <dd class="figure"><span class="approx">{t.statsApprox}</span> <span class="num" data-stats-country-count></span></dd>
+      <dd class="pills"><ul class="chips" aria-label={t.statsCountriesList} data-stats-country-list></ul></dd>
+    </div>
+  </dl>
+  <p class="stand">
+    <span class="dot" aria-hidden="true">●</span>{' '}{t.statsAsOf}<time data-stats-date></time>{t.statsAsOfTail}
+  </p>
+</section>
+
+<script>
+  import { bandModel, loadStats, type StatsText } from '../windsports-stats';
+
+  async function show(section: HTMLElement) {
+    const lang = section.dataset.lang === 'de' ? 'de' : 'en';
+    let text: StatsText;
+    try {
+      text = JSON.parse(section.dataset.statsText ?? '');
+    } catch {
+      return;
+    }
+    const stats = await loadStats((input, init) => fetch(input, init), new Date());
+    if (!stats) return;
+    const model = bandModel(stats, lang, text);
+    const set = (selector: string, value: string) => {
+      const el = section.querySelector(selector);
+      if (el) el.textContent = value;
+    };
+    set('[data-stats-watches]', model.watches);
+    set('[data-stats-sessions]', model.sessions);
+    if (model.countryCount === null) {
+      // K2: no country reaches the minimum, two tiles.
+      section.querySelector('[data-stats-countries]')?.remove();
+      section.querySelector('[data-stats-tiles]')?.classList.add('no-countries');
+    } else {
+      set('[data-stats-country-count]', model.countryCount);
+      const pills = [...model.countries, ...(model.moreCountries ? [model.moreCountries] : [])].map((name) => {
+        const li = document.createElement('li');
+        li.textContent = name;
+        return li;
+      });
+      section.querySelector('[data-stats-country-list]')?.replaceChildren(...pills);
+    }
+    const time = section.querySelector<HTMLTimeElement>('time[data-stats-date]');
+    if (time) {
+      time.dateTime = model.datetime;
+      time.textContent = model.date;
+    }
+    section.hidden = false;
+  }
+
+  const section = document.querySelector<HTMLElement>('[data-stats]');
+  if (section) void show(section);
+</script>
+
+<style>
+  .stats {
+    padding-bottom: var(--section-gap);
+  }
+  h2 {
+    margin: 0 0 var(--space-3);
+  }
+  /* Desktop: watches, sessions, countries in 1fr 1fr 2fr; without countries two columns. */
+  .tiles {
+    display: grid;
+    grid-template-columns: 1fr 1fr 2fr;
+    gap: 18px;
+    margin: 0;
+  }
+  .tiles.no-countries {
+    grid-template-columns: 1fr 1fr;
+  }
+  /* stat-tile (DESIGN.md): surface-raised, line, rounded.lg, 20/24px; no link, no hover. */
+  .tile {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 20px var(--space-6);
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--rounded-lg);
+  }
+  .tile dd {
+    margin: 0;
+  }
+  /* The figure reads after its label for screen readers (dt, dd) but stands on top. */
+  .figure {
+    order: 1;
+  }
+  .tile dt {
+    order: 2;
+    font-size: var(--text-small);
+    color: var(--ink-muted);
+  }
+  .pills {
+    order: 3;
+  }
+  .approx {
+    display: block;
+    margin-bottom: 2px;
+    font: 500 var(--text-label) / 1.4 var(--font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+  }
+  /* stat-number (DESIGN.md): JetBrains Mono 500, 40px / 1.1, mobile 30px. */
+  .num {
+    font: 500 40px / 1.1 var(--font-mono);
+    letter-spacing: -0.01em;
+    color: var(--ink);
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: var(--space-1) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  /* country-pill: DESIGN pill; the items are created by the script. */
+  .chips :global(li) {
+    padding: 2px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--rounded-full);
+    font-size: var(--text-small);
+    color: var(--ink-muted);
+  }
+  /* stand-line: small, ink-muted, dot in accent. */
+  .stand {
+    margin: var(--space-3) 0 0;
+    font-size: var(--text-small);
+    color: var(--ink-muted);
+  }
+  .dot {
+    color: var(--accent);
+  }
+  @media (max-width: 899.98px) {
+    .tiles {
+      grid-template-columns: 1fr 1fr;
+    }
+    .tile-countries {
+      grid-column: 1 / -1;
+    }
+    .num {
+      font-size: 30px;
+    }
+  }
+</style>
