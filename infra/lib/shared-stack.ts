@@ -1,6 +1,7 @@
 import { CfnOutput, Duration, Stack, type StackProps } from 'aws-cdk-lib';
 import * as budgets from 'aws-cdk-lib/aws-budgets';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as ses from 'aws-cdk-lib/aws-ses';
 import type { Construct } from 'constructs';
 
 export interface SharedStackProps extends StackProps {
@@ -17,11 +18,14 @@ export interface SharedStackProps extends StackProps {
   readonly budgetUsd: number;
   /** Recipient of the budget alarm. */
   readonly budgetEmail: string;
+  /** Domain of the SES identity the shop sends from (AD-20). */
+  readonly mailDomain: string;
 }
 
-/** Account-wide resources of the project: GitHub OIDC login and the cost alarm. */
+/** Account-wide resources of the project: GitHub OIDC login, the cost alarm and the SES domain identity. */
 export class SharedStack extends Stack {
   readonly deployRole: iam.Role;
+  readonly mailIdentity: ses.EmailIdentity;
 
   constructor(scope: Construct, id: string, props: SharedStackProps) {
     super(scope, id, props);
@@ -87,6 +91,19 @@ export class SharedStack extends Stack {
           subscribers,
         },
       ],
+    });
+
+    // AD-20: SES domain identity with Easy DKIM (RSA 2048), no MAIL FROM domain. The operator adds only
+    // the three DKIM CNAMEs at Hoststar; apex, MX, SPF and DMARC stay unchanged. One per account and
+    // region, so it lives here; the API stacks reference it by name only (no stack dependency).
+    this.mailIdentity = new ses.EmailIdentity(this, 'MailIdentity', {
+      identity: ses.Identity.domain(props.mailDomain),
+      dkimSigning: true,
+      dkimIdentity: ses.DkimIdentity.easyDkim(ses.EasyDkimSigningKeyLength.RSA_2048_BIT),
+    });
+    this.mailIdentity.dkimRecords.forEach((record, i) => {
+      new CfnOutput(this, `DkimRecord${i + 1}Name`, { value: record.name, description: `DKIM CNAME ${i + 1}: host (set at Hoststar)` });
+      new CfnOutput(this, `DkimRecord${i + 1}Value`, { value: record.value, description: `DKIM CNAME ${i + 1}: target` });
     });
 
     new CfnOutput(this, 'DeployRoleArn', { value: this.deployRole.roleArn });

@@ -1,0 +1,24 @@
+---
+// Terms /de/agb/, /en/terms/ (E04-REQ-44): the checkout links here in the page language. The text is
+// Story 2.3; until then the page holds PLATZHALTER (release gate) and stays out of search engines.
+import Base from '../../layouts/Base.astro';
+import type { Lang } from '../../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const t = {
+  de: { title: 'AGB', lead: 'Allgemeine Geschäftsbedingungen des Shops von Digital Universe.', text: 'PLATZHALTER: Der Text der AGB (Bestellung, Zahlung mit Twint, Lieferung nur Schweiz, Rückgabe) folgt.' },
+  en: { title: 'Terms', lead: 'Terms and conditions of the Digital Universe shop.', text: 'PLATZHALTER: The text of the terms (order, payment with Twint, delivery within Switzerland only, returns) follows.' },
+}[lang];
+---
+
+<Base lang={lang} title={t.title} description={t.lead} noindex>
+  <article class="wrap prose" data-terms>
+    <h1>{t.title}</h1>
+    <p class="lead">{t.lead}</p>
+    <p>{t.text}</p>
+  </article>
+</Base>

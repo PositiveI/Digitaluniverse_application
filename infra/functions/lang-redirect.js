@@ -10,8 +10,22 @@
 // The slug pairs must match site/src/i18n.ts (checked by infra/test/lang-redirect.test.ts).
 
 var SLUGS = {
-  de: { imprint: 'impressum', privacy: 'datenschutz', 'enterprise-architecture': 'enterprise-architektur' },
-  en: { impressum: 'imprint', datenschutz: 'privacy', 'enterprise-architektur': 'enterprise-architecture' },
+  de: {
+    imprint: 'impressum',
+    privacy: 'datenschutz',
+    'enterprise-architecture': 'enterprise-architektur',
+    checkout: 'kasse',
+    confirmation: 'bestaetigung',
+    terms: 'agb',
+  },
+  en: {
+    impressum: 'imprint',
+    datenschutz: 'privacy',
+    'enterprise-architektur': 'enterprise-architecture',
+    kasse: 'checkout',
+    bestaetigung: 'confirmation',
+    agb: 'terms',
+  },
 };
 
 function redirect(statusCode, location) {
@@ -98,8 +112,11 @@ function handler(event) {
   var rest = segments.slice(1).filter(function (s) {
     return s !== '';
   });
-  if (rest.length > 0 && SLUGS[lang][rest[0]]) {
-    rest[0] = SLUGS[lang][rest[0]];
+  // Translate every segment, e.g. /shop/kasse/ -> /en/shop/checkout/ (INV-8).
+  for (var i = 0; i < rest.length; i++) {
+    if (Object.prototype.hasOwnProperty.call(SLUGS[lang], rest[i])) {
+      rest[i] = SLUGS[lang][rest[i]];
+    }
   }
   var location = '/' + lang + '/' + (rest.length ? rest.join('/') + '/' : '');
   return redirect(302, location + qs);

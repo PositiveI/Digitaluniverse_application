@@ -1,14 +1,24 @@
-// Shop catalogue (E04, Story 2.1). One source for pages and, later, the order API (AD-5):
+// Shop catalogue (E04, Story 2.1). One source for pages and the order API (AD-5, AD-15):
 // the product files content/products/<slug>.json and the shop settings content/shop.json.
+// The checks without images live in shared/src/products.ts (also used by the API); this module adds the images.
 // Missing facts are marked PLATZHALTER in the content; the release gate (check:release) finds them.
 // The shop is built on test only: with DU_STAGE=prod no shop page and no teaser is rendered.
 import type { ImageMetadata } from 'astro';
-import { languages, type Lang } from './i18n';
+import { checkoutSlugs, confirmationSlugs, languages, type Lang } from './i18n';
 import shopFile from '../../content/shop.json';
+import {
+  formatChf,
+  isOrderable,
+  isRecord,
+  langTexts,
+  MAX_IMAGES,
+  productFail,
+  productStatuses,
+  validateProductData,
+  type ProductStatus,
+} from '../../shared/src/products.ts';
 
-/** Code values in English (spine convention «Status-Werte»); the display is translated. */
-export const productStatuses = ['visible', 'sold-out', 'hidden'] as const;
-export type ProductStatus = (typeof productStatuses)[number];
+export { isOrderable, MAX_IMAGES, productStatuses, type ProductStatus };
 
 export interface ProductImage {
   readonly image: ImageMetadata;
@@ -101,9 +111,9 @@ export function shopPath(lang: Lang, slug?: string): string {
   return slug ? `/${lang}/shop/${slug}/` : `/${lang}/shop/`;
 }
 
-/** 3900 -> 'CHF 39.00'; null -> 'CHF PLATZHALTER' (price not delivered yet). */
+/** 3900 -> 'CHF 39.00', 123450 -> "CHF 1'234.50"; null -> 'CHF PLATZHALTER' (price not delivered yet). */
 export function formatPrice(price: number | null): string {
-  return price === null ? 'CHF PLATZHALTER' : `CHF ${(price / 100).toFixed(2)}`;
+  return price === null ? 'CHF PLATZHALTER' : formatChf(price);
 }
 
 /** True when an absence text is set for the language (not empty, not only blanks). */
@@ -113,91 +123,25 @@ export function hasAbsence(settings: ShopSettings, lang: Lang): boolean {
 
 // --- Loading and validation -------------------------------------------------------------------
 
-const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-/** Keys of a product file and of an image entry; any other key (typo, unsupported field) fails the build. */
-const PRODUCT_KEYS = ['slug', 'order', 'status', 'price', 'name', 'short', 'description', 'images'];
-const IMAGE_KEYS = ['file', 'alt'];
-/** At most this many images per product (one large, two small on the product page). */
-export const MAX_IMAGES = 3;
-
 function fail(file: string, message: string): never {
-  throw new Error(`content/products/${file}: ${message}`);
+  return productFail(file, message);
 }
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function onlyKeys(file: string, field: string, value: Record<string, unknown>, allowed: readonly string[]) {
-  const unknown = Object.keys(value).filter((key) => !allowed.includes(key));
-  if (unknown.length > 0) {
-    fail(file, `${field} has unknown key(s) ${unknown.map((k) => `"${k}"`).join(', ')}, allowed: ${allowed.join(', ')}`);
-  }
-}
-
-function texts(file: string, field: string, value: unknown): Record<Lang, string> {
-  if (!isRecord(value)) fail(file, `${field} must have "de" and "en"`);
-  for (const lang of languages) {
-    const text = value[lang];
-    if (typeof text !== 'string' || text.trim() === '') fail(file, `${field}.${lang} must not be empty`);
-  }
-  return { de: value.de as string, en: value.en as string };
-}
+const texts = langTexts;
 
 /**
- * Checks one product file and resolves its images. Throws a clear error, which fails the build
- * (file name ≠ slug, unknown key, unknown status, empty text, more than MAX_IMAGES images, image
- * missing in content/products/images/). Duplicate order values across files are caught by checkOrder.
- * fileName is the base name of the file, images maps file names to their image.
+ * Checks one product file (shared validateProductData: file name ≠ slug, reserved slug, unknown key,
+ * unknown status, empty text, more than MAX_IMAGES images) and resolves its images (image missing in
+ * content/products/images/). Throws a clear error, which fails the build. Duplicate order values across
+ * files are caught by checkOrder. fileName is the base name of the file, images maps file names to their image.
  */
 export function validateProduct(fileName: string, data: unknown, images: Record<string, ImageMetadata>): Product {
-  const file = `${fileName}.json`;
-  if (!isRecord(data)) fail(file, 'must be a JSON object');
-  onlyKeys(file, 'the file', data, PRODUCT_KEYS);
-  const { slug, order, status, price } = data;
-  if (typeof slug !== 'string' || !SLUG.test(slug)) fail(file, 'slug must be lower case letters, digits and dashes');
-  if (slug !== fileName) fail(file, `slug "${slug}" must equal the file name "${fileName}"`);
-  if (typeof order !== 'number' || !Number.isInteger(order)) fail(file, 'order must be an integer');
-  if (!productStatuses.includes(status as ProductStatus)) {
-    fail(file, `unknown status "${String(status)}", use ${productStatuses.join(' | ')}`);
-  }
-  if (price !== null && (typeof price !== 'number' || !Number.isInteger(price) || price <= 0)) {
-    fail(file, 'price must be a positive integer in Rappen, or null');
-  }
-  const name = texts(file, 'name', data.name);
-  const short = texts(file, 'short', data.short);
-
-  if (!isRecord(data.description)) fail(file, 'description must have "de" and "en"');
-  const description = {} as Record<Lang, string[]>;
-  for (const lang of languages) {
-    const paragraphs = data.description[lang];
-    if (!Array.isArray(paragraphs) || paragraphs.length === 0) fail(file, `description.${lang} must list paragraphs`);
-    for (const p of paragraphs) {
-      if (typeof p !== 'string' || p.trim() === '') fail(file, `description.${lang} has an empty paragraph`);
-    }
-    description[lang] = paragraphs as string[];
-  }
-
-  if (!Array.isArray(data.images) || data.images.length === 0) fail(file, 'images must list at least one image');
-  if (data.images.length > MAX_IMAGES) fail(file, `images must list at most ${MAX_IMAGES} images`);
-  const resolved = data.images.map((entry: unknown, i: number): ProductImage => {
-    if (!isRecord(entry) || typeof entry.file !== 'string') fail(file, `images[${i}].file is missing`);
-    onlyKeys(file, `images[${i}]`, entry, IMAGE_KEYS);
+  const product = validateProductData(fileName, data);
+  const resolved = product.images.map((entry): ProductImage => {
     const image = Object.hasOwn(images, entry.file) ? images[entry.file] : undefined;
-    if (!image) fail(file, `image "${entry.file}" is missing in content/products/images/`);
-    return { image, file: entry.file, alt: texts(file, `images[${i}].alt`, entry.alt) };
+    if (!image) fail(`${fileName}.json`, `image "${entry.file}" is missing in content/products/images/`);
+    return { image, file: entry.file, alt: entry.alt };
   });
-
-  return {
-    slug,
-    order,
-    status: status as ProductStatus,
-    price: price as number | null,
-    name,
-    short,
-    description,
-    images: resolved,
-  };
+  return { ...product, images: resolved };
 }
 
 /** Checks the shop settings (content/shop.json). */
@@ -266,10 +210,25 @@ export function catalogPaths() {
   return languages.map((lang) => ({ params: { lang } }));
 }
 
-/** getStaticPaths of /[lang]/shop/[slug]/: one page per listed product and language, none in prod. */
+/** getStaticPaths of /[lang]/shop/[slug]/ for the products: one page per listed product and language, none in prod. */
 export function productPaths(all: readonly Product[] = products) {
   if (!shopEnabled()) return [];
   return languages.flatMap((lang) =>
     listedProducts(all).map((product) => ({ params: { lang, slug: product.slug }, props: { product } })),
   );
+}
+
+export type ShopPageKind = 'checkout' | 'confirmation';
+
+/**
+ * getStaticPaths of /[lang]/shop/[slug]/: the product pages plus checkout (kasse/checkout) and
+ * confirmation (bestaetigung/confirmation) per language (D-10). None in prod (AD-23).
+ */
+export function shopSlugPaths(all: readonly Product[] = products) {
+  if (!shopEnabled()) return [];
+  const pages = languages.flatMap((lang) => [
+    { params: { lang, slug: checkoutSlugs[lang] }, props: { kind: 'checkout' as ShopPageKind } },
+    { params: { lang, slug: confirmationSlugs[lang] }, props: { kind: 'confirmation' as ShopPageKind } },
+  ]);
+  return [...productPaths(all), ...pages];
 }

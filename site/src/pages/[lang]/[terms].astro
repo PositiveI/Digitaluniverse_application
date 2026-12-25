@@ -1,0 +1,15 @@
+---
+// Terms /de/agb/ and /en/terms/ (E04-REQ-44, INV-8). Built with the shop only, never on prod (AD-23).
+import TermsPage from '../../components/shop/TermsPage.astro';
+import { languages, termsSlugs, type Lang } from '../../i18n';
+import { shopEnabled } from '../../shop';
+
+export function getStaticPaths() {
+  if (!shopEnabled()) return [];
+  return languages.map((lang) => ({ params: { lang, terms: termsSlugs[lang] } }));
+}
+
+const lang = Astro.params.lang as Lang;
+---
+
+<TermsPage lang={lang} />

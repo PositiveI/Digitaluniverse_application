@@ -1,0 +1,359 @@
+---
+// Confirmation /de/shop/bestaetigung/, /en/shop/confirmation/ (E04-REQ-20/45/53/54/60, INV-1/2, mockup
+// bestaetigung.html). The script shows the answer of POST /api/orders from sessionStorage: Twint QR
+// (white tile, download from the own domain), total from the answer, order number as message, payment
+// deadline. On a phone (coarse pointer, below 900px) the order changes: amount and message, the hint
+// «Screenshot in Twint laden» with three steps, then the QR code and the download (E04-REQ-45).
+import Base from '../../layouts/Base.astro';
+import AbsenceNote from './AbsenceNote.astro';
+import CartLink from './CartLink.astro';
+import { checkoutUi, TWINT_QR_PATH } from '../../checkout';
+import type { Lang } from '../../i18n';
+import { shopPath, type Product, type ShopSettings } from '../../shop';
+
+interface Props {
+  lang: Lang;
+  /** Build data: line names in the page language, also after a language switch (INV-1). */
+  products: readonly Product[];
+  settings: ShopSettings;
+}
+
+const { lang, products, settings } = Astro.props;
+const names = JSON.stringify(Object.fromEntries(products.map((p) => [p.slug, { de: p.name.de, en: p.name.en }]))).replace(/</g, '\\u003c');
+const t = checkoutUi[lang];
+---
+
+<Base lang={lang} title={t.confirmationTitle} noindex>
+  <CartLink slot="header-extra" lang={lang} />
+  <div class="wrap page" data-confirmation data-lang={lang}>
+    <script is:inline type="application/json" data-confirmation-names set:html={names} />
+    <div class="none" data-confirmation-none>
+      <h1>{t.noOrderTitle}</h1>
+      <p class="lead">{t.noOrderText}</p>
+      <p class="nojs" data-confirmation-nojs>
+        {t.noJs} <a href="mailto:info@digitaluniverse.ch">info@digitaluniverse.ch</a>
+      </p>
+      <p><a class="button-secondary" href={shopPath(lang)}>{t.toShop}</a></p>
+    </div>
+
+    <div class="order" data-confirmation-order hidden>
+      <div class="head">
+        <span class="label">{t.orderLabel} <span data-order-number></span></span>
+        <h1 tabindex="-1" data-thanks>{t.thanks}</h1>
+        <p class="lead">{t.thanksLead}</p>
+      </div>
+      <AbsenceNote lang={lang} settings={settings} />
+      <p class="notice" data-price-changed hidden>{t.priceChanged}</p>
+
+      <section class="card pay-card" aria-labelledby="h-pay">
+        <h2 id="h-pay">{t.payTitle}</h2>
+        <div class="pay">
+          <div class="qr-block">
+            <div class="qr-tile">
+              <img src={TWINT_QR_PATH} alt={t.qrAlt} width="240" height="240" />
+            </div>
+            <a class="button-secondary download" href={TWINT_QR_PATH} download="twint-qr-digital-universe.png" data-qr-download>{t.qrDownload}</a>
+          </div>
+          <div class="facts">
+            <div class="fact">
+              <span class="label">{t.amount}</span>
+              <div class="val">
+                <b data-order-total></b>
+                <button type="button" class="copy" data-copy="amount" hidden>{t.copyAmount}</button>
+                <span class="copied" role="status" data-copy-status></span>
+              </div>
+            </div>
+            <div class="fact">
+              <span class="label">{t.reference}</span>
+              <div class="val">
+                <b data-order-number></b>
+                <button type="button" class="copy" data-copy="number" hidden>{t.copyNumber}</button>
+                <span class="copied" role="status" data-copy-status></span>
+              </div>
+            </div>
+          </div>
+          <ol class="steps steps-desktop">
+            <li>{t.stepScan}</li>
+            <li data-step-amount></li>
+            <li data-step-reference></li>
+          </ol>
+          <div class="phone" data-same-phone>
+            <div class="notice phone-hint">
+              <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <rect x="6" y="2.5" width="12" height="19" rx="2.5"></rect>
+                <path d="M10.5 18.5h3"></path>
+              </svg>
+              <p><strong>{t.samePhoneTitle}</strong> {t.samePhone}</p>
+            </div>
+            <ol class="steps">
+              <li>{t.phoneStep1}</li>
+              <li>{t.phoneStep2}</li>
+              <li>{t.phoneStep3}</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <div class="two">
+        <section class="card" aria-labelledby="h-next">
+          <h2 id="h-next">{t.nextTitle}</h2>
+          <ol class="track">
+            <li class="done"><span class="dot" aria-hidden="true"></span>{t.stepOrdered}<time data-ordered-on></time></li>
+            <li class="now"><span class="dot" aria-hidden="true"></span>{t.stepPaid}<time>{t.waiting}</time></li>
+            <li><span class="dot" aria-hidden="true"></span>{t.stepProduction}</li>
+            <li><span class="dot" aria-hidden="true"></span>{t.stepShipped}</li>
+          </ol>
+          <p class="small muted" data-delivery-promise>{t.nextNote}</p>
+        </section>
+        <section class="card" aria-labelledby="h-sum">
+          <h2 id="h-sum">{t.yourOrder}</h2>
+          <ul class="small lines" data-order-lines></ul>
+          <p class="small"><b class="mono">{t.total} <span data-order-total></span></b> {t.inclShipping}</p>
+          <p class="small" data-mail-sent></p>
+          <p class="small muted" data-deadline></p>
+        </section>
+      </div>
+    </div>
+  </div>
+</Base>
+
+<script>
+  import { initConfirmation } from '../../scripts/confirmation';
+  initConfirmation();
+</script>
+
+<style>
+  .page {
+    display: grid;
+    gap: var(--space-8);
+    padding-top: var(--space-12);
+    padding-bottom: var(--section-gap);
+  }
+  .none,
+  .order {
+    display: grid;
+    gap: var(--space-8);
+  }
+  .none {
+    gap: var(--space-4);
+    max-width: 640px;
+    padding: var(--space-12) 0;
+  }
+  .none h1,
+  .none p {
+    margin: 0;
+  }
+  .head h1 {
+    margin: var(--space-3) 0 0;
+  }
+  .lead {
+    max-width: var(--measure);
+    margin: var(--space-2) 0 0;
+    font-size: var(--text-body-lg);
+    color: var(--ink-muted);
+  }
+  .nojs,
+  .muted {
+    color: var(--ink-muted);
+  }
+  .small {
+    font-size: var(--text-small);
+  }
+  .mono {
+    font-family: var(--font-mono);
+  }
+  .button-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 44px;
+    padding: 0 var(--space-6);
+    border: 1px solid var(--outline);
+    border-radius: var(--rounded-full);
+    color: var(--ink);
+    text-decoration: none;
+    font-weight: 500;
+  }
+  .button-secondary:hover {
+    color: var(--ink);
+    background: var(--surface-overlay);
+  }
+  .notice {
+    display: flex;
+    gap: var(--space-3);
+    align-items: flex-start;
+    margin: 0;
+    padding: var(--space-4) 20px;
+    background: var(--surface-raised);
+    border: 1px solid var(--outline);
+    border-radius: var(--rounded-md);
+  }
+  .notice p {
+    margin: 0;
+  }
+  .notice .icon {
+    flex: none;
+    stroke: var(--primary-hover);
+  }
+  .card {
+    padding: var(--space-6);
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--rounded-lg);
+  }
+  .card h2 {
+    margin: 0 0 var(--space-6);
+    font-size: var(--text-h3);
+  }
+  .card p {
+    margin: 0 0 var(--space-2);
+  }
+  .pay {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    grid-template-areas:
+      'qr facts'
+      'qr steps';
+    gap: var(--space-6) 40px;
+    align-items: start;
+  }
+  .qr-block {
+    grid-area: qr;
+    display: grid;
+    gap: var(--space-3);
+    justify-items: center;
+  }
+  .facts {
+    grid-area: facts;
+    display: grid;
+    gap: 20px;
+  }
+  .steps-desktop {
+    grid-area: steps;
+  }
+  .phone {
+    display: none;
+  }
+  .qr-tile {
+    padding: var(--space-4);
+    background: #ffffff;
+    border-radius: var(--rounded-md);
+  }
+  .qr-tile img {
+    display: block;
+    width: 240px;
+    height: 240px;
+    image-rendering: pixelated;
+  }
+  .fact {
+    display: grid;
+    gap: var(--space-1);
+  }
+  .val {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .val b {
+    font: 500 30px / 1.2 var(--font-mono);
+    letter-spacing: 0.02em;
+  }
+  .copy {
+    min-height: 32px;
+    padding: 0 14px;
+    border: 1px solid var(--outline);
+    border-radius: var(--rounded-full);
+    background: transparent;
+    color: var(--ink);
+    font: 500 var(--text-small) var(--font-body);
+    cursor: pointer;
+  }
+  .copied {
+    font-size: 13px;
+    color: var(--accent);
+  }
+  .steps {
+    margin: 0;
+    padding-left: 22px;
+    display: grid;
+    gap: 6px;
+  }
+  .steps li::marker {
+    font-family: var(--font-mono);
+    color: var(--primary-hover);
+  }
+  .two {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--space-6);
+  }
+  .track {
+    list-style: none;
+    margin: 0 0 var(--space-6);
+    padding: 0;
+    display: grid;
+    gap: var(--space-3);
+  }
+  .track li {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .track time {
+    margin-left: auto;
+    font: 500 var(--text-label) var(--font-mono);
+    color: var(--ink-muted);
+  }
+  .dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid var(--outline);
+  }
+  .track .done .dot {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .track .now .dot {
+    box-shadow: 0 0 0 3px var(--surface-raised), 0 0 0 5px var(--primary-hover);
+  }
+  .lines {
+    margin: 0 0 var(--space-2);
+    padding-left: 18px;
+  }
+  @media (min-width: 900px) {
+    .two {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+  @media (max-width: 899.98px) {
+    .pay {
+      grid-template-columns: 1fr;
+      grid-template-areas:
+        'qr'
+        'facts'
+        'steps';
+    }
+    .val b {
+      font-size: 24px;
+    }
+  }
+  /* E04-REQ-45: phone recognised (coarse pointer, below 900px): amount and message, hint, steps, QR, download. */
+  @media (pointer: coarse) and (max-width: 899.98px) {
+    .pay {
+      grid-template-areas:
+        'facts'
+        'phone'
+        'qr';
+    }
+    .phone {
+      grid-area: phone;
+      display: grid;
+      gap: var(--space-4);
+    }
+    .steps-desktop {
+      display: none;
+    }
+  }
+</style>

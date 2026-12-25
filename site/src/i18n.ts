@@ -66,11 +66,19 @@ export const consultingSlugs: Readonly<Record<Lang, string>> = {
   en: 'enterprise-architecture',
 };
 
+/** Shop pages of Story 2.2 (D-10, INV-8): checkout /de/shop/kasse/, confirmation, terms /de/agb/. */
+export const checkoutSlugs: Readonly<Record<Lang, string>> = { de: 'kasse', en: 'checkout' };
+export const confirmationSlugs: Readonly<Record<Lang, string>> = { de: 'bestaetigung', en: 'confirmation' };
+export const termsSlugs: Readonly<Record<Lang, string>> = { de: 'agb', en: 'terms' };
+
 /** Pages whose slug differs between the languages. Same slug in both languages otherwise. */
 export const slugPairs: ReadonlyArray<Record<Lang, string>> = [
   { de: 'impressum', en: 'imprint' },
   { de: 'datenschutz', en: 'privacy' },
   consultingSlugs,
+  checkoutSlugs,
+  confirmationSlugs,
+  termsSlugs,
 ];
 
 export function otherLang(lang: Lang): Lang {
@@ -95,17 +103,18 @@ export function langFromPath(path: string): Lang | undefined {
 }
 
 /**
- * Same page in the other language: '/de/impressum/' -> '/en/imprint/', '/en/' -> '/de/'.
- * Unknown slugs keep their name. A path without a language prefix counts as English.
+ * Same page in the other language: '/de/impressum/' -> '/en/imprint/', '/de/shop/kasse/' ->
+ * '/en/shop/checkout/', '/en/' -> '/de/'. Every segment is translated; unknown slugs keep their name.
+ * A path without a language prefix counts as English.
  */
 export function alternatePath(path: string): string {
   const segments = path.split('/').filter((s) => s !== '');
   const from = isLang(segments[0]) ? segments.shift()! : undefined;
   const to: Lang = from === 'de' ? 'en' : 'de';
   const source: Lang = from === 'de' ? 'de' : 'en';
-  if (segments.length > 0) {
-    const pair = slugPairs.find((p) => p[source] === segments[0]);
-    if (pair) segments[0] = pair[to];
-  }
+  segments.forEach((segment, i) => {
+    const pair = slugPairs.find((p) => p[source] === segment);
+    if (pair) segments[i] = pair[to];
+  });
   return `/${[to, ...segments].join('/')}/`.replace(/\/{2,}/g, '/');
 }

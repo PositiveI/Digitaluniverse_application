@@ -38,6 +38,16 @@ describe('check:release', () => {
     expect(filesWithPlaceholder(dir)).toEqual(['de/impressum/index.html', 'en/imprint/index.html']);
   });
 
+  it('Story 2.2: finds PLATZHALTER inside a PNG (Twint QR placeholder), not in a clean PNG', () => {
+    const dir = site({ 'shop/twint-qr.png': '\x89PNG\r\n\x1a\n..tEXtComment\0PLATZHALTER..', 'shop/ok.png': '\x89PNG\r\n\x1a\n..' });
+    expect(filesWithPlaceholder(dir)).toEqual(['shop/twint-qr.png']);
+  });
+
+  it('Story 2.2: the committed Twint QR is still the PLATZHALTER image', () => {
+    const png = readFileSync(fileURLToPath(new URL('../../content/shop/twint-qr.png', import.meta.url)));
+    expect(png.includes('PLATZHALTER', 0, 'latin1')).toBe(true);
+  });
+
   it('blocks the release while the operator data or the consulting microsite has placeholders', () => {
     const operatorPending = Object.values(operator).some((v) => typeof v === 'string' && v.includes('PLATZHALTER'));
     const consultingPending = portraitPending || hasMarker(consulting) || hasMarker(references);
@@ -60,7 +70,15 @@ describe('check:release', () => {
       expect(result.stderr).not.toContain('site/dist/de/shop/');
       expect(result.stderr).not.toContain('site/dist/en/shop/');
     }
-    if (operatorPending || consultingPending || shopPending) {
+    if (shopEnabled()) {
+      // Story 2.2: Twint QR and AGB placeholders are built with the shop and block www.
+      expect(result.stderr).toContain('site/dist/shop/twint-qr.png');
+      expect(result.stderr).toContain('site/dist/de/agb/index.html');
+      expect(result.stderr).toContain('site/dist/en/terms/index.html');
+    } else {
+      expect(result.stderr).not.toContain('site/dist/shop/twint-qr.png');
+    }
+    if (operatorPending || consultingPending || shopPending || shopEnabled()) {
       expect(result.status).toBe(1);
     } else {
       expect(result.status, result.stderr).toBe(0);

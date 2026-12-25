@@ -27,6 +27,7 @@ import {
   type Product,
   type ShopSettings,
 } from '../src/shop';
+import { checkoutUi } from '../src/checkout';
 
 const slugs = ['ebike-chain-butler', 'sup-board-lock', 'windsurf-nose-guard', 'action-cam-hardcase'];
 
@@ -364,6 +365,29 @@ describe('components', () => {
 
     it('E04-REQ-46: shows the absence text when set', async () => {
       expect(await render('en', visible, away)).toContain('On holiday until 5 January.');
+    });
+
+    it.each(['de', 'en'] as const)('Story 2.2: an orderable product has «In den Warenkorb» and the cart link (%s)', async (lang) => {
+      const html = await render(lang, visible);
+      expect(html).toContain('data-add-to-cart');
+      expect(html).toContain('data-slug="test-visible"');
+      expect(html).toContain(checkoutUi[lang].addToCart);
+      expect(html).toContain(`href="${lang === 'de' ? '/de/shop/kasse/' : '/en/shop/checkout/'}"`);
+    });
+
+    it.each(['de', 'en'] as const)('Story 2.2: sold out: no cart button, no delivery promise, mail question (%s)', async (lang) => {
+      const html = await render(lang, soldOut);
+      expect(html).not.toContain('data-add-to-cart');
+      expect(html).not.toContain(shopUi[lang].delivery);
+      expect(html).toContain(checkoutUi[lang].soldOutAsk);
+      expect(html).toContain('href="mailto:info@digitaluniverse.ch"');
+      expect(html).toContain(shopUi[lang].swissOnly);
+    });
+
+    it('Story 2.2: without a price there is no cart button, the delivery promise stays', async () => {
+      const html = await render('de', { ...visible, price: null });
+      expect(html).not.toContain('data-add-to-cart');
+      expect(html).toContain(shopUi.de.delivery);
     });
   });
 

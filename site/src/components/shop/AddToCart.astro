@@ -1,0 +1,64 @@
+---
+// «In den Warenkorb» on the product page of an orderable product (E04-REQ-08, E04-REQ-50): one click adds
+// one piece; below the status line «Im Warenkorb: N Stück. Zur Kasse →»; at 5 pieces the button says
+// «Höchstmenge im Warenkorb» and is disabled. Without JavaScript a note replaces the button.
+import { checkoutPath, checkoutUi } from '../../checkout';
+import type { Lang } from '../../i18n';
+
+interface Props {
+  lang: Lang;
+  slug: string;
+}
+
+const { lang, slug } = Astro.props;
+const t = checkoutUi[lang];
+---
+
+<div class="add-to-cart" data-add-to-cart data-slug={slug}>
+  <p class="nojs" data-nojs>{t.noJs} <a href="mailto:info@digitaluniverse.ch">info@digitaluniverse.ch</a></p>
+  <button type="button" class="button-primary" data-add hidden>{t.addToCart}</button>
+  <p class="added" role="status" aria-live="polite" data-cart-status hidden>
+    <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+      <path d="M5 12.5l4.5 4.5L19 7.5"></path>
+    </svg>
+    <span><span data-cart-status-text></span> <a href={checkoutPath(lang)}>{t.toCheckout}</a></span>
+  </p>
+</div>
+
+<script>
+  import { initAddToCart } from '../../scripts/cart';
+  initAddToCart();
+</script>
+
+<style>
+  .add-to-cart {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .add-to-cart button {
+    align-self: flex-start;
+    border: 0;
+    cursor: pointer;
+  }
+  .add-to-cart button:disabled {
+    background: var(--surface-overlay);
+    color: var(--ink-muted);
+    cursor: not-allowed;
+  }
+  .nojs {
+    margin: 0;
+    color: var(--ink-muted);
+  }
+  .added {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+    font-size: var(--text-small);
+  }
+  .added .icon {
+    flex: none;
+    stroke: var(--accent);
+  }
+</style>

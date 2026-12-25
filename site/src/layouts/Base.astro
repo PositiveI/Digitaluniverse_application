@@ -15,9 +15,11 @@ interface Props {
   bilingual?: boolean;
   /** Calm background without the two light spots (consulting microsite, E03-REQ-09). */
   calm?: boolean;
+  /** Keep the page out of search engines (checkout, confirmation, terms placeholder). */
+  noindex?: boolean;
 }
 
-const { lang, title, description, bilingual = false, calm = false } = Astro.props;
+const { lang, title, description, bilingual = false, calm = false, noindex = false } = Astro.props;
 const path = Astro.url.pathname;
 const blocks: Lang[] = bilingual ? ['de', 'en'] : [lang];
 const switchHref = (l: Lang) => (bilingual ? pagePath(l === 'de' ? 'en' : 'de', 'home') : alternatePath(path));
@@ -31,6 +33,7 @@ const year = new Date().getFullYear();
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#0B0A18" />
     {description && <meta name="description" content={description} />}
+    {noindex && <meta name="robots" content="noindex" />}
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>{title} – {ui[lang].siteName}</title>
   </head>
@@ -46,6 +49,9 @@ const year = new Date().getFullYear();
                 <span>Universe</span>
               </span>
             </a>
+            <div class="head-right">
+            {/* Shop pages put the cart link here (E04-REQ-08); other pages leave it empty. */}
+            <slot name="header-extra" />
             <nav class="lang-switch" aria-label={ui[l].switchLabel}>
               {languages.map((code, i) => (
                 <>
@@ -68,6 +74,7 @@ const year = new Date().getFullYear();
                 </>
               ))}
             </nav>
+            </div>
           </div>
         </header>
       ))
@@ -150,6 +157,11 @@ const year = new Date().getFullYear();
   }
   .wordmark span {
     color: var(--wordmark-universe);
+  }
+  .head-right {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
   }
   .lang-switch {
     display: flex;

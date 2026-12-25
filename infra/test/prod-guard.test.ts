@@ -31,6 +31,16 @@ describe('prod shop guard (E04 Decision prod)', () => {
     expect(() => buildDuApp(new App(), { siteDir: site('en'), prodRelease: false })).not.toThrow();
   });
 
+  it.each([
+    ['dist/shop (Twint QR)', ['shop']],
+    ['dist/de/agb', ['de', 'agb']],
+    ['dist/en/terms', ['en', 'terms']],
+  ])('Story 2.2: blocks the prod synth when %s exists', (_, parts) => {
+    const dir = site(null);
+    mkdirSync(join(dir, ...parts), { recursive: true });
+    expect(() => assertNoShopPages(dir)).toThrow(join(dir, ...parts));
+  });
+
   it('assertNoShopPages names the shop directory', () => {
     const dir = site('en');
     expect(() => assertNoShopPages(dir)).toThrow(join(dir, 'en', 'shop'));

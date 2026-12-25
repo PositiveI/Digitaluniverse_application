@@ -27,6 +27,11 @@ export interface WebStageProps {
   readonly tags: Record<string, string>;
   /** Directory with the built site (site/dist). */
   readonly siteDir: string;
+  /**
+   * Host name of the HTTP API of the stage (du-<stage>-api, AD-16): CloudFront forwards /api/* to it,
+   * uncached, with every viewer header except Host.
+   */
+  readonly apiDomainName?: string;
 }
 
 /**
@@ -113,6 +118,18 @@ export class WebStage {
         cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
         functionAssociations: [{ function: langRedirect, eventType: cloudfront.FunctionEventType.VIEWER_REQUEST }],
       },
+      // AD-4, AD-16: the order API under the same domain (no CORS); no cache, no language redirect.
+      additionalBehaviors: props.apiDomainName
+        ? {
+            '/api/*': {
+              origin: new origins.HttpOrigin(props.apiDomainName, { protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY }),
+              viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
+              allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+              cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+              originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+            },
+          }
+        : undefined,
       // Private bucket with OAC answers 403 for missing keys; both become the 404 page.
       errorResponses: [notFound(403), notFound(404)],
       enableLogging: true,

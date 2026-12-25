@@ -13,6 +13,7 @@ import { consulting, consultingPath, portraitPending, referenceLine, references,
 import { alternatePath, languages, pagePath, ui, type Lang } from '../src/i18n';
 import { operator } from '../src/imprint';
 import { formatPrice, listedProducts, productImages, shopEnabled, shopPath, shopSettings, shopUi } from '../src/shop';
+import { checkoutPath, confirmationPath, termsPath, TWINT_QR_PATH } from '../src/checkout';
 
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
 
@@ -64,7 +65,13 @@ describe('build output', () => {
 
   // E04: the shop pages exist on test only; DU_STAGE=prod (deploy-prod.yml) builds none (Decision prod).
   const shopPages = shopEnabled()
-    ? (['de', 'en'] as const).flatMap((lang) => [shopPath(lang), ...listedProducts().map((p) => shopPath(lang, p.slug))])
+    ? (['de', 'en'] as const).flatMap((lang) => [
+        shopPath(lang),
+        ...listedProducts().map((p) => shopPath(lang, p.slug)),
+        checkoutPath(lang),
+        confirmationPath(lang),
+        termsPath(lang),
+      ])
     : [];
 
   it('contains the expected pages', () => {
@@ -88,7 +95,12 @@ describe('build output', () => {
 
   if (shopEnabled()) {
     it('E04: builds the catalogue and one page per listed product and language', () => {
-      expect(shopPages).toHaveLength(2 * (1 + listedProducts().length));
+      expect(shopPages).toHaveLength(2 * (1 + listedProducts().length + 3));
+    });
+
+    it('E04-REQ-53: the Twint QR is a PNG on the own domain under a fixed path', () => {
+      const png = readFileSync(join(dist, ...TWINT_QR_PATH.split('/').filter(Boolean)));
+      expect([...png.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     });
 
     for (const lang of ['de', 'en'] as const) {
@@ -132,18 +144,58 @@ describe('build output', () => {
           // Photos are delivered optimised (webp), never as the PNG/JPEG original.
           for (const m of html.matchAll(/<img\b[^>]*src="(\/_astro\/[^"]+)"/g)) expect(m[1]).toMatch(/\.(webp|avif|svg)$/);
           expectPrice(html, product.price, product.slug);
-          expect(html).toContain(t.delivery);
+          // Story 2.2: no delivery promise on a sold-out part; the cart button only on an orderable one.
+          expect(html.includes(t.delivery)).toBe(product.status !== 'sold-out');
+          expect(html.includes('data-add-to-cart')).toBe(product.status === 'visible' && product.price !== null);
           expect(html).toMatch(new RegExp(`data-swiss-only[\\s\\S]*fill="#DA291C"[\\s\\S]*${t.swissOnly}`));
           expect(html).toContain(`href="${shopPath(lang)}"`);
           expect(html.includes(t.soldOut)).toBe(product.status === 'sold-out');
           expect(html.includes('data-shop-absence')).toBe(shopSettings.absence[lang].trim() !== '');
         });
       }
+
+      it(`E04 Story 2.2: ${checkoutPath(lang)} has the form, AGB and privacy link, delivery promise, noindex`, () => {
+        const full = read(checkoutPath(lang));
+        const html = main(full);
+        expect(full).toContain('<meta name="robots" content="noindex">');
+        expect(html).toContain('id="checkout-form"');
+        for (const field of ['name', 'email', 'street', 'extra', 'zip', 'city', 'website']) expect(html).toContain(`name="${field}"`);
+        expect(html).toContain(`href="${termsPath(lang)}"`);
+        expect(html).toContain(`href="${pagePath(lang, 'privacy')}"`);
+        expect(html).toContain('data-delivery-promise');
+        expect(html).toContain('data-place-order');
+        expect(html.includes('data-shop-absence')).toBe(shopSettings.absence[lang].trim() !== '');
+        expect(full).toContain('<script type="application/json" data-checkout-products>');
+      });
+
+      it(`E04 Story 2.2: ${confirmationPath(lang)} shows QR with alt, download, phone layout, noindex`, () => {
+        const full = read(confirmationPath(lang));
+        const html = main(full);
+        expect(full).toContain('<meta name="robots" content="noindex">');
+        expect(html).toMatch(new RegExp(`<img\\b[^>]*src="${TWINT_QR_PATH}"[^>]*alt="[^"]+"`));
+        expect(html).toMatch(new RegExp(`<a\\b[^>]*href="${TWINT_QR_PATH}"[^>]*download`));
+        expect(html).toContain('data-delivery-promise');
+        expect(html.includes('data-shop-absence')).toBe(shopSettings.absence[lang].trim() !== '');
+        const css = readdirSync(join(dist, '_astro'))
+          .filter((f) => f.endsWith('.css'))
+          .map((f) => readFileSync(join(dist, '_astro', f), 'utf8'))
+          .join('\n') + full;
+        expect(css).toMatch(/@media \(pointer:\s?coarse\) and \((max-width:\s?|width\s?<=\s?)899\.98px\)/);
+      });
+
+      it(`E04 Story 2.2: ${termsPath(lang)} is a noindex placeholder until the AGB text exists`, () => {
+        const full = read(termsPath(lang));
+        expect(full).toContain('<meta name="robots" content="noindex">');
+        expect(main(full)).toContain('PLATZHALTER');
+      });
     }
   } else {
     it('Decision prod: no shop directory with DU_STAGE=prod', () => {
       expect(existsSync(join(dist, 'de', 'shop'))).toBe(false);
       expect(existsSync(join(dist, 'en', 'shop'))).toBe(false);
+      expect(existsSync(join(dist, 'shop'))).toBe(false);
+      expect(existsSync(join(dist, 'de', 'agb'))).toBe(false);
+      expect(existsSync(join(dist, 'en', 'terms'))).toBe(false);
       for (const file of files) expect(readFileSync(file, 'utf8')).not.toContain('/shop/');
     });
 
@@ -218,7 +270,12 @@ describe('build output', () => {
     for (const file of files) {
       const html = readFileSync(file, 'utf8');
       for (const m of html.matchAll(/document\.cookie\s*=\s*\n?\s*'([^=]+)=/g)) expect(m[1]).toBe('lang');
-      expect(html).not.toMatch(/<script[^>]+src=/);
+      // Story 2.2: scripts only as own bundles from /_astro/ (cart, checkout), never from elsewhere.
+      for (const m of html.matchAll(/<script\b[^>]*\ssrc="([^"]*)"/g)) expect(m[1], urlPath(file)).toMatch(/^\/_astro\/[^/]+\.js$/);
+    }
+    const astroDir = join(dist, '_astro');
+    for (const js of readdirSync(astroDir).filter((f) => f.endsWith('.js'))) {
+      expect(readFileSync(join(astroDir, js), 'utf8'), js).not.toContain('document.cookie');
     }
   });
 
@@ -456,6 +513,13 @@ describe('alternatePath', () => {
     ['/de', '/en/'],
     ['/de/enterprise-architektur/', '/en/enterprise-architecture/'],
     ['/en/enterprise-architecture/', '/de/enterprise-architektur/'],
+    ['/de/shop/kasse/', '/en/shop/checkout/'],
+    ['/en/shop/checkout/', '/de/shop/kasse/'],
+    ['/de/shop/bestaetigung/', '/en/shop/confirmation/'],
+    ['/en/shop/confirmation/', '/de/shop/bestaetigung/'],
+    ['/de/agb/', '/en/terms/'],
+    ['/en/terms/', '/de/agb/'],
+    ['/de/shop/sup-board-lock/', '/en/shop/sup-board-lock/'],
   ])('%s -> %s', (from, to) => {
     expect(alternatePath(from)).toBe(to);
   });
