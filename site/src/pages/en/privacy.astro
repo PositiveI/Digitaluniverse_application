@@ -4,9 +4,13 @@
 // the only cookie "lang" (AD-3, AD-12), no tracking, self-hosted fonts.
 // Usage statistics of the Windsports app (E02-REQ-30, D-2): fields sent by the app, counting in memory,
 // only totals and countries with at least 10 watches published (AD-26, AD-27).
+// The hint to the enterprise architecture page is there only while that page is built (DU_EA, features.ts).
 import Base from '../../layouts/Base.astro';
 import OperatorAddress from '../../components/OperatorAddress.astro';
+import { eaEnabled } from '../../features';
 import { operator } from '../../imprint';
+
+const ea = eaEnabled();
 ---
 
 <Base
@@ -144,8 +148,8 @@ import { operator } from '../../imprint';
 
     <h2>Contact by e-mail</h2>
     <p>
-      Anyone who writes an e-mail to <a href={`mailto:${operator.email}`}>{operator.email}</a>, for example from
-      the enterprise architecture page, transmits their own e-mail address, the content of the message and any
+      Anyone who writes an e-mail to <a href={`mailto:${operator.email}`}>{operator.email}</a>{ea ? ', for example from the enterprise architecture page' : ''},
+      transmits their own e-mail address, the content of the message and any
       other details in it, such as name or company. This data is used only to answer the enquiry and to prepare a
       possible collaboration.
     </p>

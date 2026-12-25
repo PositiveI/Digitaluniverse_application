@@ -1,6 +1,8 @@
 // The three areas of the home page (E01-REQ-09). A card links only when its target is live
 // (E01-REQ-10); otherwise it is no link and says the target follows (E01-REQ-11).
 // The microsites (E02, E03) and the shop (E04) go live by setting `href` here.
+// The home page renders visibleAreas(): the switch DU_EA (features.ts) hides the card Enterprise Architektur.
+import { eaEnabled } from './features';
 import { ui, type Lang } from './i18n';
 
 /** Kind of target: decides between «Zur Seite» / «Seite folgt» and «Zum Shop» / «Shop folgt». */
@@ -57,6 +59,14 @@ export const areas: readonly Area[] = [
     href: { de: '/de/enterprise-architektur/', en: '/en/enterprise-architecture/' },
   },
 ];
+
+/** Id of the card of the consulting microsite Enterprise Architektur (E03). */
+export const EA_AREA_ID = 'enterprise-architektur';
+
+/** Areas shown on the home page: all of them, without Enterprise Architektur while DU_EA=off. */
+export function visibleAreas(): readonly Area[] {
+  return eaEnabled() ? areas : areas.filter((area) => area.id !== EA_AREA_ID);
+}
 
 export interface AreaStatus {
   /** Link target; absent while the target is not live. */

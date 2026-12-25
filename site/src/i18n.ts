@@ -26,6 +26,9 @@ export const ui = {
     homeHeadingHighlight: 'Produkte, die laufen',
     homeHeadingAfter: '.',
     homeIntro: 'Garmin-Apps, 3D-Druckteile und Enterprise Architektur – digital gedacht, Ende zu Ende gebaut.',
+    // DU_EA=off (features.ts): description and intro of the home page without Enterprise Architektur.
+    homeDescriptionNoEa: 'Digital Universe ist ein Labor für eigene Ideen: Garmin-Apps und 3D-Druckteile.',
+    homeIntroNoEa: 'Garmin-Apps und 3D-Druckteile – digital gedacht, Ende zu Ende gebaut.',
     areasLabel: 'Bereiche',
     areaLivePage: 'Zur Seite →',
     areaLiveShop: 'Zum Shop →',
@@ -52,6 +55,8 @@ export const ui = {
     homeHeadingHighlight: 'products that work',
     homeHeadingAfter: '.',
     homeIntro: 'Garmin apps, 3D-printed parts and enterprise architecture – digital first, built end to end.',
+    homeDescriptionNoEa: 'Digital Universe is a lab for its own ideas: Garmin apps and 3D-printed parts.',
+    homeIntroNoEa: 'Garmin apps and 3D-printed parts – digital first, built end to end.',
     areasLabel: 'Areas',
     areaLivePage: 'Visit page →',
     areaLiveShop: 'Visit shop →',

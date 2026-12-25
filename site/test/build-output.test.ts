@@ -7,11 +7,14 @@
 // E04 Story 2.3: the shop is built on every stage, prod included (release gate instead of the prod lock);
 // shop pages link the terms in the footer; terms and privacy carry the order texts; the admin /admin/ is
 // German only, noindex, without language switch, with imprint and privacy in the footer.
+// DU_EA (features.ts): the expectations on the microsite Enterprise Architektur hold while it is on; with
+// DU_EA=off the build has no EA page, the home page two cards and no HTML file names or links the microsite.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { areaStatus, areas } from '../src/areas';
+import { areaStatus, EA_AREA_ID, visibleAreas } from '../src/areas';
+import { EA_ASSET_PREFIXES, eaEnabled } from '../src/features';
 import { consulting, consultingMailto, consultingPath, portraitPending, referenceLine, references, type Reference } from '../src/consulting';
 import { alternatePath, languages, pagePath, termsSlugs, ui, type Lang } from '../src/i18n';
 import { operator } from '../src/imprint';
@@ -65,6 +68,8 @@ describe('build output', () => {
   }
 
   const files = htmlFiles(dist);
+  const ea = eaEnabled();
+  const eaPages = ea ? languages.map((lang) => consultingPath(lang)) : [];
 
   // E04-REQ-37: the shop pages exist on every stage, DU_STAGE=prod included; the release gate keeps www closed.
   const shopPages = (['de', 'en'] as const).flatMap((lang) => [
@@ -85,14 +90,13 @@ describe('build output', () => {
         ADMIN,
         '/de/',
         '/de/datenschutz/',
-        '/de/enterprise-architektur/',
         '/de/impressum/',
         '/de/windsports/',
         '/en/',
-        '/en/enterprise-architecture/',
         '/en/imprint/',
         '/en/privacy/',
         '/en/windsports/',
+        ...eaPages,
         ...shopPages,
       ].sort(),
     );
@@ -362,24 +366,38 @@ describe('build output', () => {
   });
 
   for (const lang of ['de', 'en'] as const) {
-    it(`E01-REQ-09/11, E02-REQ-05, E03-REQ-15, E04-REQ-35: /${lang}/ shows the three areas in its language, all linked`, () => {
+    it(`E01-REQ-09/11, E02-REQ-05, E03-REQ-15, E04-REQ-35: /${lang}/ shows the ${ea ? 'three' : 'two'} areas in its language, all linked`, () => {
       const html = readFileSync(join(dist, lang, 'index.html'), 'utf8');
+      const shown = visibleAreas();
+      expect(shown).toHaveLength(ea ? 3 : 2);
       const cards = [...html.matchAll(/<(a|div)\b[^>]*data-area-card="([^"]+)"[^>]*>([\s\S]*?)<\/\1>(?=<(?:a|div)\b[^>]*data-area-card|<\/section>)/g)];
-      expect(cards.map((c) => c[2])).toEqual(areas.map((a) => a.id));
+      expect(cards.map((c) => c[2])).toEqual(shown.map((a) => a.id));
       cards.forEach((card, i) => {
-        const area = areas[i];
+        const area = shown[i];
         expect(card[3]).toContain(area.title[lang]);
         expect(card[3]).toContain(area.text[lang]);
         expect(card[3]).toContain(areaStatus(area, lang).label);
         expect(card[1]).toBe(areaStatus(area, lang).href ? 'a' : 'div');
       });
-      expect(cards.map((c) => c[1])).toEqual(['a', 'a', 'a']);
+      expect(cards.map((c) => c[1])).toEqual(shown.map(() => 'a'));
       expect(cards[1][0]).toMatch(new RegExp(`^<a\\b[^>]*href="${shopPath(lang)}"`));
       expect(cards[1][3]).toContain(ui[lang].areaLiveShop);
       expect(cards[0][0]).toMatch(new RegExp(`^<a\\b[^>]*href="/${lang}/windsports/"`));
       expect(cards[0][3]).toContain(ui[lang].areaLivePage);
-      expect(cards[2][0]).toMatch(new RegExp(`^<a\\b[^>]*href="${consultingPath(lang)}"`));
-      expect(cards[2][3]).toContain(ui[lang].areaLivePage);
+      if (ea) {
+        expect(cards[2][0]).toMatch(new RegExp(`^<a\\b[^>]*href="${consultingPath(lang)}"`));
+        expect(cards[2][3]).toContain(ui[lang].areaLivePage);
+        expect(html).toContain(`>${ui[lang].homeIntro}</p>`);
+        expect(html).toContain(`<meta name="description" content="${ui[lang].homeDescription}">`);
+        // Three cards: the grid keeps its default of three columns.
+        expect(html).not.toContain('--cards:');
+      } else {
+        expect(html).not.toContain(`data-area-card="${EA_AREA_ID}"`);
+        expect(html).toContain(`>${ui[lang].homeIntroNoEa}</p>`);
+        expect(html).toContain(`<meta name="description" content="${ui[lang].homeDescriptionNoEa}">`);
+        // Two cards fill a grid of two columns, not two of three.
+        expect(html).toMatch(/<section class="areas wrap"[^>]*\sstyle="--cards: 2"/);
+      }
       expect(html).toContain(ui[lang].homeHeadingHighlight);
       expect(html.match(/class="grad"/g)).toHaveLength(1);
     });
@@ -461,7 +479,39 @@ describe('build output', () => {
     });
   }
 
-  describe('E03: consulting microsite', () => {
+  describe.runIf(!ea)('E03, DU_EA=off: no consulting microsite and no reference to it', () => {
+    it('E03-REQ-01: no page of the microsite is built', () => {
+      for (const lang of languages) {
+        expect(existsSync(join(dist, ...consultingPath(lang).split('/').filter(Boolean)))).toBe(false);
+      }
+      expect(files.map(urlPath).filter((p) => /enterprise-archite/i.test(p))).toEqual([]);
+    });
+
+    it('E03-REQ-14: no asset of the microsite (stylesheet, portrait stand-in) is delivered', () => {
+      const assets = readdirSync(join(dist, '_astro'));
+      expect(assets.filter((f) => EA_ASSET_PREFIXES.some((prefix) => f.startsWith(prefix)))).toEqual([]);
+    });
+
+    it('E01-REQ-10: no HTML file links the microsite or names Enterprise Architektur', () => {
+      for (const file of files) {
+        const html = readFileSync(file, 'utf8');
+        for (const l of links(html)) expect(l.href, urlPath(file)).not.toMatch(/enterprise-archite/i);
+        expect(html, urlPath(file)).not.toMatch(/enterprise[\s-]+archite/i);
+        expect(html, urlPath(file)).not.toContain(`data-area-card="${EA_AREA_ID}"`);
+      }
+    });
+
+    it('E03-REQ-13: the privacy pages keep the section on contact by e-mail without the hint to the microsite', () => {
+      const de = readFileSync(join(dist, 'de', 'datenschutz', 'index.html'), 'utf8');
+      const en = readFileSync(join(dist, 'en', 'privacy', 'index.html'), 'utf8');
+      expect(de).toContain('<h2>Kontakt per E-Mail</h2>');
+      expect(de).toMatch(/<\/a> schreibt, übermittelt die eigene E-Mail-Adresse/);
+      expect(en).toContain('<h2>Contact by e-mail</h2>');
+      expect(en).toMatch(/<\/a>, transmits their own e-mail address/);
+    });
+  });
+
+  describe.runIf(ea)('E03: consulting microsite', () => {
     function page(path: string) {
       const html = readFileSync(join(dist, ...path.split('/').filter(Boolean), 'index.html'), 'utf8');
       const main = /<main\b[^>]*>([\s\S]*)<\/main>/.exec(html)?.[1] ?? '';
@@ -553,6 +603,20 @@ describe('build output', () => {
         for (const l of lab) expect(l.attrs).not.toMatch(/button/);
       });
     }
+
+    it('DU_EA: every name in EA_ASSET_PREFIXES matches one asset of the microsite, so DU_EA=off removes them', () => {
+      const assets = readdirSync(join(dist, '_astro'));
+      for (const prefix of EA_ASSET_PREFIXES) expect(assets.filter((f) => f.startsWith(prefix)), prefix).toHaveLength(1);
+      const html = languages.map((lang) => page(consultingPath(lang)).html).join('\n');
+      for (const asset of assets.filter((f) => EA_ASSET_PREFIXES.some((prefix) => f.startsWith(prefix)))) {
+        expect(html, asset).toContain(`/_astro/${asset}`);
+      }
+    });
+
+    it('E03-REQ-13: the privacy pages name the microsite in the section on contact by e-mail', () => {
+      expect(page('/de/datenschutz/').main).toMatch(/<\/a> schreibt, zum Beispiel über die Seite Enterprise Architektur, übermittelt/);
+      expect(page('/en/privacy/').main).toMatch(/<\/a>, for example from the enterprise architecture page, transmits/);
+    });
 
     it('E03-REQ-11: title and description differ between DE and EN', () => {
       expect(consulting.de.title).not.toBe(consulting.en.title);

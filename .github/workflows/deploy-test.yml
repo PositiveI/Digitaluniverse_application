@@ -23,6 +23,10 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # Switch of the microsite Enterprise Architektur (site/src/features.ts): repository variable DU_EA_TEST,
+    # on or off; unset or empty = default (on). Any other value fails the build.
+    env:
+      DU_EA: ${{ vars.DU_EA_TEST }}
     steps:
       - uses: actions/checkout@v7
 
@@ -35,12 +39,21 @@ jobs:
 
       - run: npm run typecheck
 
+      # Builds the site once without the microsite Enterprise Architektur (DU_EA=off) and runs all suites
+      # on it: no EA page, no card, no link and no mention of it, whatever DU_EA_TEST says.
+      - name: npm test (DU_EA=off)
+        run: npm test
+        env:
+          DU_EA: 'off'
+
       # E04: builds the prod variant (DU_STAGE=prod, with the shop since Story 2.3) and runs all suites on it,
-      # so a broken prod build shows up on every push and not only on a release tag.
+      # so a broken prod build shows up on every push and not only on a release tag. It uses the switch of
+      # www (DU_EA_PROD), like deploy-prod.yml.
       - name: npm test (prod build)
         run: npm test
         env:
           DU_STAGE: prod
+          DU_EA: ${{ vars.DU_EA_PROD }}
 
       # Builds the site for test (with the shop), then runs all Vitest suites (function matrix,
       # CDK assertions, build output). This build is the one deployed below.

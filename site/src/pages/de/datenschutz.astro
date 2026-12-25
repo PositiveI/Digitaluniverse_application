@@ -5,9 +5,13 @@
 // Kontakt per E-Mail an das Postfach bei Hoststar (E03-REQ-13; Aufbewahrungsfrist noch zu bestätigen).
 // Nutzungsstatistik der App Windsports (E02-REQ-30, D-2): Felder der App, Zählung im Arbeitsspeicher,
 // veröffentlicht nur Summen und Länder ab 10 Uhren (AD-26, AD-27).
+// Der Hinweis auf die Seite Enterprise Architektur steht nur da, solange sie gebaut wird (DU_EA, features.ts).
 import Base from '../../layouts/Base.astro';
 import OperatorAddress from '../../components/OperatorAddress.astro';
+import { eaEnabled } from '../../features';
 import { operator } from '../../imprint';
+
+const ea = eaEnabled();
 ---
 
 <Base
@@ -146,8 +150,8 @@ import { operator } from '../../imprint';
 
     <h2>Kontakt per E-Mail</h2>
     <p>
-      Wer eine E-Mail an <a href={`mailto:${operator.email}`}>{operator.email}</a> schreibt, zum Beispiel über die
-      Seite Enterprise Architektur, übermittelt die eigene E-Mail-Adresse, den Inhalt der Nachricht und alle
+      Wer eine E-Mail an <a href={`mailto:${operator.email}`}>{operator.email}</a> schreibt{ea ? ', zum Beispiel über die Seite Enterprise Architektur' : ''},
+      übermittelt die eigene E-Mail-Adresse, den Inhalt der Nachricht und alle
       weiteren Angaben darin, etwa Name oder Firma. Diese Daten dienen nur dazu, die Anfrage zu beantworten und
       eine mögliche Zusammenarbeit vorzubereiten.
     </p>

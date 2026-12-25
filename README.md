@@ -163,6 +163,32 @@ cd infra && DU_STAGE=prod npx cdk synth          # fails with the same list whil
 git tag v1.0.0 && git push origin v1.0.0         # release (only after check:release passes)
 ```
 
+### Microseite Enterprise Architektur ein-/ausblenden
+
+The build switch `DU_EA` (`site/src/features.ts`, `eaEnabled()`) shows or hides the consulting microsite
+Enterprise Architektur, e.g. to release www without it while its texts still contain `PLATZHALTER`.
+
+| `DU_EA` | Effect |
+| --- | --- |
+| unset or empty | default from `EA_DEFAULT` in `site/src/features.ts`: `on` |
+| `on` | as today: `/de/enterprise-architektur/` and `/en/enterprise-architecture/` are built, the home page shows three cards, the EA card links to the microsite |
+| `off` | no EA page and no EA asset (stylesheet, portrait stand-in) is built; the home page shows two cards and does not mention EA in its description and intro; the privacy pages keep the section on contact by e-mail without the hint to the EA page |
+| anything else (e.g. `aus`, `true`) | the build fails and names the value and the allowed values |
+
+The value is trimmed and case-insensitive (` Off ` = `off`). The workflows read it from GitHub repository
+variables (Settings → Secrets and variables → Actions → Variables), so the operator switches without a code
+change: `DU_EA_TEST` for test (`deploy-test.yml`, which also builds and tests once with `DU_EA=off`) and
+`DU_EA_PROD` for www (`deploy-prod.yml`, and the prod build in `deploy-test.yml`). A change takes effect with
+the next deploy. With `off` the release gate does not name any EA file; the gate itself is unchanged. The
+redirect of `/enterprise-architektur/` (CloudFront Function) stays and leads to the 404 page while `off`.
+
+```sh
+DU_EA=off npm test                                                    # build and all suites without EA
+DU_EA=off DU_STAGE=prod npm run build && npm run check:release -w site # release gate without EA files
+```
+
+Step-by-step guide for the operator (German): [docs/admin-ea-schalter.md](docs/admin-ea-schalter.md).
+
 ### Steps of the operator for the first release (Story 1)
 
 1. Deliver the imprint data (name, postal address, e-mail, UID if any) and enter it in
