@@ -1,0 +1,42 @@
+{
+  "slug": "windsurf-nose-guard",
+  "order": 3,
+  "status": "visible",
+  "price": null,
+  "name": {
+    "de": "Windsurf Nose Guard",
+    "en": "Windsurf Nose Guard"
+  },
+  "short": {
+    "de": "Schützt die Nase deines Windsurfboards vor Schlägen und Kratzern.",
+    "en": "Protects the nose of your windsurf board from knocks and scratches."
+  },
+  "description": {
+    "de": [
+      "Der Windsurf Nose Guard sitzt wie eine Kappe auf der Nase deines Boards und wird mit einer Kordel festgezogen. Er fängt Schläge ab, wenn das Board am Strand liegt, transportiert wird oder beim Sturz der Gabelbaum auf die Nase trifft.",
+      "Entworfen und selbst auf dem Wasser getestet.",
+      "PLATZHALTER: Passende Boards, Farben, Material, Masse und Lieferumfang."
+    ],
+    "en": [
+      "The Windsurf Nose Guard sits on the nose of your board like a cap and is tightened with a cord. It takes the knocks when the board lies on the beach, is carried around or the boom hits the nose in a fall.",
+      "Designed and tested on the water.",
+      "PLATZHALTER: Compatible boards, colours, material, dimensions and what is in the box."
+    ]
+  },
+  "images": [
+    {
+      "file": "windsurf-nose-guard.png",
+      "alt": {
+        "de": "Windsurf Nose Guard: gelbe Schutzkappe mit Schriftzug «Board Protect» und Kordel, 3D-Darstellung",
+        "en": "Windsurf Nose Guard: yellow protective cap with the lettering «Board Protect» and a cord, 3D rendering"
+      }
+    },
+    {
+      "file": "windsurf-nose-guard-render.png",
+      "alt": {
+        "de": "Windsurf Nose Guard freigestellt, Blick in die Kappe",
+        "en": "Windsurf Nose Guard cut out, view into the cap"
+      }
+    }
+  ]
+}

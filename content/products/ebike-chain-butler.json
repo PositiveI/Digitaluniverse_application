@@ -1,0 +1,35 @@
+{
+  "slug": "ebike-chain-butler",
+  "order": 1,
+  "status": "visible",
+  "price": null,
+  "name": {
+    "de": "EBike Chain Butler",
+    "en": "EBike Chain Butler"
+  },
+  "short": {
+    "de": "Die Kette deines E-Bikes reinigen – ohne schmutzige Hände und ohne fremde Hilfe.",
+    "en": "Clean the chain of your e-bike – without dirty hands and without a helping hand."
+  },
+  "description": {
+    "de": [
+      "Mit dem EBike Chain Butler reinigst du die Kette deines E-Bikes allein und ohne schmutzige Hände. Du brauchst niemanden, der das Velo hält oder die Kurbel dreht.",
+      "Er ist einfach zu montieren und genauso einfach wieder zu entfernen.",
+      "PLATZHALTER: Material, Masse, Gewicht und Lieferumfang."
+    ],
+    "en": [
+      "With the EBike Chain Butler you clean the chain of your e-bike on your own and without dirty hands. Nobody has to hold the bike or turn the crank for you.",
+      "It is easy to fit and just as easy to remove.",
+      "PLATZHALTER: Material, dimensions, weight and what is in the box."
+    ]
+  },
+  "images": [
+    {
+      "file": "ebike-chain-butler.png",
+      "alt": {
+        "de": "EBike Chain Butler: gelbe Halteplatte mit Schriftzug «eChain Butler» und geflochtener Kordel, 3D-Darstellung",
+        "en": "EBike Chain Butler: yellow holding plate with the lettering «eChain Butler» and a braided cord, 3D rendering"
+      }
+    }
+  ]
+}

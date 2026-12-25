@@ -1,0 +1,34 @@
+---
+// Absence notice (E04-REQ-46): shown only while content/shop.json holds an absence text for the
+// page language; otherwise nothing is rendered.
+import { hasAbsence, shopUi, type ShopSettings } from '../../shop';
+import type { Lang } from '../../i18n';
+
+interface Props {
+  lang: Lang;
+  settings: ShopSettings;
+}
+
+const { lang, settings } = Astro.props;
+const show = hasAbsence(settings, lang);
+---
+
+{
+  show && (
+    <aside class="absence" role="note" aria-label={shopUi[lang].absenceLabel} data-shop-absence>
+      <p>{settings.absence[lang].trim()}</p>
+    </aside>
+  )
+}
+
+<style>
+  .absence {
+    border: 1px solid var(--outline);
+    border-radius: var(--rounded-md);
+    padding: var(--space-4) var(--space-6);
+    background: var(--surface-raised);
+  }
+  .absence p {
+    margin: 0;
+  }
+</style>

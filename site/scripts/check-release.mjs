@@ -37,7 +37,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     for (const file of hits) console.error(`  - site/dist/${file}`);
     console.error(
       'Fill in the missing data before releasing to www (operator data: site/src/imprint.ts; ' +
-        'consulting microsite texts and portrait: site/src/consulting.ts, site/src/assets/portrait-placeholder.svg).',
+        'consulting microsite texts and portrait: site/src/consulting.ts, site/src/assets/portrait-placeholder.svg; ' +
+        'shop: content/products/*.json, content/shop.json).',
     );
     process.exit(1);
   }

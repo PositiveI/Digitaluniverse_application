@@ -12,6 +12,7 @@ import { areaStatus, areas } from '../src/areas';
 import { consulting, consultingPath, portraitPending, referenceLine, references, type Reference } from '../src/consulting';
 import { alternatePath, languages, pagePath, ui, type Lang } from '../src/i18n';
 import { operator } from '../src/imprint';
+import { formatPrice, listedProducts, productImages, shopEnabled, shopPath, shopSettings, shopUi } from '../src/shop';
 
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
 
@@ -61,6 +62,11 @@ describe('build output', () => {
 
   const files = htmlFiles(dist);
 
+  // E04: the shop pages exist on test only; DU_STAGE=prod (deploy-prod.yml) builds none (Decision prod).
+  const shopPages = shopEnabled()
+    ? (['de', 'en'] as const).flatMap((lang) => [shopPath(lang), ...listedProducts().map((p) => shopPath(lang, p.slug))])
+    : [];
+
   it('contains the expected pages', () => {
     expect(files.map(urlPath).sort()).toEqual(
       [
@@ -75,8 +81,87 @@ describe('build output', () => {
         '/en/imprint/',
         '/en/privacy/',
         '/en/windsports/',
+        ...shopPages,
       ].sort(),
     );
+  });
+
+  if (shopEnabled()) {
+    it('E04: builds the catalogue and one page per listed product and language', () => {
+      expect(shopPages).toHaveLength(2 * (1 + listedProducts().length));
+    });
+
+    for (const lang of ['de', 'en'] as const) {
+      const t = shopUi[lang];
+      const read = (path: string) => readFileSync(join(dist, ...path.split('/').filter(Boolean), 'index.html'), 'utf8');
+      const main = (html: string) => /<main\b[^>]*>([\s\S]*)<\/main>/.exec(html)?.[1] ?? '';
+      const expectPrice = (fragment: string, price: number | null, where: string) => {
+        const prices = [...fragment.matchAll(/<span\b[^>]*data-price[^>]*>([\s\S]*?)<\/span><\/span><\/span>/g)];
+        expect(prices.length, where).toBeGreaterThan(0);
+        for (const p of prices) {
+          expect(p[1], where).toContain(formatPrice(price));
+          expect(p[1], where).toContain(t.shipping);
+          expect(p[1], where).toContain(shopSettings.vatNote[lang]);
+        }
+      };
+
+      it(`E04-REQ-01/39/43/46: ${shopPath(lang)} lists the 4 products in its language`, () => {
+        const html = main(read(shopPath(lang)));
+        const cards = [...html.matchAll(/<a\b([^>]*data-product-card="([^"]+)"[^>]*)>([\s\S]*?)<\/a>/g)];
+        expect(cards.map((c) => c[2])).toEqual(listedProducts().map((p) => p.slug));
+        cards.forEach((card, i) => {
+          const product = listedProducts()[i];
+          expect(card[1]).toContain(`href="${shopPath(lang, product.slug)}"`);
+          expect(card[3]).toContain(product.name[lang]);
+          expect(card[3]).toContain(product.short[lang]);
+          expect(card[3]).toMatch(/<img\b[^>]*src="\/_astro\/[^"]+"[^>]*alt="[^"]+"/);
+          expectPrice(card[3], product.price, product.slug);
+          expect(card[3].includes(t.soldOut)).toBe(product.status === 'sold-out');
+        });
+        expect(html.match(/class="grad"/g)).toHaveLength(1);
+        expect(html.includes('data-shop-absence')).toBe(shopSettings.absence[lang].trim() !== '');
+      });
+
+      for (const product of listedProducts()) {
+        it(`E04-REQ-02/03/04/39/43/46, INV-2: ${shopPath(lang, product.slug)} has its content and required notes`, () => {
+          const html = main(read(shopPath(lang, product.slug)));
+          expect(html).toContain(`<h1`);
+          expect(html).toContain(product.name[lang]);
+          for (const paragraph of product.description[lang]) expect(html).toContain(paragraph);
+          expect(html.match(/<img\b[^>]*src="\/_astro\/[^"]+"/g)).toHaveLength(product.images.length);
+          // Photos are delivered optimised (webp), never as the PNG/JPEG original.
+          for (const m of html.matchAll(/<img\b[^>]*src="(\/_astro\/[^"]+)"/g)) expect(m[1]).toMatch(/\.(webp|avif|svg)$/);
+          expectPrice(html, product.price, product.slug);
+          expect(html).toContain(t.delivery);
+          expect(html).toMatch(new RegExp(`data-swiss-only[\\s\\S]*fill="#DA291C"[\\s\\S]*${t.swissOnly}`));
+          expect(html).toContain(`href="${shopPath(lang)}"`);
+          expect(html.includes(t.soldOut)).toBe(product.status === 'sold-out');
+          expect(html.includes('data-shop-absence')).toBe(shopSettings.absence[lang].trim() !== '');
+        });
+      }
+    }
+  } else {
+    it('Decision prod: no shop directory with DU_STAGE=prod', () => {
+      expect(existsSync(join(dist, 'de', 'shop'))).toBe(false);
+      expect(existsSync(join(dist, 'en', 'shop'))).toBe(false);
+      for (const file of files) expect(readFileSync(file, 'utf8')).not.toContain('/shop/');
+    });
+
+    it('Decision prod: no shop image and no shop PLATZHALTER asset in /_astro/ with DU_STAGE=prod', () => {
+      const images = Object.keys(productImages).map((name) => name.replace(/\.[^.]+$/, ''));
+      for (const asset of readdirSync(join(dist, '_astro'))) {
+        expect(images.some((name) => asset.startsWith(`${name}.`)), asset).toBe(false);
+        // The consulting portrait placeholder blocks the release on purpose until the portrait is delivered (E03-REQ-17).
+        if (asset.startsWith('portrait-placeholder.')) continue;
+        if (/\.(svg|css|js)$/.test(asset)) expect(readFileSync(join(dist, '_astro', asset), 'utf8'), asset).not.toContain('PLATZHALTER');
+      }
+    });
+  }
+
+  it('E01-REQ-11: the area card «3D-Druckteile» still says «Shop folgt» without a link', () => {
+    const html = readFileSync(join(dist, 'de', 'index.html'), 'utf8');
+    expect(html).toMatch(/<div\b[^>]*data-area-card="3d-druckteile"[^>]*>[\s\S]*?Shop folgt/);
+    expect(html).not.toContain('href="/de/shop/');
   });
 
   for (const file of files) {

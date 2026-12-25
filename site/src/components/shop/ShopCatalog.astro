@@ -1,0 +1,84 @@
+---
+// Shop catalogue /{de,en}/shop/ (E04-REQ-01): stage with pill, title with one gradient highlight
+// and intro, the absence notice if set (E04-REQ-46), then a card per listed product.
+// Hidden products never appear (E04-REQ-06). Products and settings come in as props (tests).
+import Base from '../../layouts/Base.astro';
+import ProductCard from './ProductCard.astro';
+import AbsenceNote from './AbsenceNote.astro';
+import { listedProducts, shopUi, type Product, type ShopSettings } from '../../shop';
+import type { Lang } from '../../i18n';
+
+interface Props {
+  lang: Lang;
+  products: readonly Product[];
+  settings: ShopSettings;
+}
+
+const { lang, products, settings } = Astro.props;
+const t = shopUi[lang];
+const listed = listedProducts(products);
+---
+
+<Base lang={lang} title={t.title} description={t.description}>
+  <section class="stage wrap">
+    <span class="pill">{t.pill}</span>
+    <h1>{t.headingBefore}<span class="grad">{t.headingHighlight}</span>{t.headingAfter}</h1>
+    <p class="intro">{t.intro}</p>
+  </section>
+  <div class="wrap absence-wrap">
+    <AbsenceNote lang={lang} settings={settings} />
+  </div>
+  <section class="products wrap" aria-label={t.productsLabel}>
+    {listed.map((product) => <ProductCard product={product} lang={lang} vatNote={settings.vatNote[lang]} />)}
+  </section>
+</Base>
+
+<style>
+  .stage {
+    padding-top: var(--space-18);
+    padding-bottom: var(--space-12);
+    text-align: center;
+  }
+  h1 {
+    max-width: 880px;
+    margin: var(--space-4) auto 18px;
+    font-size: var(--text-display);
+    line-height: 1.06;
+    letter-spacing: -0.02em;
+  }
+  .intro {
+    max-width: 620px;
+    margin: 0 auto;
+    font-size: var(--text-body-lg);
+    color: var(--ink-muted);
+  }
+  .absence-wrap:has(> [data-shop-absence]) {
+    padding-bottom: var(--space-8);
+  }
+  .products {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 18px;
+    padding-bottom: var(--section-gap);
+  }
+  @media (min-width: 900px) {
+    .products {
+      grid-template-columns: repeat(2, 1fr);
+    }
+  }
+  @media (min-width: 1100px) {
+    .products {
+      grid-template-columns: repeat(4, 1fr);
+    }
+  }
+  @media (max-width: 899.98px) {
+    .stage {
+      padding-top: var(--space-12);
+      padding-bottom: var(--space-8);
+    }
+    h1 {
+      font-size: var(--text-display-mobile);
+      line-height: 1.1;
+    }
+  }
+</style>

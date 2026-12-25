@@ -1,0 +1,42 @@
+{
+  "slug": "sup-board-lock",
+  "order": 2,
+  "status": "visible",
+  "price": null,
+  "name": {
+    "de": "SUP Board Lock",
+    "en": "SUP Board Lock"
+  },
+  "short": {
+    "de": "Ein Schloss für dein SUP-Board, das im Finnenkasten sitzt.",
+    "en": "A lock for your SUP board that sits in the fin box."
+  },
+  "description": {
+    "de": [
+      "Das SUP Board Lock wird in den Finnenkasten deines Boards geschoben und dort verriegelt. So sicherst du das Board, wenn es am Strand, auf dem Dachträger oder im Keller liegt.",
+      "Entworfen und selbst auf dem Wasser getestet.",
+      "PLATZHALTER: Passende Finnenkästen, Material, Masse und Lieferumfang."
+    ],
+    "en": [
+      "The SUP Board Lock slides into the fin box of your board and locks there. Use it to secure the board on the beach, on the roof rack or in the cellar.",
+      "Designed and tested on the water.",
+      "PLATZHALTER: Compatible fin boxes, material, dimensions and what is in the box."
+    ]
+  },
+  "images": [
+    {
+      "file": "sup-board-lock.png",
+      "alt": {
+        "de": "SUP Board Lock: helles Teil für den Finnenkasten mit rotem Riegel und grünem Schlüssel, 3D-Darstellung",
+        "en": "SUP Board Lock: light-coloured fin box part with a red latch and a green key, 3D rendering"
+      }
+    },
+    {
+      "file": "sup-board-lock-render.png",
+      "alt": {
+        "de": "SUP Board Lock freigestellt, Riegel und Schlüssel eingesetzt",
+        "en": "SUP Board Lock cut out, latch and key in place"
+      }
+    }
+  ]
+}

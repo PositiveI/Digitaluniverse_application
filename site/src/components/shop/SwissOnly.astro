@@ -1,0 +1,32 @@
+---
+// Notice «Lieferung nur Schweiz» (E04-REQ-04) with the Swiss flag: the only place where the flag
+// may appear (BRAND.md «Logo»). Inline SVG, 16px: red square, white cross.
+import { shopUi } from '../../shop';
+import type { Lang } from '../../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+---
+
+<span class="swiss-only" data-swiss-only>
+  <svg class="flag" width="16" height="16" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+    <rect width="32" height="32" rx="3" fill="#DA291C"></rect>
+    <path d="M13 6h6v7h7v6h-7v7h-6v-7H6v-6h7z" fill="#FFFFFF"></path>
+  </svg>
+  <span>{shopUi[lang].swissOnly}</span>
+</span>
+
+<style>
+  .swiss-only {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .flag {
+    flex: none;
+    display: block;
+  }
+</style>

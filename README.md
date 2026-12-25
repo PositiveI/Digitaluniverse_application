@@ -132,3 +132,34 @@ The home page shows the areas from `site/src/areas.ts`. A card links only when i
 The budget `du-monthly-cost` (USD 5 per month) e-mails `info@digitaluniverse.ch`.
 CloudFront access logs are written to the access log bucket (output `AccessLogBucketName`,
 prefix `cloudfront/`) and kept 395 days.
+
+## Shop
+
+The shop (3D-printed parts) is built on `test` only for now: `/de/shop/` (catalogue) and
+`/de/shop/<slug>/` (product page), the same paths under `/en/`. Slugs are equal in both languages,
+so the language switch leads to the same product. There is no cart or order form yet.
+
+- **Products:** one file per product in `content/products/<slug>.json` (file name = `slug`) with
+  `order`, `status`, `price`, `name`, `short`, `description` (paragraphs) and `images`, texts in `de` and `en`.
+  Images live in `content/products/images/`. The build fails with a clear error on a broken file
+  (file name ≠ slug, unknown status, empty text, missing image).
+- **Status:** `visible` (listed), `sold-out` (listed with «Ausverkauft» / «Sold out»), `hidden`
+  (no catalogue entry, no page, no teaser).
+- **Price:** integer in Rappen incl. shipping within Switzerland and VAT (`3900` = CHF 39.00);
+  `null` while not delivered (shown as `CHF PLATZHALTER`).
+- **Settings:** `content/shop.json` holds the VAT note shown with every price and the absence text.
+  A text in `absence.de` / `absence.en` appears on the catalogue and every product page; an empty
+  string shows nothing. Change it and deploy.
+- **Teaser:** `site/src/components/shop/ProductTeaser.astro` (`slug`, `lang`) shows name, image and price
+  with one link to the product page; it renders nothing for an unknown or hidden product.
+- **Stage:** with `DU_STAGE=prod` (set on the job in `deploy-prod.yml`) no shop page and no teaser is
+  built, so `www` has no shop until it goes live. `DU_STAGE=prod npm test` checks that locally.
+- **Placeholders:** missing facts (prices, material and dimensions, VAT note) are marked `PLATZHALTER`
+  in the product files and in `content/shop.json`; `check:release` names them.
+- **Images:** PNG or JPEG files in `content/products/images/` (at most ~1400 px wide); the build
+  delivers them as webp under `/_astro/`. The current images are 3D renderings from the operator;
+  BRAND.md «Bildwelt» asks for photos of the real parts in use, to be added before go-live.
+
+Steps of the operator: (1) deliver the prices in CHF, material, dimensions and what is in the box,
+and photos of the parts in use; (2) check the drafted product texts and the VAT note in
+`content/shop.json`; (3) review the shop on `test.digitaluniverse.ch` and approve it.
