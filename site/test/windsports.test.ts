@@ -10,6 +10,7 @@ import FeatureCard from '../src/components/FeatureCard.astro';
 import WindsportsFeatures from '../src/components/WindsportsFeatures.astro';
 import { pagePath, type Lang } from '../src/i18n';
 import { features, splitFeatures, storeUrl, windsportsPath, windsportsText, type Feature } from '../src/windsports';
+import { shopEnabled } from '../src/shop';
 
 const langs = ['de', 'en'] as const;
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
@@ -51,7 +52,8 @@ describe('windsports data', () => {
     expect(german).toMatch(/\b(du|dein|deine|deinen|deiner|dir|dich)\b/);
   });
 
-  it('E02-REQ-06: no shop link or teaser text, no PLATZHALTER in visible texts', () => {
+  // Shop links come only from the teasers, stage-dependent (WindsportsShop; windsports-shop.test.ts).
+  it('E02-REQ-06: page texts carry no shop link and no PLATZHALTER', () => {
     for (const lang of langs) {
       const texts = [...Object.values(windsportsText[lang]), ...features.flatMap((f) => [f.title[lang], f.text[lang]])];
       for (const text of texts) {
@@ -164,6 +166,8 @@ describe('built microsite', () => {
 
   const read = (path: string) => readFileSync(join(dist, ...path.split('/').filter(Boolean), 'index.html'), 'utf8');
   const main = (html: string) => /<main\b[^>]*>([\s\S]*)<\/main>/.exec(html)?.[1] ?? '';
+  /** The page without the shop section (Story 3.3), which only exists when the shop is enabled. */
+  const withoutShop = (html: string) => html.replace(/<section\b[^>]*data-shop-band[\s\S]*?<\/section>/, '');
   const cards = (html: string) =>
     [...html.matchAll(/<article\b[^>]*data-feature="([^"]+)"[^>]*>([\s\S]*?)<\/article>/g)].map((m) => ({
       id: m[1],
@@ -212,7 +216,8 @@ describe('built microsite', () => {
         expect(shot.alt[lang].trim()).not.toBe('');
         expect(imgs[0]).toMatch(/\swidth="\d+"/);
       });
-      expect(visible(main(html))).not.toContain('PLATZHALTER');
+      // Prices still marked PLATZHALTER come from content/products in the shop section (test only, like the shop).
+      expect(visible(withoutShop(main(html)))).not.toContain('PLATZHALTER');
     });
 
     it(`E02-REQ-23: ${path} lists every feature without screenshot under «${windsportsText[lang].moreHeading}», each feature once`, () => {
@@ -276,10 +281,13 @@ describe('built microsite', () => {
       expect(html).toContain(`href="${storeUrl}"`);
     });
 
-    it(`E02-REQ-06: ${path} has no shop link and no teaser`, () => {
+    it(`E02-REQ-06/17: ${path} links into the shop only from the shop section, and only when the shop is enabled`, () => {
       const html = read(path);
-      expect(html).not.toMatch(/href="\/(de|en)\/shop/);
-      expect(html).not.toContain('data-teaser');
+      const rest = withoutShop(html);
+      expect(rest).not.toMatch(/href="\/(de|en)\/shop/);
+      expect(rest).not.toContain('data-product-teaser');
+      expect(html.includes('data-shop-band')).toBe(shopEnabled());
+      if (!shopEnabled()) expect(html).not.toMatch(/href="[^"]*\/shop\//);
     });
 
     it(`${path} shows no area cards (no links to 3D-printed parts or enterprise architecture)`, () => {

@@ -1,7 +1,8 @@
 // Microsite Windsports (E02): path, Connect IQ Store link, page texts and the app features
 // in both languages. One source for the page and the tests. The page texts live here and not
 // in i18n.ts so that the shared file stays untouched and later stories extend the page in one
-// place: usage figures (Story 3.2, texts stats*; logic in windsports-stats.ts), shop teasers (3.3).
+// place: usage figures (Story 3.2, texts stats*; logic in windsports-stats.ts), shop teasers
+// (Story 3.3, texts shop*, TEASER_SLUGS; section in WindsportsShop.astro).
 // Feature texts are drafted from the app code (GarminIqWindsurf) and checked by the operator.
 import type { ImageMetadata } from 'astro';
 import type { Lang } from './i18n';
@@ -24,6 +25,15 @@ export function windsportsPath(lang: Lang): string {
  * picks its language itself. Delivered by the operator on 2026-12-25.
  */
 export const storeUrl = 'https://apps.garmin.com/apps/53e2dad4-250c-4487-b459-e9ea9bb257dd';
+
+/**
+ * Products teased in the section «Teile fürs Brett» (E02-REQ-13, Decision 2026-12-25), in this order.
+ * Name, short text, price, image and status come from content/products (E02-REQ-15, AD-5).
+ */
+export const TEASER_SLUGS = ['windsurf-nose-guard', 'sup-board-lock'] as const;
+
+/** Value of the query parameter on every teaser link of the microsite (E02-REQ-17, AD-31, OKR-4). */
+export const TEASER_SRC = 'windsports';
 
 export const windsportsText = {
   de: {
@@ -50,6 +60,9 @@ export const windsportsText = {
     featuresLabel: 'Funktionen',
     featuresHeading: 'Was Windsports kann',
     moreHeading: 'Ausserdem',
+    // Shop section after the features (Story 3.3, EXPERIENCE.md «Shop-Teaser»); intro in the operator's first person.
+    shopHeading: 'Teile fürs Brett',
+    shopIntro: 'Neben Windsports entwickle ich 3D-Druckteile und teste sie selbst auf dem Wasser.',
     storeLabel: 'Connect IQ Store',
     storeHeading: 'Windsports auf deine Uhr',
     storeText: 'Gratis im Connect IQ Store. Installieren, Sportart wählen, aufs Wasser.',
@@ -81,6 +94,8 @@ export const windsportsText = {
     featuresLabel: 'Features',
     featuresHeading: 'What Windsports does',
     moreHeading: 'Also',
+    shopHeading: 'Parts for your board',
+    shopIntro: 'Besides Windsports I design 3D-printed parts and test them on the water myself.',
     storeLabel: 'Connect IQ Store',
     storeHeading: 'Get Windsports on your watch',
     storeText: 'Free in the Connect IQ Store. Install, pick your sport, go out on the water.',

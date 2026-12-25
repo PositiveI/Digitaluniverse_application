@@ -22,6 +22,7 @@ import {
   shopPath,
   shopSettings,
   shopUi,
+  teaserProduct,
   validateProduct,
   validateSettings,
   type Product,
@@ -148,6 +149,15 @@ describe('status logic (E04-REQ-05/06)', () => {
     expect(productBySlug('unknown', testProducts)).toBeUndefined();
   });
 
+  it('E02-REQ-16, T3/T5: teaserProduct = listed and with image', () => {
+    expect(teaserProduct('test-visible', testProducts)?.slug).toBe('test-visible');
+    expect(teaserProduct('test-sold-out', testProducts)?.slug).toBe('test-sold-out');
+    expect(teaserProduct('test-hidden', testProducts)).toBeUndefined();
+    expect(teaserProduct('unknown', testProducts)).toBeUndefined();
+    expect(teaserProduct('test-visible', [{ ...visible, images: [] }])).toBeUndefined();
+    expect(teaserProduct('windsurf-nose-guard')?.slug).toBe('windsurf-nose-guard');
+  });
+
   it('builds no product path for a hidden product', () => {
     const paths = productPaths(testProducts).map((p) => `${p.params.lang}/${p.params.slug}`);
     expect(paths.sort()).toEqual(
@@ -221,29 +231,54 @@ describe('prod lock (Decision prod)', () => {
 describe('components', () => {
   const container = () => AstroContainer.create();
 
-  describe('ProductTeaser (E04-REQ-07)', () => {
+  describe('ProductTeaser (E04-REQ-07, E02-REQ-15/16/17)', () => {
     const render = async (props: Record<string, unknown>) =>
       (await container()).renderToString(ProductTeaser, { props: { products: testProducts, settings, ...props } });
 
-    it.each(['de', 'en'] as const)('shows name, image and price with one link to the product page (%s)', async (lang) => {
+    it.each(['de', 'en'] as const)('shows name, short text, image and price with one link to the product page (%s)', async (lang) => {
       const html = await render({ slug: 'test-visible', lang });
       expect(html.match(/<a\b/g)).toHaveLength(1);
       expect(html).toMatch(new RegExp(`<a\\b[^>]*href="/${lang}/shop/test-visible/"`));
       expect(html).toContain('data-product-teaser="test-visible"');
       expect(html).toContain(visible.name[lang]);
+      expect(html).toContain(visible.short[lang]);
       // Dev renders /_image/?href=<file>…; the build output test checks the optimised /_astro/ file.
+      // alt="": the name is already in the link (EXPERIENCE.md «Accessibility Floor»).
       const file = visible.images[0].file.replace('.', '\\.');
-      expect(html).toMatch(new RegExp(`<img\\b[^>]*src="[^"]*${file}[^"]*"[^>]*alt="[^"]+"`));
+      expect(html).toMatch(new RegExp(`<img\\b[^>]*src="[^"]*${file}[^"]*"[^>]*\\salt(="")?[\\s>]`));
       expect(html).toContain('CHF 39.00');
       expect(html).toContain(shopUi[lang].shipping);
       expect(html).toContain(settings.vatNote[lang]);
     });
 
-    it.each(['de', 'en'] as const)('shows the sold-out label on a sold-out product (%s)', async (lang) => {
+    it.each(['de', 'en'] as const)('shows the status line «%s» with the arrow hidden from screen readers', async (lang) => {
+      const html = await render({ slug: 'test-visible', lang });
+      const status = html.slice(html.indexOf('data-teaser-status'));
+      expect(status).toContain(shopUi[lang].viewProduct.replace(/\s*→$/, ''));
+      expect(status).toMatch(/<span\b[^>]*aria-hidden="true"[^>]*>→<\/span>/);
+      // The name comes before short text, price and status in reading order.
+      expect(html.indexOf(visible.name[lang])).toBeLessThan(html.indexOf(visible.short[lang]));
+      expect(html.indexOf(visible.short[lang])).toBeLessThan(html.indexOf('data-price'));
+      expect(html.indexOf('data-price')).toBeLessThan(html.indexOf('data-teaser-status'));
+    });
+
+    it('E02-REQ-17: with src the link carries ?src=<value>, without src none', async () => {
+      expect(await render({ slug: 'test-visible', lang: 'de', src: 'windsports' })).toMatch(/<a\b[^>]*href="\/de\/shop\/test-visible\/\?src=windsports"/);
+      expect(await render({ slug: 'test-visible', lang: 'en' })).toMatch(/<a\b[^>]*href="\/en\/shop\/test-visible\/"/);
+    });
+
+    it.each(['de', 'en'] as const)('shows the sold-out label on a sold-out product, stays a link (%s)', async (lang) => {
       const html = await render({ slug: 'test-sold-out', lang });
       expect(html).toContain('data-product-status="sold-out"');
       expect(html).toContain(shopUi[lang].soldOut);
+      expect(html).toMatch(/<a\b[^>]*class="teaser sold"/);
+      expect(html.indexOf(shopUi[lang].soldOut)).toBeLessThan(html.indexOf(soldOut.name[lang]));
       expect(await render({ slug: 'test-visible', lang })).not.toContain(shopUi[lang].soldOut);
+    });
+
+    it('T5: renders nothing for a product without image', async () => {
+      const noImage: Product = { ...visible, slug: 'test-no-image', images: [] };
+      expect((await render({ slug: 'test-no-image', lang: 'de', products: [noImage] })).trim()).toBe('');
     });
 
     it('renders the real products by default', async () => {
@@ -330,6 +365,15 @@ describe('components', () => {
         props: { lang, product, settings: s },
         request: new Request(`https://test.digitaluniverse.ch/${lang}/shop/${product.slug}/`),
       });
+
+    it.each(['de', 'en'] as const)('E02-REQ-33: canonical on www without query, also when opened with ?src= (%s)', async (lang) => {
+      const html = await (await container()).renderToString(ProductPage, {
+        props: { lang, product: visible, settings },
+        request: new Request(`https://test.digitaluniverse.ch/${lang}/shop/${visible.slug}/?src=windsports`),
+      });
+      expect(html.match(/<link\b[^>]*rel="canonical"/g)).toHaveLength(1);
+      expect(html).toContain(`<link rel="canonical" href="https://www.digitaluniverse.ch/${lang}/shop/${visible.slug}/">`);
+    });
 
     it.each(['de', 'en'] as const)('E04-REQ-02/03/04/39/43: required notes in %s', async (lang) => {
       const html = await render(lang, visible);
