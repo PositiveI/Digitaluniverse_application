@@ -65,9 +65,9 @@ describe('stack layout (AD-1, AD-11)', () => {
 });
 
 describe('du-test-cert', () => {
-  it('requests a DNS-validated certificate for test.digitaluniverse.ch without hosted zone', () => {
+  it('requests a DNS-validated wildcard certificate (*.digitaluniverse.ch) without hosted zone', () => {
     cert.hasResourceProperties('AWS::CertificateManager::Certificate', {
-      DomainName: 'test.digitaluniverse.ch',
+      DomainName: '*.digitaluniverse.ch',
       ValidationMethod: 'DNS',
       DomainValidationOptions: Match.absent(),
     });

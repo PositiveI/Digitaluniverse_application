@@ -16,6 +16,11 @@ export interface WebStageProps {
   readonly stage: string;
   /** Public host name, e.g. "test.digitaluniverse.ch". DNS stays at Hoststar (no Route 53). */
   readonly domainName: string;
+  /**
+   * Name on the certificate. A wildcard (*.digitaluniverse.ch) keeps the ACM validation record
+   * at _<hash>.digitaluniverse.ch: Hoststar refuses a CNAME on a host that has records below it.
+   */
+  readonly certificateDomainName: string;
   /** Account (and main region) for the web stack; the certificate stack goes to us-east-1. */
   readonly env: Required<Environment>;
   /** Tags of both stacks (AD-11). */
@@ -35,7 +40,7 @@ export class WebStage {
   readonly logBucket: s3.Bucket;
 
   constructor(app: App, props: WebStageProps) {
-    const { stage, domainName, env, tags, siteDir } = props;
+    const { stage, domainName, certificateDomainName, env, tags, siteDir } = props;
 
     const certStackName = `du-${stage}-cert`;
     this.certStack = new Stack(app, certStackName, {
@@ -47,8 +52,8 @@ export class WebStage {
     });
     // DNS validation without a hosted zone: CloudFormation waits until the operator has
     // added the validation CNAME at Hoststar.
-    const certificate = new acm.Certificate(this.certStack, 'Certificate', {
-      domainName,
+    const certificate = new acm.Certificate(this.certStack, 'WildcardCertificate', {
+      domainName: certificateDomainName,
       validation: acm.CertificateValidation.fromDns(),
       certificateName: `du-${stage}`,
     });

@@ -34,6 +34,7 @@ export function buildDuApp(app: App, options: DuAppOptions) {
   const test = new WebStage(app, {
     stage: 'test',
     domainName: 'test.digitaluniverse.ch',
+    certificateDomainName: '*.digitaluniverse.ch',
     env,
     tags: PROJECT_TAGS,
     siteDir: options.siteDir,
