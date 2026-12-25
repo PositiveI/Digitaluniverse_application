@@ -1,6 +1,7 @@
 // Login of the admin (AD-21, E04-REQ-24): Cognito hosted UI with the authorization code flow and PKCE,
 // public client without secret. State, code verifier and return path live in sessionStorage only, as does
-// the access token; no cookie, no persistent browser storage. Pure functions first, browser code below.
+// the access token and the display claims of the ID token (e-mail, user name; Story 2.4); no cookie, no
+// persistent browser storage. Pure functions first, browser code below.
 
 /** Values from /admin/config.json (written by the deploy, infra/lib/web-stage.ts). */
 export interface AdminConfig {
@@ -13,6 +14,51 @@ export interface AdminConfig {
 
 export const TOKEN_KEY = 'du-admin-token';
 export const LOGIN_KEY = 'du-admin-login';
+/** Display claims of the ID token (e-mail, Cognito user name); the ID token itself is not kept. */
+export const USER_KEY = 'du-admin-user';
+
+/** Who is signed in, for the display of «by» in the product log (Story 2.4 deviation 5). */
+export interface UserClaims {
+  readonly username?: string;
+  readonly email?: string;
+}
+
+/**
+ * Reads `email` and `cognito:username` from the payload of an ID token (no signature check: display only;
+ * the API checks the access token). Undefined when the token is not a JWT.
+ */
+export function idTokenClaims(idToken: unknown): UserClaims | undefined {
+  if (typeof idToken !== 'string') return undefined;
+  const part = idToken.split('.')[1];
+  if (!part) return undefined;
+  try {
+    const b64 = part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '=');
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const claims = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+    if (typeof claims !== 'object' || claims === null) return undefined;
+    const c = claims as Record<string, unknown>;
+    const username = c['cognito:username'] ?? c.username;
+    return {
+      ...(typeof username === 'string' && username !== '' ? { username } : {}),
+      ...(typeof c.email === 'string' && c.email !== '' ? { email: c.email } : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+export function parseUser(text: string | null): UserClaims {
+  if (!text) return {};
+  try {
+    const u = JSON.parse(text) as Record<string, unknown>;
+    return {
+      ...(typeof u.username === 'string' ? { username: u.username } : {}),
+      ...(typeof u.email === 'string' ? { email: u.email } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
 
 export function parseConfig(data: unknown): AdminConfig | undefined {
   if (typeof data !== 'object' || data === null) return undefined;
@@ -137,12 +183,20 @@ export async function finishLogin(config: AdminConfig, params: URLSearchParams):
     body: request.body,
   });
   if (!response.ok) return undefined;
-  const data = (await response.json()) as { access_token?: unknown; expires_in?: unknown };
+  const data = (await response.json()) as { access_token?: unknown; expires_in?: unknown; id_token?: unknown };
   if (typeof data.access_token !== 'string') return undefined;
   const expiresIn = typeof data.expires_in === 'number' ? data.expires_in : 3600;
   const token: StoredToken = { accessToken: data.access_token, expiresAt: Date.now() + expiresIn * 1000 };
   sessionStorage.setItem(TOKEN_KEY, JSON.stringify(token));
+  const claims = idTokenClaims(data.id_token);
+  if (claims) sessionStorage.setItem(USER_KEY, JSON.stringify(claims));
+  else sessionStorage.removeItem(USER_KEY);
   return pending.returnTo;
+}
+
+/** The signed-in operator as far as known (empty before the first login with an ID token). */
+export function storedUser(): UserClaims {
+  return parseUser(sessionStorage.getItem(USER_KEY));
 }
 
 /** Abmelden: empties sessionStorage and ends the Cognito session. */

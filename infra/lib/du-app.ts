@@ -1,7 +1,7 @@
 import { Tags, type App } from 'aws-cdk-lib';
 import type { ApiData } from '../../api/src/orders-public.ts';
 import { formatBlocker, releaseBlockers } from '../../shared/src/release-check.ts';
-import { CONTENT_DIR, loadApiData } from './api-data.ts';
+import { CATALOG_FILE, CONTENT_DIR, loadApiData } from './api-data.ts';
 import { ApiStage, MAIL_DOMAIN } from './api-stage.ts';
 import { SharedStack } from './shared-stack.ts';
 import { WebStage } from './web-stage.ts';
@@ -31,20 +31,23 @@ export interface DuAppOptions {
   readonly prodRelease?: boolean;
   /** content/ directory checked by the release gate; defaults to the repository's content/. */
   readonly contentDir?: string;
+  /** Catalogue the site was built with (Story 2.4), checked by the release gate; defaults to site/.build/catalog.json. */
+  readonly catalogFile?: string;
   /** Data bundled into the order API; defaults to the files in content/ (api-data.ts). */
   readonly apiData?: ApiData;
 }
 
 /**
- * Story 2.3 «Release-Sperre» (replaces the shop lock of AD-23): throws and lists every release blocker
- * (PLATZHALTER in the site build, visible product without price, listed product with a rendering).
+ * Story 2.3 «Release-Sperre» (replaces the shop lock of AD-23), Story 2.4: throws and lists every release
+ * blocker (PLATZHALTER in the site build, in content/shop.json or the Twint QR; build catalogue missing or
+ * listing a product that may not be listed on www).
  * The same rules as `npm run check:release -w site` (shared/src/release-check.ts).
  */
-export function assertReleaseReady(siteDir: string, contentDir: string = CONTENT_DIR): void {
-  const blockers = releaseBlockers(siteDir, contentDir);
+export function assertReleaseReady(siteDir: string, contentDir: string = CONTENT_DIR, catalogFile: string = CATALOG_FILE): void {
+  const blockers = releaseBlockers(siteDir, contentDir, catalogFile);
   if (blockers.length > 0) {
     throw new Error(
-      `Prod release blocked: ${blockers.length} release blocker(s):\n${blockers.map((b) => `  - ${formatBlocker(b, siteDir)}`).join('\n')}\n` +
+      `Prod release blocked: ${blockers.length} release blocker(s):\n${blockers.map((b) => `  - ${formatBlocker(b, siteDir, catalogFile)}`).join('\n')}\n` +
         'Deliver the missing data and remove the markers (README «Release to www»).',
     );
   }
@@ -82,12 +85,13 @@ export function buildDuApp(app: App, options: DuAppOptions) {
     siteDir: options.siteDir,
     apiDomainName: testApi.apiDomainName,
     adminConfig: testApi.adminConfig,
+    shopBucket: testApi.shopBucket,
     // D-5: the usage-figures job runs on test too, with the same source.
     windsportsRaw: WINDSPORTS_RAW,
     alarmEmail: OPERATOR_EMAIL,
   });
 
-  if (options.prodRelease) assertReleaseReady(options.siteDir, options.contentDir);
+  if (options.prodRelease) assertReleaseReady(options.siteDir, options.contentDir, options.catalogFile);
 
   // E01-REQ-13, E04-REQ-37: production at www, deployed by release tags v* (.github/workflows/deploy-prod.yml)
   // with shop, API (/api/*) and admin (/api/admin/*, /admin/config.json) once no release blocker is left.
@@ -103,6 +107,7 @@ export function buildDuApp(app: App, options: DuAppOptions) {
     siteDir: options.siteDir,
     apiDomainName: prodApi.apiDomainName,
     adminConfig: prodApi.adminConfig,
+    shopBucket: prodApi.shopBucket,
     windsportsRaw: WINDSPORTS_RAW,
     alarmEmail: OPERATOR_EMAIL,
   });

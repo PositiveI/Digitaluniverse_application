@@ -138,8 +138,12 @@ app with `DU_STAGE=prod`): the release is blocked and every file is named while
 
 - a file of `site/dist` contains `PLATZHALTER` (text files, and PNG files byte-wise, e.g. the
   placeholder Twint QR `shop/twint-qr.png`);
-- a product with status `visible` has `price: null` (`content/products/<slug>.json`);
-- a product that is not `hidden` shows an image marked `"rendering": true` (3D rendering instead of a photo).
+- `content/shop.json` (VAT note) or `content/shop/twint-qr.png` contains `PLATZHALTER`;
+- the catalogue the build used (`site/.build/catalog.json`, Story 2.4) is missing, invalid or lists a
+  product that may not be listed on `www`: a visible product without price, or a listed product with `PLATZHALTER` in a
+  text or alt text. Products are no longer files: they are edited in `/admin/artikel` (see «Shop»).
+  On `www` the API already refuses to list a product with `PLATZHALTER` or a 3D rendering
+  (`product_not_listable`); the public catalogue carries no rendering flag, so the gate cannot see it.
 
 Placeholders live in:
 
@@ -152,8 +156,8 @@ Placeholders live in:
   contact e-mails (2 years), not yet confirmed by the operator, and the release mark of the section on
   orders («PLATZHALTER: Entwurf, vom Betreiber zu prüfen und freizugeben. Aufbewahrung 10 Jahre rechtlich prüfen, D-3.»);
 - `site/src/components/shop/TermsPage.astro`: the release mark of the drafted terms (AGB) DE/EN;
-- `content/shop.json` (VAT note), `content/products/*.json` (prices, facts, `rendering` images),
-  `content/shop/twint-qr.png` (placeholder QR).
+- `content/shop.json` (VAT note), `content/shop/twint-qr.png` (placeholder QR);
+- the products in the admin `/admin/artikel` of each stage (prices, texts, `rendering` images).
 
 The operator releases a text by checking it and deleting its release mark.
 
@@ -242,16 +246,31 @@ release mark). The footer of every shop page links the terms of the page languag
 `kasse`, `checkout`, `bestaetigung` and `confirmation` are reserved. The area card «3D-Druckteile»
 on the home page links to the shop.
 
-- **Products:** one file per product in `content/products/<slug>.json` (file name = `slug`) with
-  `order`, `status`, `price`, `name`, `short`, `description` (paragraphs) and `images`, texts in `de` and `en`.
-  Images live in `content/products/images/`. The build fails with a clear error on a broken file
-  (file name ≠ slug, unknown key, unknown status, empty text, missing image, more than 3 images,
-  the same `order` in two files).
+- **Products (Story 2.4):** each product is a record `PRODUCT/<slug>` in the table `du-<stage>-orders`
+  with `order`, `status`, `price`, `name`, `short`, `description` (paragraphs) and `images`, texts in
+  `de` and `en`, and a `version`. The operator edits price, status, texts and order in the admin
+  `/admin/artikel` (see «Admin»); every change is written to a history (`PRODUCTLOG#<slug>`, kept 2 years)
+  and publishes the public catalogue `/data/shop/products.json` (shop bucket, output `ShopBucketName` of
+  `du-<stage>-api`, CloudFront `/data/shop/*`, `Cache-Control: public, max-age=0, must-revalidate`).
+  Images live in the shop bucket under `data/shop/img/<slug>/<id>-l|s.<ext>`; uploading and replacing
+  images comes with Story 2.5. `content/products/` is only the seed (below).
+- **Seed:** the first deploy of `du-<stage>-api` copies `content/products/*.json` and their images once
+  into the table and the bucket (custom resource `ProductsSeed`, marker `SEED/products`); existing
+  products are never overwritten, a later deploy changes nothing. A product without price is seeded
+  `hidden` (on `www` also one with `PLATZHALTER` or a rendering), so the shop starts empty.
+- **Built state and live catalogue:** `npm run build` first runs `site/scripts/fetch-catalog.mjs`: with
+  `DU_CATALOG_URL` (set by the deploy workflows) it reads the published catalogue of the stage and builds
+  exactly its listed products as pages; without it, or on 404 (first deploy), it falls back to
+  `content/products/` with the seed rules (warning); any other failure stops the build. The result is
+  `site/.build/catalog.json` (ignored by git). In the browser, catalogue, product pages and teasers load
+  the live catalogue and overlay price, status and texts; a product that is no longer listed disappears
+  from catalogue and teasers, its page says «Dieses Teil ist nicht mehr erhältlich.» and cannot be
+  bought. **A newly listed product gets its page only with the next deploy** (re-run the workflow).
 - **Status:** `visible` (listed), `sold-out` (listed with «Ausverkauft» / «Sold out»), `hidden`
   (no catalogue entry, no page, no teaser).
 - **Price:** integer in Rappen incl. shipping within Switzerland, VAT as stated in the VAT note of
-  `content/shop.json` (`3900` = CHF 39.00);
-  `null` while not delivered (shown as `CHF PLATZHALTER`).
+  `content/shop.json` (`3900` = CHF 39.00), 100 to 1'000'000; required for `visible`, optional for
+  `sold-out` and `hidden` (shown without amount).
 - **Settings:** `content/shop.json` holds `launchDate` (start of the shop on `www`, `YYYY-MM-DD`, provisional
   `2027-01-15`; the metrics count from it; a missing or invalid date fails the build), the VAT note shown
   with every price and the absence text.
@@ -262,17 +281,16 @@ on the home page links to the shop.
 - **Stage:** unset, `test`, `dev` and `prod` all build the shop; any other value of `DU_STAGE` fails the
   build (fail-closed). `DU_STAGE=prod` (set on the job in `deploy-prod.yml`) arms the CDK prod guard:
   the CDK app refuses to synthesize while a release blocker is left (see «Release to www»).
-- **Placeholders:** missing facts (prices, material and dimensions, VAT note) are marked `PLATZHALTER`
-  in the product files and in `content/shop.json`; `check:release` names them.
-- **Images:** PNG, JPEG or WebP files in `content/products/images/` (at most ~1400 px wide, at most 3
-  per product); the build
-  delivers them as webp under `/_astro/`. An image with `"rendering": true` is a 3D rendering; all current
-  images are. BRAND.md «Bildwelt» asks for photos of the real parts in use: replace them, or approve a
-  rendering by removing the key. While a listed product shows a rendering, the release is blocked.
+- **Placeholders:** missing facts (material and dimensions, VAT note) are marked `PLATZHALTER` in the
+  seeded texts and in `content/shop.json`; on `www` the admin refuses to list a product with it.
+- **Images:** at most 3 per product, served from the shop bucket (`/data/shop/img/`), never processed by
+  the build. An image with `rendering: true` is a 3D rendering; all seeded images are. BRAND.md
+  «Bildwelt» asks for photos of the real parts in use (upload with Story 2.5); on `www` a product with a
+  rendering cannot be listed.
 
-Steps of the operator: (1) deliver the prices in CHF, material, dimensions and what is in the box,
-and photos of the parts in use; (2) check the drafted product texts and the VAT note in
-`content/shop.json`; (3) review the shop on `test.digitaluniverse.ch` and approve it.
+Steps of the operator: (1) enter prices and check the texts in `/admin/artikel` on `test`; (2) check the
+VAT note in `content/shop.json`; (3) re-run the test workflow so newly listed products get their pages,
+review the shop on `test.digitaluniverse.ch` and approve it.
 
 ## Order API and mails
 
@@ -285,9 +303,12 @@ on `test` and (since Story 2.3) on `www`. Logs hold only order number, error cod
   identity `digitaluniverse.ch` (Easy DKIM 2048, no MAIL FROM domain) lives in `du-shared`.
 - **Workspaces:** `shared/` holds the rules used by checkout, API and CDK (products, order input, status,
   dates); `api/` the Lambda (core in `api/src/orders.ts`, tested without AWS).
-- **Data in the Lambda:** catalogue (`content/products/*.json`), mail templates (`content/mail/*.json`)
-  and the Twint QR (`content/shop/twint-qr.png`) are bundled at synth time. Change one of them and
-  deploy; the price in the API is always the one of the deployed product files. The generated module
+- **Prices (Story 2.4):** `orders-public` reads the products of an order from the table
+  (`GetItem`/`BatchGetItem` on `PRODUCT/*` only, strongly consistent), so the price of an order is always
+  the current one of the admin; each order line copies name and price.
+- **Data in the Lambda:** mail templates (`content/mail/*.json`) and the Twint QR
+  (`content/shop/twint-qr.png`) are bundled at synth time; the seed function gets `content/products/`.
+  Change one of them and deploy. The generated module
   is written to `infra/cdk.out/api-data/` and injected by esbuild (a `define` of that size exceeds the
   Windows command line).
 - **Mails:** «ordered» to the buyer (DE/EN, QR inline) and «Neue Bestellung» to info@digitaluniverse.ch,
@@ -308,7 +329,7 @@ Steps of the operator (once, locally, profile `du`):
    to verified addresses; orders still succeed and the failure is noted in `mailLog`.
 4. Replace `content/shop/twint-qr.png` with the real Twint QR code (PNG, about 240–600 px, without the
   word PLATZHALTER).
-5. Enter the prices in `content/products/*.json`; without a price a product cannot be ordered.
+5. Enter the prices in `/admin/artikel`; without a price a product cannot be listed or ordered.
 6. Push to `main`: `deploy-test.yml` deploys `du-test-api` and `du-test-web`.
 
 ## Admin (Verwaltung)
@@ -332,6 +353,17 @@ orders never count, months in Swiss time, from `launchDate`).
   index `GSI1`, read and update `ORDER#*` items and send mail (no put, delete or scan). A status change
   is conditional on the current status (`from`); a second tab gets 409 and the admin reloads.
   Nothing cancels an order by itself: «Storno fällig» is only a hint.
+- **Artikel (Story 2.4):** `/admin/artikel` (list with status, price, check line, order ↑/↓, deleted
+  products, «Katalog veröffentlichen» when the published catalogue is behind) and `/admin/artikel/<slug>`
+  (status, price in CHF, name, short text and description DE/EN, images read-only, history, delete).
+  API `GET /api/admin/products`, `GET|PUT|DELETE /api/admin/products/{slug}` (`ETag`/`If-Match`: without
+  `If-Match` 428, a stale version 409 `version_conflict` with the current product), `GET
+  /api/admin/products/{slug}/history`, `PUT /api/admin/catalog/order`,
+  `POST /api/admin/catalog/publish`. Lambda `du-<stage>-products-admin` may only touch
+  `PRODUCT*`, `PRODUCTLOG#*` and `CATALOG` items and the shop bucket; `orders-public` only reads `PRODUCT*`.
+  Each change publishes the catalogue; if publishing fails the change is saved and the list offers
+  «Katalog veröffentlichen». A deleted product cannot be restored (it stays in the history and in
+  existing orders). Creating products and images: Story 2.5.
 - **Configuration:** the deploy writes `/admin/config.json` (region, user pool, client, login domain) to
   the web bucket. Locally (`npm run dev -w site`) there is no such file and the page says «Konfiguration fehlt».
 - **CloudFront:** `/api/admin/*` has its own cache policy (`du-<stage>-admin-api`: `Authorization` in the
@@ -351,20 +383,24 @@ Cognito mails a temporary password. At the first login on `/admin/` set a new pa
 characters) and scan the QR code with an authenticator app; every later login asks for the code.
 For `www` repeat with `--stack-name du-prod-api` after the first prod deploy.
 
-### Go-live of the shop on www: steps of the operator (Story 2.3, in this order)
+### Go-live of the shop on www: steps of the operator (Story 2.3/2.4, in this order)
 
-1. Deliver the prices in Rappen for all 4 parts (`content/products/*.json`, today `price: null`) and the
-   real Twint QR image (`content/shop/twint-qr.png`, today the placeholder PNG).
+1. Deliver the real Twint QR image (`content/shop/twint-qr.png`, today the placeholder PNG).
 2. Create the Cognito user (commands above) on `test` and set up TOTP; try the admin on
-   `test.digitaluniverse.ch/admin/`.
+   `test.digitaluniverse.ch/admin/`. Story 2.4 rollout: push to `main` (deploys `du-test-*`, seeds the
+   products hidden) → enter prices and set status in `/admin/artikel` on `test` → re-run the test
+   workflow so the listed products get their pages → review the shop on `test`.
 3. Bootstrap again locally with the execution policy (see «Bootstrap», operator or someone with admin rights).
 4. Check and approve the AGB, the privacy section on orders and the VAT note: delete the release marks
    in `TermsPage.astro`, `datenschutz.astro`, `privacy.astro` and the `PLATZHALTER` in `content/shop.json`;
    have the retention of 10 years checked legally (D-3). The system never deletes an order: after 10 years
    the operator deletes old orders by hand (DynamoDB console, table `du-prod-orders`).
-5. Replace the renderings with photos of the parts in use, or approve them (remove `"rendering": true`).
+5. Photos of the parts in use instead of the renderings (upload with Story 2.5): on `www` a product with
+   a rendering or `PLATZHALTER` cannot be listed.
 6. Confirm `launchDate` in `content/shop.json` (the day of the first release with the shop on `www`).
 7. When `npm run build && npm run check:release -w site` passes, set the tag `v*` (see «Release to www»).
-   Then create the Cognito user for `du-prod-api`.
+   The first prod deploy seeds the products hidden, so `www` starts with an empty shop.
+   Then create the Cognito user for `du-prod-api`, enter the prices and set the status in
+   `/admin/artikel` on `www`, and re-run the prod workflow (same tag) so the listed products get pages.
 8. Place a test order on `www`, mark it «Testbestellung» in the admin and play it through to «versendet».
 

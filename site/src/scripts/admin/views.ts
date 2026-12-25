@@ -11,6 +11,7 @@ import {
   metricsView,
   nextStepPanel,
   orderFacts,
+  PRODUCTS_PATH,
   statusLabel,
   tabCounts,
   tabs,
@@ -27,8 +28,8 @@ import { formatDateTime } from '../../../../shared/src/dates.ts';
 import { computeMetrics, dueLine } from '../../../../shared/src/metrics.ts';
 import type { OrderStatus } from '../../../../shared/src/order-status.ts';
 
-type Child = Node | string | number | null | undefined | false;
-type Attrs = Record<string, string | boolean | undefined | ((event: Event) => void)>;
+export type Child = Node | string | number | null | undefined | false;
+export type Attrs = Record<string, string | boolean | undefined | ((event: Event) => void)>;
 
 /** Creates an element; strings become text nodes, attributes are set one by one, on* values are listeners. */
 export function el(tag: string, attrs: Attrs = {}, ...children: Child[]): HTMLElement {
@@ -48,7 +49,7 @@ export function el(tag: string, attrs: Attrs = {}, ...children: Child[]): HTMLEl
 /** Navigation inside the admin without reloading the page. */
 export type Navigate = (path: string) => void;
 
-function link(href: string, navigate: Navigate, attrs: Attrs, ...children: Child[]): HTMLElement {
+export function link(href: string, navigate: Navigate, attrs: Attrs, ...children: Child[]): HTMLElement {
   return el(
     'a',
     {
@@ -73,11 +74,15 @@ function tile(t: Tile): HTMLElement {
   return el('div', { class: 'kpi' }, el('span', { class: 'label' }, t.label), el('b', {}, t.value), el('span', { class: 'sub' }, t.sub));
 }
 
-export function nav(current: 'orders' | 'metrics' | null, navigate: Navigate, onLogout: () => void): HTMLElement {
+export type NavItem = 'orders' | 'products' | 'metrics';
+
+/** Navigation «Bestellungen · Artikel · Kennzahlen · Abmelden» (EXPERIENCE «Verwaltung»). */
+export function nav(current: NavItem | null, navigate: Navigate, onLogout: () => void): HTMLElement {
   return el(
     'nav',
     { class: 'adm-nav', 'aria-label': adminText.navLabel },
     link(ADMIN_BASE, navigate, { 'aria-current': current === 'orders' ? 'page' : undefined }, adminText.navOrders),
+    link(PRODUCTS_PATH, navigate, { 'aria-current': current === 'products' ? 'page' : undefined }, adminText.navProducts),
     link(METRICS_PATH, navigate, { 'aria-current': current === 'metrics' ? 'page' : undefined }, adminText.navMetrics),
     el('button', { type: 'button', class: 'nav-button', onclick: onLogout }, adminText.logout),
   );

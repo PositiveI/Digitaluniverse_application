@@ -1,11 +1,13 @@
 // Admin /admin/ (Story 2.3, AD-21): one static page, routing in the browser (/admin/, /admin/orders/<Nr>,
 // /admin/kennzahlen). Reads /admin/config.json (from the deploy), logs in with Cognito (PKCE), loads the
 // orders from /api/admin/orders and renders the views. 401 → login and back to the requested path;
-// 409/422 on a status change → hint and reload (E04-REQ-28).
+// 409/422 on a status change → hint and reload (E04-REQ-28). Story 2.4: /admin/artikel and
+// /admin/artikel/<slug> (products-views.ts); leaving the editor with unsaved changes asks first.
 import { adminText, normalizeTracking, parseRoute, safeReturnPath, statusErrorMessage, type AdminOrder, type Route, type StepAction, type Tab } from '../../admin';
-import { finishLogin, logout, parseConfig, startLogin, storedToken, type AdminConfig } from './auth';
+import { finishLogin, logout, parseConfig, startLogin, storedToken, storedUser, type AdminConfig } from './auth';
 import { listOrders, resendMail, setStatus, Unauthorized, updateFlags } from './api';
-import { detailView, el, listView, loadingView, loginView, messageView, metricsPage, nav, notice } from './views';
+import { guardNavigation, leaveProducts, showProductEditor, showProductList, type ProductsContext } from './products-views';
+import { detailView, el, listView, loadingView, loginView, messageView, metricsPage, nav, notice, type NavItem } from './views';
 
 interface State {
   config: AdminConfig;
@@ -13,6 +15,10 @@ interface State {
   orders?: AdminOrder[];
   tab: Tab;
   flash?: { kind: 'error' | 'neutral'; text: string };
+  /** Path of the view on screen (popstate with unsaved changes returns to it). */
+  shownPath: string;
+  /** Counts renders, so a late answer of an older view does not replace the current one. */
+  seq: number;
 }
 
 const root = document.querySelector<HTMLElement>('[data-admin]');
@@ -39,7 +45,7 @@ async function boot(): Promise<void> {
     show(messageView(adminText.configMissing, adminText.configMissingText), null);
     return;
   }
-  const state: State = { config, launchDate, tab: 'todo' };
+  const state: State = { config, launchDate, tab: 'todo', shownPath: currentPath(), seq: 0 };
 
   const params = new URLSearchParams(location.search);
   if (params.has('code') || params.has('error')) {
@@ -52,7 +58,15 @@ async function boot(): Promise<void> {
     history.replaceState(null, '', safeReturnPath(next));
   }
 
-  window.addEventListener('popstate', () => void render(state));
+  window.addEventListener('popstate', () => {
+    const target = currentPath();
+    // Back/forward away from an editor with unsaved changes: stay and ask inline (EXPERIENCE «Verlassen»).
+    if (target !== state.shownPath && guardNavigation(target, () => go(state, target))) {
+      history.pushState(null, '', state.shownPath);
+      return;
+    }
+    void render(state);
+  });
   await render(state);
 }
 
@@ -61,16 +75,43 @@ function currentPath(): string {
 }
 
 function showLogin(state: State, failed = false): void {
+  leaveProducts();
+  state.seq += 1;
   navSlot?.replaceChildren();
   const returnTo = safeReturnPath(currentPath());
   show(loginView(() => void startLogin(state.config, returnTo), failed), null);
 }
 
 function navigate(state: State, path: string): void {
+  if (guardNavigation(path, () => go(state, path))) return;
+  go(state, path);
+}
+
+function go(state: State, path: string): void {
   history.pushState(null, '', path);
   state.flash = undefined;
   void render(state);
   window.scrollTo(0, 0);
+}
+
+function navItem(route: Route): NavItem | null {
+  if (route.view === 'metrics') return 'metrics';
+  if (route.view === 'products' || route.view === 'product') return 'products';
+  if (route.view === 'notfound') return null;
+  return 'orders';
+}
+
+function productsContext(state: State, token: string, route: Route): ProductsContext {
+  const seq = state.seq;
+  return {
+    token,
+    me: storedUser(),
+    navigate: (p) => navigate(state, p),
+    show: (view) => {
+      if (seq === state.seq) show(view, route);
+    },
+    login: () => showLogin(state),
+  };
 }
 
 async function load(state: State, token: string): Promise<boolean> {
@@ -90,10 +131,17 @@ async function render(state: State, reload = false): Promise<void> {
     showLogin(state);
     return;
   }
+  leaveProducts();
+  state.seq += 1;
+  state.shownPath = currentPath();
   const route = parseRoute(location.pathname);
-  navSlot?.replaceChildren(
-    nav(route.view === 'metrics' ? 'metrics' : route.view === 'notfound' ? null : 'orders', (p) => navigate(state, p), () => logout(state.config)),
-  );
+  navSlot?.replaceChildren(nav(navItem(route), (p) => navigate(state, p), () => logout(state.config)));
+  if (route.view === 'products' || route.view === 'product') {
+    const ctx = productsContext(state, token.accessToken, route);
+    if (route.view === 'products') await showProductList(ctx);
+    else await showProductEditor(ctx, route.slug);
+    return;
+  }
   try {
     if (!state.orders || reload) {
       root!.replaceChildren(loadingView());

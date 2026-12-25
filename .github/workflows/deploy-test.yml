@@ -59,8 +59,12 @@ jobs:
           DU_EA: ${{ vars.DU_EA_PROD }}
 
       # Builds the site for test (with the shop), then runs all Vitest suites (function matrix,
-      # CDK assertions, build output). This build is the one deployed below.
+      # CDK assertions, build output). This build is the one deployed below. Story 2.4: it is built from the
+      # catalogue published on test (products edited in /admin/artikel); 404 before the first deploy falls
+      # back to content/products/ with every product hidden. The prod check above stays without URL.
       - run: npm test
+        env:
+          DU_CATALOG_URL: https://test.digitaluniverse.ch/data/shop/products.json
 
       - uses: aws-actions/configure-aws-credentials@v6
         with:

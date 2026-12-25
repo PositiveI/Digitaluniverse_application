@@ -3,7 +3,7 @@
 // mail failures, logs without personal data.
 import { describe, expect, it } from 'vitest';
 import { createOrderHandler, IDEMPOTENCY_TTL_SECONDS, type LogEntry, type OrderDeps } from '../src/orders.ts';
-import { catalog, memoryOrderStore, realTemplates, recordingMailer } from './helpers.ts';
+import { memoryCatalog, memoryOrderStore, orderProduct, realTemplates, recordingMailer } from './helpers.ts';
 
 const KEY = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
 const OTHER_KEY = '9b2c1a6e-1d2f-4c3b-8a7e-6f5d4c3b2a10';
@@ -27,10 +27,11 @@ function setup(options: { fail?: Parameters<typeof recordingMailer>[0]; deps?: P
   const db = memoryOrderStore();
   const mail = recordingMailer(options.fail);
   const logs: LogEntry[] = [];
+  const products = memoryCatalog();
   const handle = createOrderHandler({
     store: db.store,
     mailer: mail.mailer,
-    catalog,
+    loadCatalog: products.loadCatalog,
     templates: realTemplates(),
     qrPng: QR,
     now: () => NOW,
@@ -41,7 +42,7 @@ function setup(options: { fail?: Parameters<typeof recordingMailer>[0]; deps?: P
   });
   const post = (body: unknown, key: string | null = KEY, raw = false) =>
     handle({ headers: key === null ? {} : { 'Idempotency-Key': key }, body: raw ? (body as string) : JSON.stringify(body) });
-  return { ...db, ...mail, logs, handle, post };
+  return { ...db, ...mail, logs, handle, post, products };
 }
 
 const json = (r: { body: string }) => JSON.parse(r.body);
@@ -263,5 +264,48 @@ describe('E04-REQ-34: logs', () => {
     for (const entry of t.logs) {
       expect(Object.keys(entry).every((k) => ['level', 'event', 'orderNumber', 'code', 'status', 'template'].includes(k))).toBe(true);
     }
+  });
+});
+
+describe('Story 2.4: prices and status from the product records (AD-37)', () => {
+  it('E04-REQ-67: the price saved in the admin counts, not the one of the browser or an earlier one', async () => {
+    const t = setup();
+    const index = t.products.products.findIndex((p) => p.slug === 'sup-board-lock');
+    t.products.products[index] = { ...t.products.products[index], price: 4250 };
+    const r = await t.post(order({ items: [{ slug: 'sup-board-lock', quantity: 1, unitPrice: 100 }] }));
+    expect(r.statusCode).toBe(201);
+    expect(json(r).items[0]).toMatchObject({ unitPrice: 4250, lineTotal: 4250 });
+    expect(t.orders.get('DU-2026-0001')!.items[0]).toMatchObject({ slug: 'sup-board-lock', unitPrice: 4250, name: { de: 'SUP Board Lock', en: 'SUP Board Lock' } });
+    expect(t.products.requests).toEqual([['sup-board-lock']]);
+  });
+
+  it('reads each slug once and only valid slugs; no read for a body without items', async () => {
+    const t = setup();
+    await t.post(order({ items: [{ slug: 'sup-board-lock', quantity: 1 }, { slug: 'sup-board-lock', quantity: 2 }, { slug: 'Bad Slug', quantity: 1 }] }));
+    await t.post(order({ items: 'x' }), OTHER_KEY);
+    expect(t.products.requests).toEqual([['sup-board-lock']]);
+  });
+
+  it('a deleted product (no record) is product_unavailable', async () => {
+    const t = setup();
+    t.products.products.splice(0, t.products.products.length);
+    const r = await t.post(order());
+    expect(r.statusCode).toBe(409);
+    expect(json(r).error).toMatchObject({ code: 'product_unavailable', slugs: ['sup-board-lock', 'nose-guard'] });
+  });
+
+  it('E04-REQ-76: on www a visible product with PLATZHALTER or a rendering cannot be ordered; on test it can', async () => {
+    const marked = orderProduct('marked', 'visible', 3900, 'Teil', 'Part');
+    const products = [
+      { ...marked, description: { de: ['PLATZHALTER: Masse'], en: ['Size'] } },
+      { ...orderProduct('render', 'visible', 2900, 'Bild', 'Image'), images: [{ alt: { de: 'a', en: 'b' }, rendering: true }] },
+    ];
+    const items = [{ slug: 'marked', quantity: 1 }, { slug: 'render', quantity: 1 }];
+    const www = setup({ deps: { loadCatalog: memoryCatalog(products).loadCatalog, wwwRules: true } });
+    const blocked = await www.post(order({ items }));
+    expect(blocked.statusCode).toBe(409);
+    expect(json(blocked).error).toMatchObject({ code: 'product_unavailable', slugs: ['marked', 'render'] });
+    const test = setup({ deps: { loadCatalog: memoryCatalog(products).loadCatalog, wwwRules: false } });
+    expect((await test.post(order({ items }))).statusCode).toBe(201);
   });
 });

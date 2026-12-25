@@ -1,6 +1,7 @@
 ---
 // Price with the shipping note and the VAT note from content/shop.json in the page language
-// (E04-REQ-39, E04-REQ-43). Used in catalogue, product page and teaser.
+// (E04-REQ-39, E04-REQ-43). Used in catalogue, product page and teaser. Without price (sold out, Story 2.4)
+// no amount is shown; the live catalogue script sets the amount (data-price-amount).
 import { formatPrice, shopUi } from '../../shop';
 import type { Lang } from '../../i18n';
 
@@ -16,7 +17,7 @@ const { price, lang, vatNote, large = false } = Astro.props;
 ---
 
 <span class:list={['price', { large }]} data-price>
-  <span class="amount">{formatPrice(price)}</span>
+  <span class="amount" data-price-amount>{formatPrice(price)}</span>
   <span class="notes">
     <span class="shipping">{shopUi[lang].shipping}</span>
     <span class="vat">{vatNote}</span>
@@ -34,6 +35,9 @@ const { price, lang, vatNote, large = false } = Astro.props;
     font-size: 16px;
     letter-spacing: 0.02em;
     color: var(--ink);
+  }
+  .amount:empty {
+    display: none;
   }
   .large .amount {
     font-size: var(--text-h3);

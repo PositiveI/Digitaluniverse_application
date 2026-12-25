@@ -3,7 +3,9 @@
 // images, name, price with shipping and VAT note, «In den Warenkorb» for an orderable product, delivery
 // promise (never when sold out) and «Lieferung nur Schweiz», description. Cart link in the header.
 // The language switch of Base leads to the same product in the other language (same slug, INV-8).
-import { Image } from 'astro:assets';
+// Story 2.4 (E04-REQ-66/77): every state is rendered and shown by status, so the live catalogue
+// (scripts/catalog-live.ts) can switch it: buy button, «Ausverkauft» note, delivery promise and the note
+// «nicht mehr erhältlich» for a product that is no longer listed. Images from the shop bucket.
 import Base from '../../layouts/Base.astro';
 import Price from './Price.astro';
 import SwissOnly from './SwissOnly.astro';
@@ -11,7 +13,7 @@ import AbsenceNote from './AbsenceNote.astro';
 import AddToCart from './AddToCart.astro';
 import CartLink from './CartLink.astro';
 import { checkoutUi } from '../../checkout';
-import { isOrderable, shopPath, shopUi, type Product, type ShopSettings } from '../../shop';
+import { imageSrcset, isOrderable, shopPath, shopUi, type Product, type ShopSettings } from '../../shop';
 import type { Lang } from '../../i18n';
 
 interface Props {
@@ -31,53 +33,52 @@ const orderable = isOrderable(product);
   <div class="wrap page" data-product-page={product.slug} data-product-status={product.status}>
     <a class="back" href={shopPath(lang)}>{t.backToShop}</a>
     <AbsenceNote lang={lang} settings={settings} />
+    <p class="not-found" role="status" data-not-found hidden>
+      {t.notFound} <a href={shopPath(lang)}>{t.toAllParts}</a>
+    </p>
     <div class="columns">
       <div class="images">
         {
           product.images.map((image, i) => (
-            <Image
+            <img
               class:list={['photo', { first: i === 0 }]}
-              src={image.image}
-              alt={image.alt[lang]}
-              width={Math.min(i === 0 ? 1200 : 600, image.image.width)}
-              widths={i === 0 ? [400, 800, 1200] : [300, 600]}
+              src={i === 0 ? image.src : image.srcSmall}
+              srcset={imageSrcset(image)}
               sizes={i === 0 ? '(min-width: 900px) 45vw, 90vw' : '(min-width: 900px) 22vw, 45vw'}
+              width={image.width}
+              height={image.height}
+              alt={image.alt[lang]}
               loading={i === 0 ? 'eager' : 'lazy'}
+              decoding="async"
             />
           ))
         }
       </div>
       <div class="info">
         <span class="label">{t.productLabel}</span>
-        <h1>{product.name[lang]}</h1>
-        {soldOut && <p class="sold-out label">{t.soldOut}</p>}
+        <h1 data-live-name>{product.name[lang]}</h1>
+        <p class="sold-out label" data-sold-out hidden={!soldOut}>{t.soldOut}</p>
         <Price price={product.price} lang={lang} vatNote={settings.vatNote[lang]} large />
         <div class="buy">
-          {orderable && <AddToCart lang={lang} slug={product.slug} />}
-          {
-            soldOut && (
-              <p class="sold-out-ask" data-sold-out-ask>
-                {checkoutUi[lang].soldOutAsk} <a href="mailto:info@digitaluniverse.ch">info@digitaluniverse.ch</a>
-              </p>
-            )
-          }
+          <div data-buy-action hidden={!orderable}>
+            <AddToCart lang={lang} slug={product.slug} />
+          </div>
+          <p class="sold-out-ask" data-sold-out-ask hidden={!soldOut}>
+            {checkoutUi[lang].soldOutAsk} <a href="mailto:info@digitaluniverse.ch">info@digitaluniverse.ch</a>
+          </p>
           <ul class="notes" aria-label={t.notesLabel}>
-            {
-              /* INV-2, E04-REQ-59: no delivery promise for a sold-out part. */
-              !soldOut && (
-                <li data-delivery-promise>
-                  <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-                    <circle cx="12" cy="12" r="9"></circle>
-                    <path d="M12 7v5l3 2"></path>
-                  </svg>
-                  <span>{t.delivery}</span>
-                </li>
-              )
-            }
+            {/* INV-2, E04-REQ-59: no delivery promise for a sold-out part. */}
+            <li data-delivery-promise hidden={soldOut}>
+              <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <circle cx="12" cy="12" r="9"></circle>
+                <path d="M12 7v5l3 2"></path>
+              </svg>
+              <span>{t.delivery}</span>
+            </li>
             <li><SwissOnly lang={lang} /></li>
           </ul>
         </div>
-        <div class="description">
+        <div class="description" data-live-description>
           {product.description[lang].map((paragraph) => <p>{paragraph}</p>)}
         </div>
       </div>
@@ -85,7 +86,23 @@ const orderable = isOrderable(product);
   </div>
 </Base>
 
+<script>
+  // Story 2.4, E04-REQ-66/77: live price, status and texts; «nicht mehr erhältlich» when no longer listed.
+  import { initCatalogLive } from '../../scripts/catalog-live';
+  initCatalogLive();
+</script>
+
 <style>
+  /* Every state is in the page; [hidden] wins over the display of the classes below. */
+  [hidden] {
+    display: none !important;
+  }
+  .not-found {
+    margin: 0;
+    padding: var(--space-4);
+    border: 1px solid var(--outline);
+    border-radius: var(--rounded-md);
+  }
   .page {
     display: flex;
     flex-direction: column;

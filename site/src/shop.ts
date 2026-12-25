@@ -1,9 +1,11 @@
-// Shop catalogue (E04, Story 2.1). One source for pages and the order API (AD-5, AD-15):
-// the product files content/products/<slug>.json and the shop settings content/shop.json.
-// The checks without images live in shared/src/products.ts (also used by the API); this module adds the images.
-// Missing facts are marked PLATZHALTER in the content; the release gate (check:release, CDK prod guard)
-// finds them, together with visible products without price and rendered images (Story 2.3).
-import type { ImageMetadata } from 'astro';
+// Shop catalogue (E04, Story 2.1, Story 2.4 «Artikelpflege»). Products are records edited in /admin/artikel;
+// the build reads the catalogue that site/scripts/fetch-catalog.mjs wrote to site/.build/catalog.json
+// (the published /data/shop/products.json of the stage, or content/products/ mapped like the seed when
+// none is available, AD-35). Pages, teasers and the checkout overlay the live catalogue in the browser
+// (site/src/scripts/catalog-live.ts). Shop settings stay in content/shop.json.
+// Loaded only in the build and in Vitest (Node), never in the browser.
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { checkoutSlugs, confirmationSlugs, languages, type Lang } from './i18n';
 import shopFile from '../../content/shop.json';
 import {
@@ -12,27 +14,26 @@ import {
   isRecord,
   langTexts,
   MAX_IMAGES,
+  parsePublicCatalog,
   productFail,
   productStatuses,
-  validateProductData,
   type ProductStatus,
+  type PublicCatalog,
+  type PublicImage,
 } from '../../shared/src/products.ts';
+import { fallbackCatalog } from '../../shared/src/seed.ts';
 import { isIsoDate } from '../../shared/src/metrics.ts';
 
 export { isOrderable, MAX_IMAGES, productStatuses, type ProductStatus };
 
-export interface ProductImage {
-  readonly image: ImageMetadata;
-  /** File name in content/products/images/. */
-  readonly file: string;
-  readonly alt: Record<Lang, string>;
-}
+/** An image of the public catalogue: /data/shop/img/<slug>/<id>-l.<ext> and -s.<ext> (shop bucket, AD-34). */
+export type ProductImage = PublicImage;
 
 export interface Product {
   readonly slug: string;
   readonly order: number;
   readonly status: ProductStatus;
-  /** Price in Rappen incl. shipping in Switzerland, VAT as stated in content/shop.json (vatNote); null = not delivered yet. */
+  /** Price in Rappen incl. shipping in Switzerland, VAT as stated in content/shop.json (vatNote); null = no price. */
   readonly price: number | null;
   readonly name: Record<Lang, string>;
   readonly short: Record<Lang, string>;
@@ -68,6 +69,8 @@ export const shopUi = {
     empty: 'Zurzeit sind keine Teile im Shop. Schau bald wieder vorbei.',
     notesLabel: 'Lieferung',
     absenceLabel: 'Hinweis',
+    notFound: 'Dieses Teil ist nicht mehr erhältlich.',
+    toAllParts: 'Zu allen Teilen →',
   },
   en: {
     title: '3D-printed parts',
@@ -89,6 +92,8 @@ export const shopUi = {
     empty: 'There are no parts in the shop right now. Check back soon.',
     notesLabel: 'Delivery',
     absenceLabel: 'Notice',
+    notFound: 'This part is no longer available.',
+    toAllParts: 'See all parts →',
   },
 } as const satisfies Record<Lang, Record<string, string>>;
 
@@ -112,9 +117,22 @@ export function shopPath(lang: Lang, slug?: string): string {
   return slug ? `/${lang}/shop/${slug}/` : `/${lang}/shop/`;
 }
 
-/** 3900 -> 'CHF 39.00', 123450 -> "CHF 1'234.50"; null -> 'CHF PLATZHALTER' (price not delivered yet). */
+/** Long edge of the small variant `-s` (AD-36: 640 px, the large one 1600 px). */
+export const SMALL_IMAGE_EDGE = 640;
+
+/**
+ * srcset of a catalogue image: small variant with its width (long edge 640 px) and the large one; undefined
+ * when the image is not larger than the small variant (both variants are then the same size, e.g. seed images).
+ */
+export function imageSrcset(image: ProductImage): string | undefined {
+  const scale = SMALL_IMAGE_EDGE / Math.max(image.width, image.height);
+  if (scale >= 1) return undefined;
+  return `${image.srcSmall} ${Math.round(image.width * scale)}w, ${image.src} ${image.width}w`;
+}
+
+/** 3900 -> 'CHF 39.00', 123450 -> "CHF 1'234.50"; null -> '' (no price: the shop shows no amount). */
 export function formatPrice(price: number | null): string {
-  return price === null ? 'CHF PLATZHALTER' : formatChf(price);
+  return price === null ? '' : formatChf(price);
 }
 
 /** True when an absence text is set for the language (not empty, not only blanks). */
@@ -129,20 +147,30 @@ function fail(file: string, message: string): never {
 }
 const texts = langTexts;
 
+/** The repository root: the first directory upwards from the working directory with content/products/. */
+function repoRoot(start: string = process.cwd()): string {
+  let dir = start;
+  for (;;) {
+    if (existsSync(join(dir, 'content', 'products'))) return dir;
+    const up = dirname(dir);
+    if (up === dir) throw new Error(`content/products/ not found above ${start}`);
+    dir = up;
+  }
+}
+
 /**
- * Checks one product file (shared validateProductData: file name ≠ slug, reserved slug, unknown key,
- * unknown status, empty text, more than MAX_IMAGES images) and resolves its images (image missing in
- * content/products/images/). Throws a clear error, which fails the build. Duplicate order values across
- * files are caught by checkOrder. fileName is the base name of the file, images maps file names to their image.
+ * The catalogue of this build: site/.build/catalog.json (written by «npm run build» before astro build); when
+ * it is missing (Vitest without a build) the same fallback as fetch-catalog.mjs (content/products/, seed rules).
  */
-export function validateProduct(fileName: string, data: unknown, images: Record<string, ImageMetadata>): Product {
-  const product = validateProductData(fileName, data);
-  const resolved = product.images.map((entry): ProductImage => {
-    const image = Object.hasOwn(images, entry.file) ? images[entry.file] : undefined;
-    if (!image) fail(`${fileName}.json`, `image "${entry.file}" is missing in content/products/images/`);
-    return { image, file: entry.file, alt: entry.alt };
-  });
-  return { ...product, images: resolved };
+export function loadBuildCatalog(root: string = repoRoot()): PublicCatalog {
+  const file = join(root, 'site', '.build', 'catalog.json');
+  if (!existsSync(file)) {
+    const stage = (process.env.DU_STAGE ?? '').trim().toLowerCase();
+    return fallbackCatalog(join(root, 'content'), { wwwRules: stage === 'prod', now: new Date() });
+  }
+  const catalog = parsePublicCatalog(JSON.parse(readFileSync(file, 'utf8')) as unknown);
+  if (!catalog) throw new Error(`${file} is not a product catalogue (schema 1): run "npm run build" again`);
+  return catalog;
 }
 
 /** Checks the shop settings (content/shop.json). */
@@ -172,20 +200,6 @@ export function validateLaunchDate(data: unknown): string {
   return value;
 }
 
-const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '');
-const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
-
-const imageModules = import.meta.glob<ImageMetadata>('../../content/products/images/*.{png,jpg,jpeg,webp}', {
-  eager: true,
-  import: 'default',
-});
-const productModules = import.meta.glob<unknown>('../../content/products/*.json', { eager: true, import: 'default' });
-
-/** Images of content/products/images/ by file name. */
-export const productImages: Record<string, ImageMetadata> = Object.fromEntries(
-  Object.entries(imageModules).map(([path, image]) => [fileName(path), image]),
-);
-
 /** Catalogue order: by order, then by slug. */
 const byOrder = (a: Product, b: Product) => a.order - b.order || a.slug.localeCompare(b.slug);
 
@@ -194,16 +208,18 @@ export function checkOrder(all: readonly Product[]): void {
   const seen = new Map<number, string>();
   for (const p of all) {
     const other = seen.get(p.order);
-    if (other !== undefined) fail(`${p.slug}.json`, `order ${p.order} is already used by ${other}.json, each product needs its own order`);
+    if (other !== undefined) fail(`${p.slug}`, `order ${p.order} is already used by ${other}, each product needs its own order`);
     seen.set(p.order, p.slug);
   }
 }
 
-/** All product files, hidden ones included, sorted by order. */
-export const products: readonly Product[] = Object.entries(productModules)
-  .map(([path, data]) => validateProduct(baseName(path), data, productImages))
-  .sort(byOrder);
+/** The catalogue this build was made from (Story 2.4). */
+export const buildCatalog: PublicCatalog = loadBuildCatalog();
+/** Listed products of the build catalogue (visible and sold out), by order: one page each. */
+export const products: readonly Product[] = [...buildCatalog.products].sort(byOrder);
 checkOrder(products);
+/** Hidden products of the build catalogue (slugs only): the checkout says «Nicht mehr im Shop.» for them. */
+export const hiddenSlugs: readonly string[] = buildCatalog.hidden;
 
 export const shopSettings: ShopSettings = validateSettings(shopFile);
 /** Launch date of the shop on www (content/shop.json), read by the admin metrics. */

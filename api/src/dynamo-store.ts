@@ -1,7 +1,8 @@
 // OrderStore on the table du-<stage>-orders (arch «Data schema»). Only GetItem, PutItem (in a
 // transaction) and UpdateItem on keys IDEMP#, COUNTER# and ORDER#; never Query, Scan or DeleteItem (AD-17).
-import { GetCommand, TransactWriteCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import type { IdempotencyRecord, MailLogEntry, OrderRecord, OrderStore } from './orders.ts';
+// Story 2.4 (AD-37): products PRODUCT/<slug> are read with a consistent BatchGetItem, nothing else.
+import { BatchGetCommand, GetCommand, TransactWriteCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import type { IdempotencyRecord, MailLogEntry, OrderProduct, OrderRecord, OrderStore } from './orders.ts';
 
 /** The part of the document client the store uses (tests pass a fake). */
 export type DocumentClient = Pick<DynamoDBDocumentClient, 'send'>;
@@ -9,6 +10,29 @@ export type DocumentClient = Pick<DynamoDBDocumentClient, 'send'>;
 export const idempotencyKey = (key: string) => ({ PK: `IDEMP#${key}`, SK: 'IDEMP' });
 export const counterKey = (year: number) => ({ PK: `COUNTER#ORDER#${year}`, SK: 'COUNTER' });
 export const orderKey = (orderNumber: string) => ({ PK: `ORDER#${orderNumber}`, SK: 'ORDER' });
+export const productKey = (slug: string) => ({ PK: 'PRODUCT', SK: slug });
+
+/** Retries of unprocessed keys (throttling) before the order fails with 500. */
+const BATCH_ATTEMPTS = 4;
+
+/**
+ * Products by slug (AD-37): consistent BatchGetItem on PRODUCT/<slug>, unprocessed keys retried with a
+ * short backoff. Unknown slugs are missing from the result. At most 100 keys (an order has at most 20).
+ */
+export function productReader(client: DocumentClient, tableName: string, wait = (ms: number) => new Promise((r) => setTimeout(r, ms))) {
+  return async (slugs: readonly string[]): Promise<OrderProduct[]> => {
+    let keys: Record<string, unknown>[] = [...new Set(slugs)].map(productKey);
+    const found: OrderProduct[] = [];
+    for (let attempt = 0; keys.length > 0; attempt++) {
+      if (attempt >= BATCH_ATTEMPTS) throw new Error('product read left unprocessed keys');
+      if (attempt > 0) await wait(25 * 2 ** attempt);
+      const result = await client.send(new BatchGetCommand({ RequestItems: { [tableName]: { Keys: keys, ConsistentRead: true } } }));
+      found.push(...((result.Responses?.[tableName] ?? []) as unknown as OrderProduct[]));
+      keys = (result.UnprocessedKeys?.[tableName]?.Keys ?? []) as Record<string, unknown>[];
+    }
+    return found;
+  };
+}
 
 interface CancellationReason {
   Code?: string;

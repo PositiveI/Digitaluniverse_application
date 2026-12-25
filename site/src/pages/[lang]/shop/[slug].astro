@@ -6,7 +6,7 @@
 import Checkout from '../../../components/shop/Checkout.astro';
 import Confirmation from '../../../components/shop/Confirmation.astro';
 import ProductPage from '../../../components/shop/ProductPage.astro';
-import { products, shopSettings, shopSlugPaths, type Product, type ShopPageKind } from '../../../shop';
+import { hiddenSlugs, products, shopSettings, shopSlugPaths, type Product, type ShopPageKind } from '../../../shop';
 import type { Lang } from '../../../i18n';
 
 export function getStaticPaths() {
@@ -22,6 +22,6 @@ const lang = Astro.params.lang as Lang;
 const { product, kind } = Astro.props;
 ---
 
-{kind === 'checkout' && <Checkout lang={lang} products={products} settings={shopSettings} />}
+{kind === 'checkout' && <Checkout lang={lang} products={products} hidden={hiddenSlugs} settings={shopSettings} />}
 {kind === 'confirmation' && <Confirmation lang={lang} products={products} settings={shopSettings} />}
 {product && <ProductPage lang={lang} product={product} settings={shopSettings} />}
