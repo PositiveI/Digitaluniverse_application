@@ -18,7 +18,7 @@ import { EA_ASSET_PREFIXES, eaEnabled } from '../src/features';
 import { consulting, consultingMailto, consultingPath, portraitPending, referenceLine, references, type Reference } from '../src/consulting';
 import { alternatePath, languages, pagePath, termsSlugs, ui, type Lang } from '../src/i18n';
 import { operator } from '../src/imprint';
-import { formatPrice, launchDate, listedProducts, shopEnabled, shopPath, shopSettings, shopUi } from '../src/shop';
+import { detailPath, formatPrice, launchDate, listedProducts, products, shopEnabled, shopPath, shopSettings, shopUi } from '../src/shop';
 import { checkoutPath, confirmationPath, termsPath, TWINT_QR_PATH } from '../src/checkout';
 
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
@@ -93,6 +93,8 @@ describe('build output', () => {
   const shopPages = (['de', 'en'] as const).flatMap((lang) => [
     shopPath(lang),
     ...listedProducts().map((p) => shopPath(lang, p.slug)),
+    // Story 2.5: detail route of products without a static page (/de/shop/artikel/, /en/shop/item/).
+    detailPath(lang, 'x').split('?')[0],
     checkoutPath(lang),
     confirmationPath(lang),
     termsPath(lang),
@@ -120,6 +122,34 @@ describe('build output', () => {
     );
   });
 
+  // Story 2.5, AD-35: one detail route per language for products the build does not know, 404 forwards there.
+  for (const lang of ['de', 'en'] as const) {
+    it(`Story 2.5: ${detailPath(lang, 'x').split('?')[0]} is noindex, loads the live script, names the built slugs, no product PLATZHALTER`, () => {
+      const html = readFileSync(join(dist, lang, 'shop', lang === 'de' ? 'artikel' : 'item', 'index.html'), 'utf8');
+      expect(html).toContain('<meta name="robots" content="noindex">');
+      expect(html).toMatch(/<script type="module" src="\/_astro\/ProductPage\.astro_astro_type_script[^"]*\.js">/);
+      expect(html).toContain('data-detail');
+      const built = /<script type="application\/json" data-built-slugs>([^<]*)<\/script>/.exec(html);
+      expect(JSON.parse(built?.[1] ?? 'null')).toEqual(products.map((p) => p.slug));
+      // The only PLATZHALTER is the VAT note of the shop settings (content/shop.json), as on every shop page.
+      expect(html.replace(/<span class="vat"[^>]*>[^<]*<\/span>/g, '')).not.toContain('PLATZHALTER');
+      expect(html).toContain(shopUi[lang].noJsDetail);
+    });
+
+    it(`Story 2.5: the catalogue /${lang}/shop/ carries the card template for products added after the build`, () => {
+      const html = readFileSync(join(dist, lang, 'shop', 'index.html'), 'utf8');
+      expect(html).toMatch(/<template data-product-card-template[^>]*>[\s\S]*data-product-card[\s\S]*<\/template>/);
+    });
+  }
+
+  it('Story 2.5: the 404 page loads the forwarding script; no JS bundle contains PLATZHALTER', () => {
+    const html = readFileSync(join(dist, '404.html'), 'utf8');
+    expect(html).toMatch(/<script type="module" src="\/_astro\/404\.astro_astro_type_script[^"]*\.js">/);
+    const bundles = readdirSync(join(dist, '_astro')).filter((f) => f.endsWith('.js'));
+    expect(bundles.length).toBeGreaterThan(0);
+    for (const file of bundles) expect(readFileSync(join(dist, '_astro', file), 'utf8'), file).not.toContain('PLATZHALTER');
+  });
+
   {
     it('E04-REQ-37: shop, checkout, confirmation, terms, QR and admin are built on every stage', () => {
       expect(shopEnabled()).toBe(true);
@@ -130,7 +160,8 @@ describe('build output', () => {
     });
 
     it('E04: builds the catalogue and one page per listed product and language', () => {
-      expect(shopPages).toHaveLength(2 * (1 + listedProducts().length + 3));
+      // Catalogue, product pages, detail route (Story 2.5), checkout, confirmation, terms.
+      expect(shopPages).toHaveLength(2 * (1 + listedProducts().length + 4));
     });
 
     it('E04-REQ-53: the Twint QR is a PNG on the own domain under a fixed path', () => {

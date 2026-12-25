@@ -1,7 +1,21 @@
 // Product rules shared by site, API and infra (AD-15): validation incl. reserved slugs, orderable, prices.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { catalogEntry, formatAmount, formatChf, isOrderable, RESERVED_SLUGS, validateProductData } from '../src/products.ts';
+import {
+  catalogEntry,
+  formatAmount,
+  formatChf,
+  IMAGE_EDGE,
+  isOrderable,
+  MAX_UPLOAD_BYTES,
+  MAX_VARIANT_BYTES,
+  NEW_PRODUCT_SLUG,
+  RESERVED_SLUGS,
+  slugProblem,
+  sniffImage,
+  UPLOAD_TYPES,
+  validateProductData,
+} from '../src/products.ts';
 
 const real = JSON.parse(readFileSync(new URL('../../content/products/sup-board-lock.json', import.meta.url), 'utf8'));
 
@@ -71,5 +85,76 @@ describe('formatChf', () => {
 
   it('formatAmount without currency for copying', () => {
     expect(formatAmount(10700)).toBe('107.00');
+  });
+});
+
+describe('Story 2.5: slugs of new products', () => {
+  it('reserves the detail route artikel/item and the admin route neu', () => {
+    expect(RESERVED_SLUGS).toContain('artikel');
+    expect(RESERVED_SLUGS).toContain('item');
+    expect(NEW_PRODUCT_SLUG).toBe('neu');
+  });
+
+  it.each([
+    ['test-halter', undefined],
+    ['a'.repeat(60), undefined],
+    ['kasse', 'reserved'],
+    ['artikel', 'reserved'],
+    ['item', 'reserved'],
+    ['neu', 'reserved'],
+    ['Test_Halter', 'format'],
+    ['', 'format'],
+    ['a'.repeat(61), 'format'],
+    ['-halter', 'format'],
+    ['test--halter', 'format'],
+  ])('slugProblem(%j) = %s', (slug, problem) => {
+    expect(slugProblem(slug)).toBe(problem);
+  });
+});
+
+describe('Story 2.5: sniffImage (magic bytes, «Dateiinhalt zählt»)', () => {
+  const bytes = (...parts: (number[] | string)[]) =>
+    Uint8Array.from(parts.flatMap((p) => (typeof p === 'string' ? Array.from(p, (c) => c.charCodeAt(0)) : p)));
+  const be32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  const le16 = (n: number) => [n & 255, (n >>> 8) & 255];
+  const le24 = (n: number) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255];
+
+  it('PNG: size from IHDR', () => {
+    const png = bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], be32(13), 'IHDR', be32(1400), be32(933));
+    expect(sniffImage(png)).toEqual({ type: 'png', width: 1400, height: 933 });
+  });
+
+  it('WebP: VP8, VP8L and VP8X', () => {
+    const vp8 = bytes('RIFF', [0, 0, 0, 0], 'WEBP', 'VP8 ', [0, 0, 0, 0], [0, 0, 0], [0x9d, 0x01, 0x2a], le16(1400), le16(933));
+    expect(sniffImage(vp8)).toEqual({ type: 'webp', width: 1400, height: 933 });
+    const bits = (640 - 1) | ((480 - 1) << 14);
+    const vp8l = bytes('RIFF', [0, 0, 0, 0], 'WEBP', 'VP8L', [0, 0, 0, 0], [0x2f], [bits & 255, (bits >>> 8) & 255, (bits >>> 16) & 255, (bits >>> 24) & 255]);
+    expect(sniffImage(vp8l)).toEqual({ type: 'webp', width: 640, height: 480 });
+    const vp8x = bytes('RIFF', [0, 0, 0, 0], 'WEBP', 'VP8X', [10, 0, 0, 0], [0, 0, 0, 0], le24(1399), le24(1049));
+    expect(sniffImage(vp8x)).toEqual({ type: 'webp', width: 1400, height: 1050 });
+  });
+
+  it('JPEG: size from the first SOF marker after other segments', () => {
+    const app0 = [0xff, 0xe0, 0, 16, ...new Array(14).fill(0)];
+    const sof0 = [0xff, 0xc0, 0, 17, 8, ...[(1050 >> 8) & 255, 1050 & 255], ...[(1400 >> 8) & 255, 1400 & 255], 3];
+    expect(sniffImage(bytes([0xff, 0xd8], app0, sof0))).toEqual({ type: 'jpeg', width: 1400, height: 1050 });
+    expect(sniffImage(bytes([0xff, 0xd8], app0))).toEqual({ type: 'jpeg' });
+  });
+
+  it.each([
+    ['PDF', '%PDF-1.7\n'],
+    ['HTML', '<!doctype html><script>alert(1)</script>'],
+    ['SVG', '<svg xmlns="http://www.w3.org/2000/svg"></svg>'],
+    ['GIF', 'GIF89a'],
+    ['empty', ''],
+  ])('rejects %s', (_name, text) => {
+    expect(sniffImage(bytes(text))).toBeUndefined();
+  });
+
+  it('limits and types', () => {
+    expect(MAX_UPLOAD_BYTES).toBe(10_485_760);
+    expect(MAX_VARIANT_BYTES).toBe(3_145_728);
+    expect(IMAGE_EDGE).toEqual({ l: 1400, s: 640 });
+    expect(UPLOAD_TYPES).toEqual({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' });
   });
 });

@@ -136,6 +136,13 @@ export function memoryProductStore(initial: StoredProduct[] = []) {
     async getProduct(slug) {
       return products.get(slug);
     },
+    async createProduct(product, entry) {
+      if (products.has(product.slug)) return 'exists';
+      products.set(product.slug, product);
+      append(product.slug, entry);
+      meta.revision++;
+      return 'ok';
+    },
     async updateProduct(next, expected, entry) {
       if (products.get(next.slug)?.version !== expected) return 'conflict';
       products.set(next.slug, next);
@@ -181,8 +188,17 @@ export function memoryProductStore(initial: StoredProduct[] = []) {
   return { store, products, entries: logs, deleted, meta, marker: () => marker };
 }
 
+export interface MemoryObject {
+  readonly body: string | Uint8Array;
+  readonly contentType?: string;
+  readonly cacheControl?: string;
+  /** Default: now (a fresh upload). */
+  readonly lastModified?: Date;
+}
+
 export function memoryBucket() {
-  const objects = new Map<string, { body: string | Uint8Array; contentType?: string; cacheControl?: string }>();
+  const objects = new Map<string, MemoryObject>();
+  const presigned: { key: string; contentType: string }[] = [];
   let failCatalog = false;
   const bucket: ShopBucket & SeedBucket = {
     async putCatalog(body) {
@@ -195,13 +211,52 @@ export function memoryBucket() {
     async deleteImages(slug) {
       for (const key of [...objects.keys()]) if (key.startsWith(`data/shop/img/${slug}/`)) objects.delete(key);
     },
+    async presignImageUpload(key, contentType) {
+      presigned.push({ key, contentType });
+      return { url: 'https://du-test-api-shopbucket.s3.eu-central-2.amazonaws.com/', fields: { key, 'Content-Type': contentType, Policy: 'p', 'X-Amz-Signature': 's' } };
+    },
+    async inspectImage(key) {
+      const object = objects.get(key);
+      if (!object) return undefined;
+      const bytes = typeof object.body === 'string' ? new TextEncoder().encode(object.body) : object.body;
+      return { contentType: object.contentType ?? 'application/octet-stream', size: bytes.length, head: bytes.subarray(0, 65536) };
+    },
+    async deleteObjects(keys) {
+      for (const key of keys) objects.delete(key);
+    },
+    async listImages() {
+      return [...objects.entries()]
+        .filter(([key]) => key.startsWith('data/shop/img/'))
+        .map(([key, o]) => ({ key, lastModified: o.lastModified ?? new Date() }));
+    },
   };
   return {
     bucket,
     objects,
+    presigned,
     catalog: () => JSON.parse(String(objects.get('data/shop/products.json')?.body ?? 'null')),
     failCatalog: (fail: boolean) => {
       failCatalog = fail;
     },
   };
+}
+
+// Story 2.5: image files with real headers (magic bytes, size) for the upload checks.
+
+const be32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+
+/** The first bytes of a PNG with the given size (IHDR). */
+export function pngBytes(width: number, height: number): Uint8Array {
+  return Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...be32(13), 73, 72, 68, 82, ...be32(width), ...be32(height), 8, 6, 0, 0, 0]);
+}
+
+/** The first bytes of a lossy WebP (VP8) with the given size. */
+export function webpBytes(width: number, height: number): Uint8Array {
+  const text = (t: string) => Array.from(t, (c) => c.charCodeAt(0));
+  return Uint8Array.from([...text('RIFF'), 0, 0, 0, 0, ...text('WEBP'), ...text('VP8 '), 0, 0, 0, 0, 0, 0, 0, 0x9d, 0x01, 0x2a, width & 255, (width >> 8) & 255, height & 255, (height >> 8) & 255]);
+}
+
+/** The first bytes of a baseline JPEG with the given size (APP0, SOF0). */
+export function jpegBytes(width: number, height: number): Uint8Array {
+  return Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, ...new Array(14).fill(0), 0xff, 0xc0, 0, 17, 8, (height >> 8) & 255, height & 255, (width >> 8) & 255, width & 255, 3]);
 }

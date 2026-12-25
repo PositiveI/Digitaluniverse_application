@@ -2,27 +2,31 @@
 // Product card in the catalogue (E04-REQ-01/02), built like «area-card» (DESIGN.md): the whole card
 // is one link to the product page in the same language; image on top, name, short text, price.
 // Story 2.4: images from the shop bucket (/data/shop/img/…, already resized, no Astro image processing);
-// data-live-* hooks for the live catalogue (scripts/catalog-live.ts).
+// data-live-* hooks for the live catalogue (scripts/catalog-live.ts). Story 2.5: without `product` the card is
+// the empty model of <template data-product-card-template>; the live catalogue clones and fills it for a product
+// without a static page (link to the detail route).
 import Price from './Price.astro';
 import { imageSrcset, shopPath, shopUi, type Product } from '../../shop';
 import type { Lang } from '../../i18n';
 
 interface Props {
-  product: Product;
+  /** Missing: empty card for the template (Story 2.5). */
+  product?: Product;
   lang: Lang;
   vatNote: string;
 }
 
 const { product, lang, vatNote } = Astro.props;
 const t = shopUi[lang];
-const image = product.images[0];
+const image = product?.images[0];
 ---
 
-<a class="product-card" href={shopPath(lang, product.slug)} data-product-card={product.slug} data-product-status={product.status}>
+<a class="product-card" href={product ? shopPath(lang, product.slug) : undefined} data-product-card={product?.slug ?? ''} data-product-status={product?.status ?? ''}>
   {
-    image && (
+    image ? (
       <img
         class="photo"
+        data-live-image
         src={image.src}
         srcset={imageSrcset(image)}
         sizes="(min-width: 1100px) 260px, (min-width: 900px) 45vw, 90vw"
@@ -32,13 +36,15 @@ const image = product.images[0];
         loading="lazy"
         decoding="async"
       />
+    ) : (
+      !product && <img class="photo" data-live-image sizes="(min-width: 1100px) 260px, (min-width: 900px) 45vw, 90vw" alt="" loading="lazy" decoding="async" />
     )
   }
   <span class="body">
-    <span class="sold-out label" data-sold-out hidden={product.status !== 'sold-out'}>{t.soldOut}</span>
-    <h3 data-live-name>{product.name[lang]}</h3>
-    <span class="short" data-live-short>{product.short[lang]}</span>
-    <Price price={product.price} lang={lang} vatNote={vatNote} />
+    <span class="sold-out label" data-sold-out hidden={product?.status !== 'sold-out'}>{t.soldOut}</span>
+    <h3 data-live-name>{product?.name[lang]}</h3>
+    <span class="short" data-live-short>{product?.short[lang]}</span>
+    <Price price={product?.price ?? null} lang={lang} vatNote={vatNote} />
     <span class="status">{t.viewProduct}</span>
   </span>
 </a>

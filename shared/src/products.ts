@@ -9,11 +9,11 @@ export type Lang = (typeof langs)[number];
 export const productStatuses = ['visible', 'sold-out', 'hidden'] as const;
 export type ProductStatus = (typeof productStatuses)[number];
 
-/** Slugs used by shop pages under /<lang>/shop/<slug>/; no product may take them. */
 /**
  * Slugs a product must not take: every page slug that differs per language (slugPairs in site/src/i18n.ts,
  * a site test keeps them equal). The language switch and lang-redirect.js translate every path segment,
- * so a product with such a slug would switch to a page that does not exist.
+ * so a product with such a slug would switch to a page that does not exist. Story 2.5 adds the detail
+ * route artikel/item (/de/shop/artikel/?id=<slug>, AD-35).
  */
 export const RESERVED_SLUGS = [
   'kasse',
@@ -28,7 +28,21 @@ export const RESERVED_SLUGS = [
   'privacy',
   'enterprise-architektur',
   'enterprise-architecture',
+  'artikel',
+  'item',
 ] as const;
+
+/** The admin route of a new product (/admin/artikel/neu): no product may take it either (Story 2.5). */
+export const NEW_PRODUCT_SLUG = 'neu';
+/** Longest slug of a product (Story 2.5, E04-REQ-81). */
+export const SLUG_MAX = 60;
+
+/** Why a slug is not allowed for a new product: wrong form (1 to 60 of a-z, 0-9, single dashes) or reserved. */
+export function slugProblem(slug: string): 'format' | 'reserved' | undefined {
+  if (slug.length < 1 || slug.length > SLUG_MAX || !SLUG.test(slug)) return 'format';
+  if ((RESERVED_SLUGS as readonly string[]).includes(slug) || slug === NEW_PRODUCT_SLUG) return 'reserved';
+  return undefined;
+}
 
 export const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** Keys of a product file and of an image entry; any other key (typo, unsupported field) fails the build. */
@@ -203,6 +217,80 @@ export const CATALOG_PATH = '/data/shop/products.json';
 /** Object key of the public catalogue in the shop bucket. */
 export const CATALOG_KEY = 'data/shop/products.json';
 
+// Story 2.5 image upload (AD-36 as cut by the story): the admin page shrinks every picture in the browser to
+// the variants l (long edge 1400 px, story «höchstens 1400 px breit») and s (640 px) and posts them straight
+// into the shop bucket with a presigned POST.
+/** Largest original file the admin page accepts (E04-REQ-88): 10 MB. */
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+/** Largest variant object the presigned POST lets through (content-length-range). */
+export const MAX_VARIANT_BYTES = 3_145_728;
+/** Long edge of the variants in px. */
+export const IMAGE_EDGE = { l: 1400, s: 640 } as const;
+export type ImageVariant = keyof typeof IMAGE_EDGE;
+/** Content types of an uploaded variant and their file extension (E04-REQ-87). */
+export const UPLOAD_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' } as const;
+export type UploadType = keyof typeof UPLOAD_TYPES;
+/** Content type of an extension (inverse of UPLOAD_TYPES). */
+export const EXT_TYPES: Record<ImageExt, UploadType> = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
+/** Image types as sniffImage names them; equal to the ext of a stored image except jpeg/jpg. */
+export type SniffedType = 'jpeg' | 'png' | 'webp';
+export const SNIFFED_EXT: Record<SniffedType, ImageExt> = { jpeg: 'jpg', png: 'png', webp: 'webp' };
+
+/**
+ * Type and (when the header shows it) size of an image from its first bytes (magic bytes, «Dateiinhalt
+ * zählt»): PNG (IHDR), WebP (VP8, VP8L, VP8X) and JPEG (first SOF marker within the given bytes, the API
+ * reads 64 KB). undefined for anything else (PDF, HTML, SVG, GIF …). Runs in the API and in the browser.
+ */
+export function sniffImage(bytes: Uint8Array): { type: SniffedType; width?: number; height?: number } | undefined {
+  const at = (i: number) => bytes[i] ?? 0;
+  const ascii = (from: number, text: string) => Array.from(text).every((c, i) => at(from + i) === c.charCodeAt(0));
+  const be16 = (i: number) => (at(i) << 8) | at(i + 1);
+  const be32 = (i: number) => ((at(i) << 24) >>> 0) + ((at(i + 1) << 16) | (at(i + 2) << 8) | at(i + 3));
+  const le16 = (i: number) => at(i) | (at(i + 1) << 8);
+  const le24 = (i: number) => at(i) | (at(i + 1) << 8) | (at(i + 2) << 16);
+  const sized = (type: SniffedType, width: number, height: number, enough: boolean) =>
+    enough && width > 0 && height > 0 ? { type, width, height } : { type };
+
+  if (bytes.length >= 8 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((b, i) => at(i) === b)) {
+    return sized('png', be32(16), be32(20), bytes.length >= 24 && ascii(12, 'IHDR'));
+  }
+  if (bytes.length >= 12 && ascii(0, 'RIFF') && ascii(8, 'WEBP')) {
+    if (ascii(12, 'VP8 ')) {
+      const ok = bytes.length >= 30 && at(23) === 0x9d && at(24) === 0x01 && at(25) === 0x2a;
+      return sized('webp', le16(26) & 0x3fff, le16(28) & 0x3fff, ok);
+    }
+    if (ascii(12, 'VP8L')) {
+      const bits = (at(21) | (at(22) << 8) | (at(23) << 16) | (at(24) << 24)) >>> 0;
+      return sized('webp', 1 + (bits & 0x3fff), 1 + ((bits >>> 14) & 0x3fff), bytes.length >= 25 && at(20) === 0x2f);
+    }
+    if (ascii(12, 'VP8X')) return sized('webp', 1 + le24(24), 1 + le24(27), bytes.length >= 30);
+    return { type: 'webp' };
+  }
+  if (bytes.length >= 3 && at(0) === 0xff && at(1) === 0xd8 && at(2) === 0xff) {
+    let i = 2;
+    while (i + 3 < bytes.length) {
+      if (at(i) !== 0xff) break;
+      const marker = at(i + 1);
+      if (marker === 0xff) {
+        i += 1; // fill byte
+        continue;
+      }
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+        i += 2; // standalone marker without length
+        continue;
+      }
+      if (marker === 0xd9 || marker === 0xda) break; // end of image or start of scan: no frame header before
+      const length = be16(i + 2);
+      const sof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+      if (sof) return sized('jpeg', be16(i + 7), be16(i + 5), i + 9 <= bytes.length);
+      if (length < 2) break;
+      i += 2 + length;
+    }
+    return { type: 'jpeg' };
+  }
+  return undefined;
+}
+
 export interface StoredImage {
   readonly id: string;
   readonly ext: ImageExt;
@@ -238,7 +326,14 @@ export interface StoredProduct extends ProductInput {
 }
 
 export type InputCheck =
-  | { readonly ok: true; readonly value: ProductInput }
+  | {
+      readonly ok: true;
+      readonly value: ProductInput;
+      /** Ids of images the stored product does not have (all ids without `stored`); the API checks their files. */
+      readonly newImageIds: readonly string[];
+      /** Stored images the form no longer lists; the API deletes their objects after the commit. */
+      readonly removedImages: readonly StoredImage[];
+    }
   | { readonly ok: false; readonly code: 'invalid_request' | 'invalid_product'; readonly fields: string[] };
 
 const INPUT_KEYS = ['slug', 'order', 'status', 'price', 'name', 'short', 'description', 'images'];
@@ -253,16 +348,23 @@ function positiveInt(value: unknown): value is number {
 }
 
 /**
- * Checks the whole form of the page «Artikel» (PUT body) against contract.yaml. Returns the field paths
- * that fail (`price`, `name.de`, `images[1].alt.en`, …) or `invalid_request` for a body that is not a
- * form (not an object, unknown key, slug not the stored one). With `stored` (Story 2.4: no image upload
- * yet) the images must be the stored ones in the same order; only `rendering` may change. Texts are
- * trimmed. Listing rules (price, PLATZHALTER, renderings) are a separate step: listingBlockers.
+ * Checks the whole form of the page «Artikel» (POST and PUT body) against contract.yaml as cut by Stories
+ * 2.4 and 2.5. Returns the field paths that fail (`price`, `name.de`, `images[1].alt.en`, `slug`, …) or
+ * `invalid_request` for a body that is not a form (not an object, unknown key). Texts are trimmed.
+ *
+ * - `description`: 0 to 8 paragraphs per language, `images`: 0 to 3 (a hidden draft may lack both; listing
+ *   needs them, see listingBlockers).
+ * - Without `stored` (new product): a given `slug` must pass slugProblem; every image is checked in full.
+ * - With `stored`: `slug`, when given, must be the stored one (Story 2.5 «Slug fest»). An image with a known id
+ *   keeps ext, width and height of the stored image and takes alt and `rendering` from the form; an image with
+ *   an unknown valid id is new (Story 2.5): checked in full, never marked as rendering, size provisional until
+ *   the API reads it from the file. An id twice fails `images`.
+ * Listing rules (price, image, description, PLATZHALTER, renderings) are a separate step: listingBlockers.
  */
 export function checkProductInput(input: unknown, stored?: StoredProduct): InputCheck {
   const bad = (): InputCheck => ({ ok: false, code: 'invalid_request', fields: [] });
   if (!isRecord(input) || unknownKeys(input, INPUT_KEYS)) return bad();
-  if (input.slug !== undefined && (typeof input.slug !== 'string' || (stored && input.slug !== stored.slug))) return bad();
+  if (input.slug !== undefined && typeof input.slug !== 'string') return bad();
   for (const key of ['name', 'short', 'description'] as const) {
     const value = input[key];
     if (isRecord(value) && unknownKeys(value, langs)) return bad();
@@ -271,6 +373,7 @@ export function checkProductInput(input: unknown, stored?: StoredProduct): Input
   if (Array.isArray(input.images) && input.images.some((i) => isRecord(i) && isRecord(i.alt) && unknownKeys(i.alt, langs))) return bad();
 
   const fields: string[] = [];
+  if (typeof input.slug === 'string' && (stored ? input.slug !== stored.slug : slugProblem(input.slug) !== undefined)) fields.push('slug');
   const { order, status, price } = input;
   if (order !== undefined && (typeof order !== 'number' || !Number.isInteger(order) || order < 0 || order > LIMITS.orderMax)) fields.push('order');
   if (!productStatuses.includes(status as ProductStatus)) fields.push('status');
@@ -295,7 +398,6 @@ export function checkProductInput(input: unknown, stored?: StoredProduct): Input
     const paragraphs = isRecord(input.description) ? input.description[lang] : undefined;
     if (
       !Array.isArray(paragraphs) ||
-      paragraphs.length === 0 ||
       paragraphs.length > LIMITS.paragraphs ||
       paragraphs.some((p) => typeof p !== 'string' || p.trim() === '' || p.trim().length > LIMITS.paragraph)
     ) {
@@ -306,33 +408,9 @@ export function checkProductInput(input: unknown, stored?: StoredProduct): Input
   }
 
   const images: StoredImage[] = [];
-  if (!Array.isArray(input.images) || input.images.length === 0 || input.images.length > MAX_IMAGES) {
+  const newImageIds: string[] = [];
+  if (!Array.isArray(input.images) || input.images.length > MAX_IMAGES) {
     fields.push('images');
-  } else if (stored) {
-    // Story 2.4: same images, same order, same data; only the rendering flag may change.
-    const same =
-      input.images.length === stored.images.length &&
-      input.images.every((entry, i) => {
-        const old = stored.images[i];
-        return (
-          isRecord(entry) &&
-          entry.id === old.id &&
-          entry.ext === old.ext &&
-          entry.width === old.width &&
-          entry.height === old.height &&
-          isRecord(entry.alt) &&
-          entry.alt.de === old.alt.de &&
-          entry.alt.en === old.alt.en &&
-          (entry.rendering === undefined || entry.rendering === true || entry.rendering === false)
-        );
-      });
-    if (!same) fields.push('images');
-    else {
-      input.images.forEach((entry, i) => {
-        const { rendering: _old, ...rest } = stored.images[i];
-        images.push({ ...rest, ...((entry as Record<string, unknown>).rendering === true ? { rendering: true as const } : {}) });
-      });
-    }
   } else {
     input.images.forEach((entry, i) => {
       const path = `images[${i}]`;
@@ -341,27 +419,40 @@ export function checkProductInput(input: unknown, stored?: StoredProduct): Input
         return;
       }
       const before = fields.length;
+      const known = stored?.images.find((image) => image.id === entry.id);
+      if (entry.rendering !== undefined && entry.rendering !== true && entry.rendering !== false) fields.push(`${path}.rendering`);
+      if (known) {
+        const alt = texts(`${path}.alt`, entry.alt, LIMITS.alt);
+        if (fields.length === before) {
+          const { rendering: _old, ...rest } = known;
+          images.push({ ...rest, alt, ...(entry.rendering === true ? { rendering: true as const } : {}) });
+        }
+        return;
+      }
       if (typeof entry.id !== 'string' || !IMAGE_ID.test(entry.id)) fields.push(`${path}.id`);
       if (!imageExts.includes(entry.ext as ImageExt)) fields.push(`${path}.ext`);
       if (!positiveInt(entry.width) || !positiveInt(entry.height)) fields.push(`${path}.size`);
-      if (entry.rendering !== undefined && entry.rendering !== true && entry.rendering !== false) fields.push(`${path}.rendering`);
       const alt = texts(`${path}.alt`, entry.alt, LIMITS.alt);
       if (fields.length === before) {
+        newImageIds.push(entry.id as string);
         images.push({
           id: entry.id as string,
           ext: entry.ext as ImageExt,
           width: entry.width as number,
           height: entry.height as number,
           alt,
-          ...(entry.rendering === true ? { rendering: true as const } : {}),
+          // A new image is never marked as rendering (Story 2.5 «Neues Bild ohne Markierung»); without a stored
+          // product (file check) the flag stays as given.
+          ...(!stored && entry.rendering === true ? { rendering: true as const } : {}),
         });
       }
     });
-    const ids = images.map((i) => i.id);
+    const ids = input.images.map((entry) => (isRecord(entry) ? entry.id : undefined)).filter((id) => typeof id === 'string');
     if (new Set(ids).size !== ids.length) fields.push('images');
   }
 
   if (fields.length > 0) return { ok: false, code: 'invalid_product', fields: [...new Set(fields)] };
+  const kept = new Set(images.map((image) => image.id));
   return {
     ok: true,
     value: {
@@ -373,6 +464,8 @@ export function checkProductInput(input: unknown, stored?: StoredProduct): Input
       description,
       images,
     },
+    newImageIds,
+    removedImages: stored ? stored.images.filter((image) => !kept.has(image.id)) : [],
   };
 }
 
@@ -396,6 +489,8 @@ export const PLACEHOLDER_MARKER = Array.from('RETLAHZTALP').reverse().join('');
 /**
  * Field paths that keep a product from being listed (status visible or sold-out, AD-38 as cut by Story 2.4):
  * - `price`: visible without price (a sold-out product may stay without price, the shop shows no amount);
+ * - `description.de` / `description.en` without a paragraph and `images` without an image (Story 2.5,
+ *   E04-REQ-90: a hidden draft may lack both, a listed product may not);
  * - with wwwRules (stage prod only): the marker PLATZHALTER in a text or alt text (`name.de`,
  *   `description.en`, `images[0].alt.de`) and an image marked as 3D rendering (`images[0].rendering`).
  * A hidden product is never blocked.
@@ -404,6 +499,8 @@ export function listingBlockers(product: ListingCandidate, options: { readonly w
   if (product.status === 'hidden') return [];
   const fields: string[] = [];
   if (product.status === 'visible' && product.price === null) fields.push('price');
+  for (const lang of langs) if (product.description[lang].length === 0) fields.push(`description.${lang}`);
+  if (product.images.length === 0) fields.push('images');
   if (!options.wwwRules) return fields;
   const marked = (text: string) => text.includes(PLACEHOLDER_MARKER);
   for (const lang of langs) {

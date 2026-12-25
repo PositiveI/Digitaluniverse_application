@@ -11,13 +11,23 @@ import {
   imageUrl,
   LIMITS,
   listingBlockers,
+  MAX_IMAGES,
+  MAX_UPLOAD_BYTES,
+  NEW_PRODUCT_SLUG,
   PLACEHOLDER_MARKER,
   SLUG,
+  SLUG_MAX,
+  slugProblem,
+  SNIFFED_EXT,
+  sniffImage,
+  UPLOAD_TYPES,
+  type ImageExt,
   type Lang,
   type ListingCandidate,
   type ProductStatus,
   type StoredImage,
   type StoredProduct,
+  type UploadType,
 } from '../../shared/src/products.ts';
 
 /** Order as GET /api/admin/orders returns it (contract.yaml OrderAdminView). */
@@ -41,6 +51,8 @@ export const METRICS_PATH = '/admin/kennzahlen';
 /** Page «Artikel» (Story 2.4); the editor lives at /admin/artikel/<slug>. */
 export const PRODUCTS_PATH = '/admin/artikel';
 export const productPath = (slug: string) => `${PRODUCTS_PATH}/${slug}`;
+/** Editor of a new product (Story 2.5); no product may take the slug «neu». */
+export const NEW_PRODUCT_PATH = productPath(NEW_PRODUCT_SLUG);
 export const orderPath = (orderNumber: string) => `/admin/orders/${orderNumber}`;
 
 export const adminText = {
@@ -144,6 +156,7 @@ export type Route =
   | { view: 'metrics' }
   | { view: 'products' }
   | { view: 'product'; slug: string }
+  | { view: 'product-new' }
   | { view: 'notfound' };
 
 export function parseRoute(pathname: string): Route {
@@ -151,6 +164,7 @@ export function parseRoute(pathname: string): Route {
   if (path === '/admin' || path === '') return { view: 'list' };
   if (path === '/admin/kennzahlen') return { view: 'metrics' };
   if (path === PRODUCTS_PATH) return { view: 'products' };
+  if (path === NEW_PRODUCT_PATH) return { view: 'product-new' };
   const product = /^\/admin\/artikel\/([^/]+)$/.exec(path);
   if (product) return SLUG.test(product[1]) ? { view: 'product', slug: product[1] } : { view: 'notfound' };
   const m = /^\/admin\/orders\/(DU-\d{4}-\d{4,})$/.exec(path);
@@ -543,7 +557,8 @@ export function metricsView(metrics: Metrics): MetricsView {
 // Artikel (Story 2.4, EXPERIENCE «Artikel», mockup artikel.html): list, order mode, editor. Saving publishes
 // at once; the only draft is the status «Ausgeblendet». Limits come from contract.yaml (shared LIMITS:
 // name 80, short text 200, price CHF 1.00 to 10'000.00; story deviation 7), not from the UX assumption.
-// Out of scope here (Story 2.5): create, image upload/replace/sort and editing alt texts.
+// Story 2.5 adds create (/admin/artikel/neu, a hidden draft, images after the first save), image slots
+// (upload, replace, remove, order, alt texts DE/EN) and the browser checks of a chosen file.
 
 /** GET /api/admin/products: all products (incl. hidden) by order, the catalogue revisions, deleted ones. */
 export interface ProductList {
@@ -581,8 +596,12 @@ export interface AdminUser {
   readonly email?: string;
 }
 
-/** PUT /api/admin/products/{slug}: the whole form, no slug, no order; images unchanged except `rendering`. */
+/**
+ * PUT /api/admin/products/{slug}: the whole form, no slug, no order; stored images by id (alt and rendering
+ * editable), new uploads with id/ext/size. POST /api/admin/products (create): with slug, status hidden, no images.
+ */
 export interface ProductBody {
+  readonly slug?: string;
   readonly status: ProductStatus;
   readonly price: number | null;
   readonly name: Record<Lang, string>;
@@ -619,10 +638,34 @@ export const productText = {
   sectionStatus: 'Status und Preis',
   sectionDelete: 'Artikel löschen',
   sectionLog: 'Änderungsprotokoll',
-  imagesLead: 'Bild 1 ist das Hauptbild in Katalog, Teaser und Produktseite. Bilder und Bildbeschreibungen lassen sich hier noch nicht ändern.',
+  imagesLead:
+    'Bis 3 Bilder. Bild 1 ist das Hauptbild in Katalog, Teaser und Produktseite. JPG, PNG oder WebP, höchstens 10 MB, am besten mindestens 1600 px breit.',
+  imagesAfterCreate: 'Bilder kannst du nach dem ersten Speichern hinzufügen.',
   mainImage: 'Bild 1 · Hauptbild',
+  optional: 'optional',
+  dropHere: 'Bild hierher ziehen',
+  chooseImage: 'Bild auswählen',
+  replaceImage: 'Ersetzen',
+  removeImage: 'Entfernen',
+  moveFront: '← Nach vorne',
+  moveBack: 'Nach hinten →',
+  cancelUpload: 'Hochladen abbrechen',
+  retryUpload: 'Nochmals versuchen',
+  otherImage: 'Anderes Bild wählen',
+  uploadFailedTitle: 'Hochladen fehlgeschlagen.',
+  uploadAgain: 'Bitte nochmals hochladen',
+  altCheck: 'Passt die Beschreibung noch zum neuen Bild?',
+  altHint: 'Was zeigt das Bild? Für Screenreader und wenn das Bild nicht lädt.',
   altDe: 'Bildbeschreibung Deutsch',
   altEn: 'Bildbeschreibung Englisch',
+  newTitle: 'Neuer Artikel',
+  create: '+ Artikel anlegen',
+  emptyText: 'Leg den ersten an. Er bleibt ausgeblendet, bis du ihn auf «Verfügbar» stellst und speicherst.',
+  newStatusHint: 'Ein neuer Artikel startet ausgeblendet. Nach dem ersten Speichern kannst du Bilder hinzufügen und ihn veröffentlichen.',
+  newState: 'Neu · noch nicht gespeichert',
+  addressPrefix: '/shop/',
+  addressNewHint: 'Wird aus dem Namen vorgeschlagen. Nach dem Speichern bleibt sie fest.',
+  catalogFull: `Der Shop hat schon ${LIMITS.products} Artikel. Lösche zuerst einen, bevor du einen neuen anlegst.`,
   rendering: '3D-Darstellung, kein Foto',
   renderingTag: '3D',
   german: 'Deutsch',
@@ -764,6 +807,16 @@ export const checkLineText = {
 } as const;
 
 /**
+ * A www blocker that is a PLATZHALTER text: not the price, not a rendering, not a missing image or an empty
+ * description (Story 2.5 blocks those for every stage; the check line names «Kein Bild» on its own).
+ */
+function placeholderBlocker(candidate: ListingCandidate, field: string): boolean {
+  if (field === 'price' || field === 'images' || field.endsWith('.rendering')) return false;
+  const description = /^description\.(de|en)$/.exec(field);
+  return !(description && candidate.description[description[1] as Lang].length === 0);
+}
+
+/**
  * Check line under the status (EXPERIENCE «Prüfzeile»): what keeps the product from going live on www.
  * The page does not know the stage, so it always shows the www rules (listingBlockers with wwwRules), as if
  * the product were listed; a hint only, it blocks nothing. Empty string when nothing is open.
@@ -774,7 +827,7 @@ export function checkLine(product: ListingCandidate): string {
   if (blockers.includes('price')) parts.push(checkLineText.price);
   if (product.images.length === 0) parts.push(checkLineText.image);
   if (blockers.some((f) => f.endsWith('.rendering'))) parts.push(checkLineText.rendering);
-  if (blockers.some((f) => f !== 'price' && !f.endsWith('.rendering'))) parts.push(checkLineText.placeholder);
+  if (blockers.some((f) => placeholderBlocker(product, f))) parts.push(checkLineText.placeholder);
   return parts.join(' · ');
 }
 
@@ -866,24 +919,83 @@ export const moveLabel = (name: string, delta: -1 | 1) => `${name} nach ${delta 
 
 // --- Editor form ------------------------------------------------------------------------------------------
 
+/**
+ * One image slot of the editor (EXPERIENCE `image-slot`, Story 2.5): stored = saved with the product;
+ * new = uploaded, not saved yet; uploading / failed = file on its way or lost on the way (blocks saving);
+ * lost = an upload that did not survive a new login («Bitte nochmals hochladen», not sent).
+ * Alt texts stay on the slot through replace and retry.
+ */
+export interface FormImage {
+  readonly kind: 'stored' | 'new' | 'uploading' | 'failed' | 'lost';
+  /** Stable key of the slot in the page (image id once known). */
+  readonly key: string;
+  readonly id?: string;
+  readonly ext?: ImageExt;
+  /** Size of the variant l. */
+  readonly width?: number;
+  readonly height?: number;
+  readonly alt: Record<Lang, string>;
+  /** «3D-Darstellung, kein Foto»; only for stored images (a new image starts as photo). */
+  readonly rendering: boolean;
+  /** Name of the chosen file (uploading, failed). */
+  readonly file?: string;
+  /** Upload progress 0 to 100. */
+  readonly percent?: number;
+  /** Id of the stored image this slot replaces (upload request `replaces`). */
+  readonly replaces?: string;
+  /** Replaced image: «Passt die Beschreibung noch zum neuen Bild?» (hint, no error). */
+  readonly altCheck?: boolean;
+  /** Width of the chosen original (hint «Das Bild ist nur 800 px breit …»). */
+  readonly sourceWidth?: number;
+}
+
 /** What the editor fields hold (raw text as typed). */
 export interface ProductForm {
   readonly status: ProductStatus;
   readonly price: string;
+  /** Address in the shop; editable only before the first save. */
+  readonly slug: string;
   readonly name: Record<Lang, string>;
   readonly short: Record<Lang, string>;
   readonly description: Record<Lang, string>;
-  readonly rendering: readonly boolean[];
+  readonly images: readonly FormImage[];
+}
+
+export function storedSlot(image: StoredImage): FormImage {
+  return {
+    kind: 'stored',
+    key: image.id,
+    id: image.id,
+    ext: image.ext,
+    width: image.width,
+    height: image.height,
+    alt: { de: image.alt.de, en: image.alt.en },
+    rendering: image.rendering === true,
+  };
 }
 
 export function formFromProduct(product: StoredProduct): ProductForm {
   return {
     status: product.status,
     price: priceInputText(product.price),
+    slug: product.slug,
     name: { de: product.name.de, en: product.name.en },
     short: { de: product.short.de, en: product.short.en },
     description: { de: paragraphsToText(product.description.de), en: paragraphsToText(product.description.en) },
-    rendering: product.images.map((i) => i.rendering === true),
+    images: product.images.map(storedSlot),
+  };
+}
+
+/** Form of /admin/artikel/neu: everything empty, status «Ausgeblendet» (Flow 6). */
+export function emptyForm(): ProductForm {
+  return {
+    status: 'hidden',
+    price: '',
+    slug: '',
+    name: { de: '', en: '' },
+    short: { de: '', en: '' },
+    description: { de: '', en: '' },
+    images: [],
   };
 }
 
@@ -894,10 +1006,11 @@ function normalizedForm(form: ProductForm) {
   return {
     status: form.status,
     price: price.ok ? price.value : form.price.trim(),
+    slug: form.slug.trim(),
     name: trimPair(form.name),
     short: trimPair(form.short),
     description: { de: textToParagraphs(form.description.de), en: textToParagraphs(form.description.en) },
-    rendering: [...form.rendering],
+    images: form.images.map((i) => [i.kind, i.id ?? i.key, trimPair(i.alt), i.rendering]),
   };
 }
 
@@ -906,22 +1019,70 @@ export function sameForm(a: ProductForm, b: ProductForm): boolean {
   return JSON.stringify(normalizedForm(a)) === JSON.stringify(normalizedForm(b));
 }
 
-/** The PUT body of a form; images are the stored ones, only `rendering` follows the checkbox. */
-export function formBody(form: ProductForm, product: StoredProduct, price: number | null): ProductBody {
-  return {
+/** Slots that go into the body: stored and uploaded images, in slot order. */
+const sentImages = (form: ProductForm) => form.images.filter((i) => i.kind === 'stored' || i.kind === 'new');
+
+/**
+ * The body of a form. With the stored product: PUT (no slug, no order; stored images by id with alt and
+ * rendering, new ones with id/ext/size and without rendering). Without: POST create (slug, no images).
+ */
+export function formBody(form: ProductForm, product: StoredProduct | undefined, price: number | null): ProductBody {
+  const common = {
     status: form.status,
     price,
     name: trimPair(form.name),
     short: trimPair(form.short),
     description: { de: textToParagraphs(form.description.de), en: textToParagraphs(form.description.en) },
-    images: product.images.map((image, i) => {
-      const { rendering: _rendering, ...rest } = image;
-      return form.rendering[i] ? { ...rest, rendering: true as const } : { ...rest };
-    }),
+  };
+  if (!product) return { slug: form.slug.trim(), ...common, images: [] };
+  return {
+    ...common,
+    images: sentImages(form).map((image) => ({
+      id: image.id ?? '',
+      ext: image.ext ?? 'jpg',
+      width: image.width ?? 0,
+      height: image.height ?? 0,
+      alt: trimPair(image.alt),
+      ...(image.kind === 'stored' && image.rendering ? { rendering: true as const } : {}),
+    })),
   };
 }
 
-export type ProductErrorKind = 'invalid_product' | 'product_not_listable';
+/**
+ * API paths of the body name images by their place in the body; the editor shows slots, which may hold
+ * slots that are not sent (lost uploads). images[1].alt.de of the body → images[2].alt.de of the slots.
+ */
+export function slotPath(form: ProductForm, path: string): string {
+  const m = /^images\[(\d+)\](.*)$/.exec(path);
+  if (!m) return path;
+  const sent = form.images.map((image, i) => ({ image, i })).filter(({ image }) => image.kind === 'stored' || image.kind === 'new');
+  const slot = sent[Number(m[1])];
+  return slot ? `images[${slot.i}]${m[2]}` : path;
+}
+
+/** Why saving waits for an image (EXPERIENCE «Upload läuft», «Upload fehlgeschlagen»); '' when nothing waits. */
+export function imageSaveBlock(form: ProductForm): string {
+  const uploading = form.images.findIndex((i) => i.kind === 'uploading');
+  if (uploading !== -1) return imageText.uploadWait(uploading + 1);
+  const failed = form.images.findIndex((i) => i.kind === 'failed');
+  if (failed !== -1) return imageText.failedWait(failed + 1);
+  return '';
+}
+
+/**
+ * The stored image an upload may replace (request `replaces`): the one this slot replaces, otherwise a stored
+ * image removed in the form and not yet taken by another upload. The API counts stored images; with 3 saved
+ * images a new upload needs one of them to go.
+ */
+export function replacesFor(form: ProductForm, product: StoredProduct, slot: FormImage | undefined): string | undefined {
+  if (slot?.replaces) return slot.replaces;
+  if (slot?.kind === 'stored') return slot.id;
+  const inForm = new Set(form.images.filter((i) => i.kind === 'stored').map((i) => i.id));
+  const taken = new Set(form.images.map((i) => i.replaces).filter(Boolean));
+  return product.images.find((image) => !inForm.has(image.id) && !taken.has(image.id))?.id;
+}
+
+export type ProductErrorKind = 'invalid_product' | 'product_not_listable' | 'invalid_image';
 
 export interface FieldError {
   /** API field path: price, name.de, description.en, images[1].rendering, … */
@@ -950,6 +1111,7 @@ export function fieldLabel(path: string): string {
   if (path === 'images') return productText.sectionImages;
   if (path === 'price') return productText.price;
   if (path === 'status') return productText.statusLegend;
+  if (path === 'slug') return productText.address;
   if (path === 'order') return 'Position';
   return path;
 }
@@ -958,14 +1120,37 @@ export function fieldLabel(path: string): string {
 export function fieldId(path: string): string {
   const text = /^(name|short|description)\.(de|en)$/.exec(path);
   if (text) return `f-${text[1]}-${text[2]}`;
+  const alt = /^images\[(\d+)\]\.alt\.(de|en)$/.exec(path);
+  if (alt) return `f-img-${alt[1]}-alt-${alt[2]}`;
   const image = /^images\[(\d+)\](\.rendering)?/.exec(path);
   if (image) return image[2] ? `f-img-${image[1]}-rendering` : `f-img-${image[1]}`;
   if (path === 'price') return 'f-price';
   if (path === 'status') return 'f-status-visible';
+  if (path === 'slug') return 'f-slug';
   return 'f-images';
 }
 
 const PLACEHOLDER_ON_WWW = `Der Text enthält ${PLACEHOLDER_MARKER}. Auf www geht das nur bei «Ausgeblendet»: ersetz den Platzhalter oder wähl «Ausgeblendet».`;
+
+/** Texts of the address field (EXPERIENCE «Fehlertexte Artikel»). */
+export const slugText = {
+  format: 'Nur Kleinbuchstaben, Ziffern und Bindestriche, zum Beispiel action-cam-hardcase.',
+  long: `Die Adresse ist zu lang. Erlaubt sind ${SLUG_MAX} Zeichen.`,
+  reserved: 'Diese Adresse braucht der Shop für eine eigene Seite. Wähl eine andere.',
+  /**
+   * «Diese Adresse hat schon «SUP Board Lock». Wähl eine andere.»; without a name (the other product could not be
+   * read) a neutral text. A deleted product's address is free again, so this never names a deleted one.
+   */
+  taken: (name?: string) => (name ? `Diese Adresse hat schon «${name}». Wähl eine andere.` : 'Diese Adresse ist schon vergeben. Wähl eine andere.'),
+} as const;
+
+/** Text of a slug the API or the browser refuses (format or reserved). */
+export function slugMessage(slug: string): string {
+  const problem = slugProblem(slug.trim());
+  if (problem === 'reserved') return slugText.reserved;
+  if (slug.trim().length > SLUG_MAX && SLUG.test(slug.trim())) return slugText.long;
+  return slugText.format;
+}
 
 /**
  * German text of a field error (EXPERIENCE «Fehlertexte Artikel», numbers from contract.yaml). `body` is the
@@ -979,6 +1164,7 @@ export function fieldErrorMessage(path: string, kind: ProductErrorKind, body?: P
     if (typeof price === 'number' && price > LIMITS.priceMax) return priceMessages.max;
     return priceMessages.format;
   }
+  if (path === 'slug') return slugMessage(body?.slug ?? '');
   const text = /^(name|short)\.(de|en)$/.exec(path);
   if (text) {
     if (kind === 'product_not_listable') return PLACEHOLDER_ON_WWW;
@@ -992,9 +1178,10 @@ export function fieldErrorMessage(path: string, kind: ProductErrorKind, body?: P
   }
   const description = /^description\.(de|en)$/.exec(path);
   if (description) {
-    if (kind === 'product_not_listable') return PLACEHOLDER_ON_WWW;
     const lang = description[1] as Lang;
     const paragraphs = body?.description?.[lang] ?? [];
+    // Listed without description (Story 2.5) or PLATZHALTER on www: both come as product_not_listable.
+    if (kind === 'product_not_listable') return body?.description && paragraphs.length === 0 ? `Gib mindestens einen Absatz ${langAdverb[lang]} ein.` : PLACEHOLDER_ON_WWW;
     if (paragraphs.length > LIMITS.paragraphs) return `Die Beschreibung hat ${paragraphs.length} Absätze. Erlaubt sind ${LIMITS.paragraphs}.`;
     const long = paragraphs.find((p) => p.length > LIMITS.paragraph);
     if (long) return `Ein Absatz ist ${long.length} Zeichen lang. Erlaubt sind ${LIMITS.paragraph} je Absatz.`;
@@ -1003,6 +1190,7 @@ export function fieldErrorMessage(path: string, kind: ProductErrorKind, body?: P
   const image = /^images\[(\d+)\](?:\.(rendering|alt)(?:\.(de|en))?)?/.exec(path);
   if (image) {
     const n = Number(image[1]) + 1;
+    if (kind === 'invalid_image') return imageText.invalid(n);
     if (image[2] === 'rendering') {
       return kind === 'product_not_listable'
         ? `Bild ${n} ist eine 3D-Darstellung. Auf www braucht ein Artikel im Shop Fotos des echten Teils; wähl «Ausgeblendet», bis Fotos da sind.`
@@ -1029,6 +1217,14 @@ export function fieldErrors(paths: readonly string[], kind: ProductErrorKind, bo
   return [...new Set(paths)].map((path) => ({ path, kind, label: fieldLabel(path), message: fieldErrorMessage(path, kind, body) }));
 }
 
+/** API errors of a save (body paths) as errors at the slots of the form. */
+export function formFieldErrors(form: ProductForm, paths: readonly string[], kind: ProductErrorKind, body?: Partial<ProductBody>): FieldError[] {
+  return fieldErrors(paths, kind, body).map((e) => {
+    const path = slotPath(form, e.path);
+    return path === e.path ? e : { ...e, path, label: fieldLabel(path), message: fieldErrorMessage(path, kind, body) };
+  });
+}
+
 /** «Speichern geht noch nicht. Bitte korrigier 3 Angaben:» */
 export function errorSummaryTitle(count: number): string {
   return `Speichern geht noch nicht. Bitte korrigier ${count === 1 ? '1 Angabe' : `${count} Angaben`}:`;
@@ -1039,21 +1235,107 @@ export type FormCheck =
   | { readonly ok: false; readonly errors: FieldError[]; readonly body: ProductBody };
 
 /**
- * Check before PUT, with the same rules as the API (checkProductInput, listingBlockers without www rules:
- * the page does not know the stage; www-only blockers come back from the API as product_not_listable).
+ * Check before PUT (with the stored product) or POST (without), with the same rules as the API
+ * (checkProductInput, listingBlockers without www rules: the page does not know the stage; www-only blockers
+ * come back from the API as product_not_listable). Image paths name slots.
  */
-export function checkForm(form: ProductForm, product: StoredProduct): FormCheck {
+export function checkForm(form: ProductForm, product?: StoredProduct): FormCheck {
   const price = parsePrice(form.price);
   const body = formBody(form, product, price.ok ? price.value : null);
   const errors: FieldError[] = [];
   if (!price.ok) errors.push({ path: 'price', kind: 'invalid_product', label: productText.price, message: price.message });
   const checked = checkProductInput(body, product);
   if (!checked.ok) {
-    errors.push(...fieldErrors(checked.fields.filter((f) => !(f === 'price' && !price.ok)), 'invalid_product', body));
+    errors.push(...formFieldErrors(form, checked.fields.filter((f) => !(f === 'price' && !price.ok)), 'invalid_product', body));
   } else if (price.ok) {
-    errors.push(...fieldErrors(listingBlockers(checked.value, { wwwRules: false }), 'product_not_listable', body));
+    errors.push(...formFieldErrors(form, listingBlockers(checked.value, { wwwRules: false }), 'product_not_listable', body));
   }
   return errors.length > 0 ? { ok: false, errors, body } : { ok: true, body };
+}
+
+// --- New product and image files (Story 2.5) ---------------------------------------------------------------
+
+/**
+ * Address proposed from the German name (EXPERIENCE «Adresse im Shop»): lower case, ä→ae, ö→oe, ü→ue, ß→ss,
+ * other accents dropped, everything else → «-», no dashes at the ends, at most 60 characters.
+ */
+export function slugFromName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/ä/g, 'ae')
+    .replace(/ö/g, 'oe')
+    .replace(/ü/g, 'ue')
+    .replace(/ß/g, 'ss')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, SLUG_MAX)
+    .replace(/-+$/g, '');
+}
+
+/** Texts of the image slots (EXPERIENCE «Fehlertexte Artikel», «Zustände Artikel», Flow 7). */
+export const imageText = {
+  format: 'Diese Datei ist kein Bild im Format JPG, PNG oder WebP.',
+  /** «Das Bild ist 14 MB gross. Erlaubt sind höchstens 10 MB.» */
+  size: (bytes: number) => `Das Bild ist ${Math.max(Math.round(bytes / (1024 * 1024)), 11)} MB gross. Erlaubt sind höchstens ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB.`,
+  /** «Es haben nur 3 Bilder Platz. 2 Dateien habe ich nicht übernommen.» */
+  tooMany: (left: number) => `Es haben nur ${MAX_IMAGES} Bilder Platz. ${left === 1 ? '1 Datei' : `${left} Dateien`} habe ich nicht übernommen.`,
+  /** Hint below 1200 px width (no error). */
+  small: (width: number) => `Das Bild ist nur ${width} px breit und wirkt auf grossen Bildschirmen unscharf.`,
+  uploading: (percent: number) => `Wird hochgeladen … ${Math.round(percent)} %`,
+  failed: (file: string) => `${file} kam nicht an. Prüf die Verbindung und versuch es nochmals.`,
+  uploadWait: (n: number) => `Speichern geht, sobald Bild ${n} hochgeladen ist.`,
+  failedWait: (n: number) => `Speichern geht, sobald Bild ${n} hochgeladen oder entfernt ist.`,
+  invalid: (n: number) => `Bild ${n} ist nicht vollständig angekommen. Entferne es und lade es nochmals hoch.`,
+  /** Announcement after a move (Flow 7). */
+  moved: (index: number) => (index === 0 ? 'Bild ist jetzt Bild 1, Hauptbild.' : `Bild ist jetzt Bild ${index + 1}.`),
+  removed: (n: number) => `Bild ${n} entfernt. Wirksam mit dem Speichern.`,
+  uploaded: (n: number) => `Bild ${n} hochgeladen. Beschreib es auf Deutsch und Englisch.`,
+  /** Upload request refused by the API (code → text). */
+  refused: (code: string | undefined) =>
+    code === 'invalid_image_type'
+      ? imageText.format
+      : code === 'image_too_large'
+        ? `Das Bild ist zu gross. Erlaubt sind höchstens ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB.`
+        : code === 'too_many_images'
+          ? `Es haben nur ${MAX_IMAGES} Bilder Platz. Entferne oder ersetze zuerst ein Bild.`
+          : 'Das Hochladen wurde abgelehnt. Lade den Artikel neu und versuch es nochmals.',
+} as const;
+
+/** Slot title: «Bild 1 · Hauptbild», «Bild 2 · optional». */
+export function slotTitle(index: number): string {
+  return index === 0 ? productText.mainImage : `Bild ${index + 1} · ${productText.optional}`;
+}
+
+const EXT_OF_NAME: Readonly<Record<string, ImageExt>> = { jpg: 'jpg', jpeg: 'jpg', png: 'png', webp: 'webp' };
+
+export type ImageFileCheck =
+  | { readonly ok: true; readonly type: UploadType; readonly width?: number; readonly height?: number }
+  | { readonly ok: false; readonly message: string };
+
+/**
+ * Browser check of a chosen file before uploading (Flow 7 step 2, «Dateiinhalt zählt»): the first bytes must be
+ * JPEG, PNG or WebP and match the declared type and the file name's ending (when given); at most 10 MB.
+ */
+export function checkImageFile(file: { readonly name: string; readonly type: string; readonly size: number }, bytes: Uint8Array): ImageFileCheck {
+  const sniffed = sniffImage(bytes);
+  if (!sniffed) return { ok: false, message: imageText.format };
+  const ext = SNIFFED_EXT[sniffed.type];
+  const type = (Object.keys(UPLOAD_TYPES) as UploadType[]).find((t) => UPLOAD_TYPES[t] === ext)!;
+  if (file.type !== '' && file.type !== type && !(file.type === 'image/jpg' && type === 'image/jpeg')) return { ok: false, message: imageText.format };
+  const ending = /\.([a-z0-9]+)$/i.exec(file.name)?.[1].toLowerCase();
+  if (ending !== undefined && EXT_OF_NAME[ending] !== ext) return { ok: false, message: imageText.format };
+  if (file.size > MAX_UPLOAD_BYTES) return { ok: false, message: imageText.size(file.size) };
+  return { ok: true, type, ...(sniffed.width && sniffed.height ? { width: sniffed.width, height: sniffed.height } : {}) };
+}
+
+/** Size of a variant: the long edge at most `edge` px, aspect kept, never enlarged. */
+export function scaledSize(width: number, height: number, edge: number): { width: number; height: number } {
+  const long = Math.max(width, height);
+  if (long <= edge) return { width, height };
+  const factor = edge / long;
+  return { width: Math.max(1, Math.round(width * factor)), height: Math.max(1, Math.round(height * factor)) };
 }
 
 /** Hints without a block (EXPERIENCE: neutral notice in the editor): renderings and PLATZHALTER on www. */
@@ -1064,7 +1346,7 @@ export function wwwHints(candidate: ListingCandidate): Array<{ title: string; te
   if (rendering !== -1) {
     hints.push({ title: `Bild ${rendering + 1} ist eine 3D-Darstellung.`, text: 'Für den Go-live auf www braucht es Fotos des echten Teils.' });
   }
-  if (blockers.some((f) => f !== 'price' && !f.endsWith('.rendering'))) {
+  if (blockers.some((f) => placeholderBlocker(candidate, f))) {
     hints.push({ title: `Ein Text enthält ${PLACEHOLDER_MARKER}.`, text: 'Auf www blockiert das den Go-live.' });
   }
   return hints;
@@ -1120,8 +1402,13 @@ export function draftText(slug: string, version: number, form: ProductForm): str
   return JSON.stringify({ slug, version, form });
 }
 
-/** The kept form of this product and version, or undefined (other product, other version, broken). */
-export function parseProductDraft(text: string | null, slug: string, version: number, imageCount: number): ProductForm | undefined {
+/**
+ * The kept form of this product and version, or undefined (other product, other version, broken). A new
+ * product keeps its draft under slug «neu», version 0. Stored images come back from the product (by id) with
+ * the kept alt texts and 3D mark; every other slot (an upload not saved) comes back empty as «lost»
+ * («Bitte nochmals hochladen»), with its alt texts.
+ */
+export function parseProductDraft(text: string | null, slug: string, version: number, images: readonly StoredImage[]): ProductForm | undefined {
   if (!text) return undefined;
   try {
     const d = JSON.parse(text) as { slug?: unknown; version?: unknown; form?: Record<string, unknown> };
@@ -1129,16 +1416,27 @@ export function parseProductDraft(text: string | null, slug: string, version: nu
     if (d.slug !== slug || d.version !== version || typeof f !== 'object' || f === null) return undefined;
     const pair = (v: unknown): v is Record<Lang, string> =>
       typeof v === 'object' && v !== null && typeof (v as Record<string, unknown>).de === 'string' && typeof (v as Record<string, unknown>).en === 'string';
-    if (!['visible', 'sold-out', 'hidden'].includes(f.status as string) || typeof f.price !== 'string') return undefined;
+    if (!['visible', 'sold-out', 'hidden'].includes(f.status as string) || typeof f.price !== 'string' || typeof f.slug !== 'string') return undefined;
     if (!pair(f.name) || !pair(f.short) || !pair(f.description)) return undefined;
-    if (!Array.isArray(f.rendering) || f.rendering.length !== imageCount || f.rendering.some((r) => typeof r !== 'boolean')) return undefined;
+    if (!Array.isArray(f.images) || f.images.length > MAX_IMAGES) return undefined;
+    const slots: FormImage[] = [];
+    for (const [i, raw] of (f.images as unknown[]).entries()) {
+      if (typeof raw !== 'object' || raw === null) return undefined;
+      const entry = raw as Record<string, unknown>;
+      if (!pair(entry.alt)) return undefined;
+      const alt = { de: entry.alt.de, en: entry.alt.en };
+      const stored = entry.kind === 'stored' ? images.find((image) => image.id === entry.id) : undefined;
+      if (entry.kind === 'stored' && !stored) return undefined;
+      slots.push(stored ? { ...storedSlot(stored), alt, rendering: entry.rendering === true } : { kind: 'lost', key: `lost-${i}`, alt, rendering: false });
+    }
     return {
       status: f.status as ProductStatus,
       price: f.price,
+      slug: f.slug,
       name: { de: f.name.de, en: f.name.en },
       short: { de: f.short.de, en: f.short.en },
       description: { de: f.description.de, en: f.description.en },
-      rendering: [...(f.rendering as boolean[])],
+      images: slots,
     };
   } catch {
     return undefined;
@@ -1163,7 +1461,7 @@ export function leaveText(path: string): string {
       ? adminText.navOrders
       : route.view === 'metrics'
         ? adminText.navMetrics
-        : route.view === 'products' || route.view === 'product'
+        : route.view === 'products' || route.view === 'product' || route.view === 'product-new'
           ? adminText.navProducts
           : '';
   return target ? `Wenn du jetzt zu «${target}» wechselst, gehen sie verloren.` : 'Wenn du jetzt wechselst, gehen sie verloren.';

@@ -106,6 +106,13 @@ describe('CloudFormation execution policy (E04-REQ-38)', () => {
     }
   });
 
+  it('Story 2.5, AD-36/AD-39: the statement S3Buckets allows s3:PutBucketCORS (CORS rule of the shop bucket) on du-* only', () => {
+    const buckets = statements.find((s) => s.Sid === 'S3Buckets')!;
+    expect(actions(buckets)).toContain('s3:PutBucketCORS');
+    expect(resources(buckets)).toContain('arn:${AWS::Partition}:s3:::du-*');
+    expect(statements.filter((s) => actions(s).includes('s3:PutBucketCORS'))).toHaveLength(1);
+  });
+
   it('replaces AdministratorAccess on the exec role when no policies are passed', () => {
     const arns = template.Resources.CloudFormationExecutionRole.Properties.ManagedPolicyArns;
     expect(arns['Fn::If'][0]).toBe('HasCloudFormationExecutionPolicies');

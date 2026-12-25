@@ -61,6 +61,20 @@ import {
   wwwHints,
 } from '../src/admin';
 import {
+  checkImageFile,
+  emptyForm,
+  formFieldErrors,
+  imageSaveBlock,
+  imageText,
+  replacesFor,
+  scaledSize,
+  slotPath,
+  slotTitle,
+  slugFromName,
+  slugText,
+  type FormImage,
+} from '../src/admin';
+import {
   authorizeUrl,
   base64url,
   codeChallenge,
@@ -136,6 +150,8 @@ describe('routing', () => {
     ['/admin/artikel', { view: 'products' }],
     ['/admin/artikel/', { view: 'products' }],
     ['/admin/artikel/sup-board-lock', { view: 'product', slug: 'sup-board-lock' }],
+    ['/admin/artikel/neu', { view: 'product-new' }],
+    ['/admin/artikel/neu/', { view: 'product-new' }],
     ['/admin/artikel/sup-board-lock/', { view: 'product', slug: 'sup-board-lock' }],
     ['/admin/artikel/SUP_Lock', { view: 'notfound' }],
     ['/admin/artikel/-lock', { view: 'notfound' }],
@@ -485,18 +501,26 @@ describe('Artikel: list', () => {
 });
 
 describe('Artikel: editor', () => {
-  it('form ↔ PUT body: whole form without slug/order, images unchanged except rendering', () => {
+  it('form ↔ PUT body: whole form without slug/order, stored images by id with alt and rendering', () => {
     const p = product();
     const form = formFromProduct(p);
     expect(form).toEqual({
       status: 'visible',
       price: '39.00',
+      slug: 'sup-board-lock',
       name: { de: 'SUP Board Lock', en: 'SUP Board Lock' },
       short: { de: 'Ein Schloss für dein SUP-Board.', en: 'A lock for your SUP board.' },
       description: { de: 'Erster Absatz.\n\nZweiter Absatz.', en: 'First paragraph.' },
-      rendering: [true, false],
+      images: [
+        { kind: 'stored', key: '01JFA00000000000000000000A', id: '01JFA00000000000000000000A', ext: 'png', width: 700, height: 525, alt: { de: 'Schloss', en: 'Lock' }, rendering: true },
+        { kind: 'stored', key: '01JFA00000000000000000000B', id: '01JFA00000000000000000000B', ext: 'webp', width: 700, height: 525, alt: { de: 'Am Board', en: 'On the board' }, rendering: false },
+      ],
     });
-    const body = formBody({ ...form, rendering: [false, true], name: { de: ' Lock ', en: 'Lock' } }, p, 4250);
+    const images = [
+      { ...form.images[0], rendering: false },
+      { ...form.images[1], rendering: true },
+    ];
+    const body = formBody({ ...form, images, name: { de: ' Lock ', en: 'Lock' } }, p, 4250);
     expect(Object.keys(body).sort()).toEqual(['description', 'images', 'name', 'price', 'short', 'status']);
     expect(body.name).toEqual({ de: 'Lock', en: 'Lock' });
     expect(body.price).toBe(4250);
@@ -513,7 +537,9 @@ describe('Artikel: editor', () => {
     expect(sameForm(form, { ...form, description: { ...form.description, de: 'Erster Absatz.\n\n\n\nZweiter Absatz.\n' } })).toBe(true);
     expect(sameForm(form, { ...form, price: '42' })).toBe(false);
     expect(sameForm(form, { ...form, status: 'hidden' })).toBe(false);
-    expect(sameForm(form, { ...form, rendering: [false, false] })).toBe(false);
+    expect(sameForm(form, { ...form, images: form.images.map((i) => ({ ...i, rendering: false })) })).toBe(false);
+    expect(sameForm(form, { ...form, images: [...form.images].reverse() })).toBe(false);
+    expect(sameForm(form, { ...form, images: [{ ...form.images[0], alt: { de: ' Schloss ', en: 'Lock' } }, form.images[1]] })).toBe(true);
   });
 
   it('E04-REQ-68: «Verfügbar» without price → error at the price, same rule as the API', () => {
@@ -545,7 +571,6 @@ describe('Artikel: editor', () => {
         ['name.de', 'Name Deutsch', 'Der Name ist 92 Zeichen lang. Erlaubt sind 80.'],
         ['name.en', 'Name Englisch', 'Gib den Namen auf Englisch ein.'],
         ['short.en', 'Kurztext Englisch', 'Der Kurztext ist 201 Zeichen lang. Erlaubt sind 200.'],
-        ['description.de', 'Beschreibung Deutsch', 'Gib mindestens einen Absatz auf Deutsch ein.'],
       ]);
     }
     expect(errorSummaryTitle(1)).toBe('Speichern geht noch nicht. Bitte korrigier 1 Angabe:');
@@ -569,7 +594,7 @@ describe('Artikel: editor', () => {
       'f-short-en',
       'f-description-de',
       'f-img-1-rendering',
-      'f-img-1',
+      'f-img-1-alt-de',
       'f-images',
       'f-status-visible',
     ]);
@@ -611,12 +636,13 @@ describe('Artikel: editor', () => {
   it('a draft kept over a new login comes back only for the same product and version', () => {
     const form = { ...formFromProduct(product()), price: '42' };
     const text = draftText('sup-board-lock', 3, form);
-    expect(parseProductDraft(text, 'sup-board-lock', 3, 2)).toEqual(form);
-    expect(parseProductDraft(text, 'sup-board-lock', 4, 2)).toBeUndefined();
-    expect(parseProductDraft(text, 'other', 3, 2)).toBeUndefined();
-    expect(parseProductDraft(text, 'sup-board-lock', 3, 3)).toBeUndefined();
-    expect(parseProductDraft('{', 'sup-board-lock', 3, 2)).toBeUndefined();
-    expect(parseProductDraft(null, 'sup-board-lock', 3, 2)).toBeUndefined();
+    const stored = product().images;
+    expect(parseProductDraft(text, 'sup-board-lock', 3, stored)).toEqual(form);
+    expect(parseProductDraft(text, 'sup-board-lock', 4, stored)).toBeUndefined();
+    expect(parseProductDraft(text, 'other', 3, stored)).toBeUndefined();
+    expect(parseProductDraft(text, 'sup-board-lock', 3, [stored[1]])).toBeUndefined();
+    expect(parseProductDraft('{', 'sup-board-lock', 3, stored)).toBeUndefined();
+    expect(parseProductDraft(null, 'sup-board-lock', 3, stored)).toBeUndefined();
   });
 
   it('If-Match and ETag', () => {
@@ -674,6 +700,153 @@ describe('Artikel: change log (E04-REQ-73, -74)', () => {
   });
 });
 
+// ---------------------------------------------------------------------------------------------------------
+// Story 2.5: create, image slots, file checks
+
+const png = (width: number, height: number) => {
+  const bytes = new Uint8Array(33);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  new DataView(bytes.buffer).setUint32(16, width);
+  new DataView(bytes.buffer).setUint32(20, height);
+  return bytes;
+};
+const jpeg = (width: number, height: number) => new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3]);
+
+describe('Artikel anlegen (Story 2.5)', () => {
+  it('proposes the address from the German name (ä→ae, ö→oe, ü→ue, ß→ss, accents dropped, at most 60)', () => {
+    expect(slugFromName('Action Cam Hardcase')).toBe('action-cam-hardcase');
+    expect(slugFromName('  Grösse & Füsse: Öse für Straßen-Räder ')).toBe('groesse-fuesse-oese-fuer-strassen-raeder');
+    expect(slugFromName('Crème brûlée – Édition №1')).toBe('creme-brulee-edition-1');
+    expect(slugFromName('---')).toBe('');
+    const long = slugFromName(`${'a'.repeat(59)} bcd`);
+    expect(long).toBe('a'.repeat(59));
+    expect(long.length).toBeLessThanOrEqual(60);
+  });
+
+  it('new form: hidden, empty; POST body with slug, status hidden and no images; address errors by kind', () => {
+    const form = { ...emptyForm(), slug: 'action-cam-hardcase', name: { de: 'Action Cam Hardcase', en: 'Action cam hard case' }, short: { de: 'Koffer.', en: 'Case.' } };
+    expect(emptyForm().status).toBe('hidden');
+    expect(formBody(form, undefined, null)).toEqual({
+      slug: 'action-cam-hardcase',
+      status: 'hidden',
+      price: null,
+      name: { de: 'Action Cam Hardcase', en: 'Action cam hard case' },
+      short: { de: 'Koffer.', en: 'Case.' },
+      description: { de: [], en: [] },
+      images: [],
+    });
+    expect(checkForm(form).ok).toBe(true);
+    const message = (slug: string) => {
+      const check = checkForm({ ...form, slug });
+      return check.ok ? '' : check.errors.find((e) => e.path === 'slug')?.message;
+    };
+    expect(message('Action Cam')).toBe(slugText.format);
+    expect(message('')).toBe(slugText.format);
+    expect(message('checkout')).toBe('Diese Adresse braucht der Shop für eine eigene Seite. Wähl eine andere.');
+    expect(message('artikel')).toBe(slugText.reserved);
+    expect(message('neu')).toBe(slugText.reserved);
+    expect(slugText.taken('SUP Board Lock')).toBe('Diese Adresse hat schon «SUP Board Lock». Wähl eine andere.');
+    expect(slugText.taken()).toBe('Diese Adresse ist schon vergeben. Wähl eine andere.');
+    expect(fieldId('slug')).toBe('f-slug');
+  });
+});
+
+describe('Bildplätze (Story 2.5, Flow 7)', () => {
+  const stored = product().images;
+  const slot = (fields: Partial<FormImage>): FormImage => ({ kind: 'new', key: 'k', alt: { de: '', en: '' }, rendering: false, ...fields });
+
+  it('checks a chosen file by its bytes, type and ending; at most 10 MB', () => {
+    expect(checkImageFile({ name: 'foto.png', type: 'image/png', size: 2_000_000 }, png(4000, 3000))).toEqual({ ok: true, type: 'image/png', width: 4000, height: 3000 });
+    expect(checkImageFile({ name: 'foto.JPG', type: 'image/jpeg', size: 1000 }, jpeg(800, 600))).toEqual({ ok: true, type: 'image/jpeg', width: 800, height: 600 });
+    expect(checkImageFile({ name: 'scan.pdf', type: 'application/pdf', size: 1000 }, new TextEncoder().encode('%PDF-1.7'))).toEqual({ ok: false, message: imageText.format });
+    expect(checkImageFile({ name: 'foto.jpg', type: 'image/jpeg', size: 1000 }, png(10, 10))).toEqual({ ok: false, message: imageText.format });
+    expect(checkImageFile({ name: 'foto.webp', type: '', size: 1000 }, png(10, 10))).toEqual({ ok: false, message: imageText.format });
+    expect(checkImageFile({ name: 'foto.png', type: 'image/png', size: 14 * 1024 * 1024 }, png(10, 10))).toEqual({
+      ok: false,
+      message: 'Das Bild ist 14 MB gross. Erlaubt sind höchstens 10 MB.',
+    });
+  });
+
+  it('variant sizes: long edge 1400 (l) and 640 (s), aspect kept, never enlarged', () => {
+    expect(scaledSize(4000, 3000, 1400)).toEqual({ width: 1400, height: 1050 });
+    expect(scaledSize(4000, 3000, 640)).toEqual({ width: 640, height: 480 });
+    expect(scaledSize(3000, 4000, 1400)).toEqual({ width: 1050, height: 1400 });
+    expect(scaledSize(800, 600, 1400)).toEqual({ width: 800, height: 600 });
+  });
+
+  it('texts of the slots (EXPERIENCE «Fehlertexte Artikel», «Zustände Artikel»)', () => {
+    expect(imageText.tooMany(2)).toBe('Es haben nur 3 Bilder Platz. 2 Dateien habe ich nicht übernommen.');
+    expect(imageText.tooMany(1)).toBe('Es haben nur 3 Bilder Platz. 1 Datei habe ich nicht übernommen.');
+    expect(imageText.small(800)).toBe('Das Bild ist nur 800 px breit und wirkt auf grossen Bildschirmen unscharf.');
+    expect(imageText.uploading(45.2)).toBe('Wird hochgeladen … 45 %');
+    expect(imageText.failed('foto.jpg')).toBe('foto.jpg kam nicht an. Prüf die Verbindung und versuch es nochmals.');
+    expect(imageText.moved(0)).toBe('Bild ist jetzt Bild 1, Hauptbild.');
+    expect(slotTitle(0)).toBe('Bild 1 · Hauptbild');
+    expect(slotTitle(2)).toBe('Bild 3 · optional');
+    expect(imageText.refused('too_many_images')).toContain('3 Bilder');
+  });
+
+  it('saving waits for uploads and failed slots, with the reason', () => {
+    const form = formFromProduct(product());
+    expect(imageSaveBlock(form)).toBe('');
+    expect(imageSaveBlock({ ...form, images: [...form.images, slot({ kind: 'uploading' })] })).toBe('Speichern geht, sobald Bild 3 hochgeladen ist.');
+    expect(imageSaveBlock({ ...form, images: [slot({ kind: 'failed' }), ...form.images] })).toBe('Speichern geht, sobald Bild 1 hochgeladen oder entfernt ist.');
+  });
+
+  it('new image in the PUT body without rendering; lost uploads are not sent; API paths map to slots', () => {
+    const p = product();
+    const form = formFromProduct(p);
+    const added = slot({ id: '01JNEWS0000000000000000000', ext: 'webp', width: 1400, height: 1050, alt: { de: 'Koffer', en: 'Case' }, rendering: true });
+    const next = { ...form, images: [{ kind: 'lost', key: 'lost-0', alt: { de: '', en: '' }, rendering: false } as FormImage, form.images[1], added] };
+    const body = formBody(next, p, 3900);
+    expect(body.images).toEqual([
+      { id: '01JFA00000000000000000000B', ext: 'webp', width: 700, height: 525, alt: { de: 'Am Board', en: 'On the board' } },
+      { id: '01JNEWS0000000000000000000', ext: 'webp', width: 1400, height: 1050, alt: { de: 'Koffer', en: 'Case' } },
+    ]);
+    expect(checkForm(next, p).ok).toBe(true);
+    expect(slotPath(next, 'images[1].alt.de')).toBe('images[2].alt.de');
+    expect(formFieldErrors(next, ['images[1]'], 'invalid_image').map((e) => [e.path, e.message])).toEqual([
+      ['images[2]', 'Bild 3 ist nicht vollständig angekommen. Entferne es und lade es nochmals hoch.'],
+    ]);
+    const missingAlt = checkForm({ ...next, images: [form.images[1], { ...added, alt: { de: 'Koffer', en: ' ' } }] }, p);
+    expect(missingAlt.ok ? [] : missingAlt.errors.map((e) => [e.path, e.message])).toEqual([['images[1].alt.en', 'Beschreib Bild 2 auf Englisch.']]);
+  });
+
+  it('listed needs an image and a description (Story 2.5); hidden does not', () => {
+    const p = product();
+    const bare = { ...formFromProduct(p), images: [], description: { de: '', en: 'x' } };
+    const check = checkForm(bare, p);
+    expect(check.ok ? [] : check.errors.map((e) => [e.path, e.message])).toEqual([
+      ['description.de', 'Gib mindestens einen Absatz auf Deutsch ein.'],
+      ['images', 'Ein Artikel im Shop braucht mindestens ein Bild.'],
+    ]);
+    expect(checkForm({ ...bare, status: 'hidden' }, p).ok).toBe(true);
+  });
+
+  it('an upload with 3 saved images replaces the slot\'s image or one removed in the form', () => {
+    const three = product({ images: [...stored, { ...stored[1], id: '01JFA00000000000000000000C' }] });
+    const form = formFromProduct(three);
+    expect(replacesFor(form, three, form.images[0])).toBe('01JFA00000000000000000000A');
+    expect(replacesFor(form, three, slot({ kind: 'uploading', replaces: '01JFA00000000000000000000C' }))).toBe('01JFA00000000000000000000C');
+    const removed = { ...form, images: [form.images[0], form.images[2]] };
+    expect(replacesFor(removed, three, slot({ kind: 'uploading' }))).toBe('01JFA00000000000000000000B');
+    expect(replacesFor(form, three, slot({ kind: 'uploading' }))).toBeUndefined();
+  });
+
+  it('a draft over a new login: stored images back with their alt texts, unsaved uploads as empty slots', () => {
+    const p = product();
+    const form = formFromProduct(p);
+    const withUpload = { ...form, images: [form.images[0], slot({ id: '01JNEWS0000000000000000000', ext: 'webp', width: 10, height: 10, alt: { de: 'Neu', en: 'New' } })] };
+    const back = parseProductDraft(draftText('sup-board-lock', 3, withUpload), 'sup-board-lock', 3, p.images);
+    expect(back?.images.map((i) => [i.kind, i.alt.de])).toEqual([
+      ['stored', 'Schloss'],
+      ['lost', 'Neu'],
+    ]);
+    const fresh = parseProductDraft(draftText('neu', 0, { ...emptyForm(), slug: 'x', name: { de: 'X', en: '' } }), 'neu', 0, []);
+    expect(fresh?.slug).toBe('x');
+  });
+});
+
 describe('AD-21: customer text only as text', () => {
   const dir = fileURLToPath(new URL('../src/scripts/admin/', import.meta.url));
   const sources = [
@@ -685,7 +858,7 @@ describe('AD-21: customer text only as text', () => {
 
   it('the check covers the scripts of the page «Artikel»', () => {
     const names = sources.map((f) => f.replace(/\\/g, '/').split('/').pop());
-    expect(names).toEqual(expect.arrayContaining(['app.ts', 'api.ts', 'auth.ts', 'views.ts', 'products-api.ts', 'products-views.ts', 'admin.ts']));
+    expect(names).toEqual(expect.arrayContaining(['app.ts', 'api.ts', 'auth.ts', 'views.ts', 'products-api.ts', 'products-views.ts', 'image-resize.ts', 'admin.ts']));
   });
 
   it('no innerHTML, outerHTML, insertAdjacentHTML, document.write, set:html, cookie or localStorage in the admin', () => {

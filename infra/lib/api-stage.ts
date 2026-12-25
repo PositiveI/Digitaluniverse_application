@@ -39,9 +39,11 @@ export const SEED_KEY_PREFIXES = ['PRODUCT', 'PRODUCTLOG#*', 'CATALOG', 'SEED'];
 export const PUBLIC_PRODUCT_PREFIXES = ['PRODUCT'];
 /** Version of the seed data (custom resource property); a higher one seeds again, without overwriting (AD-40). */
 export const SEED_RESOURCE_VERSION = 1;
-/** Routes of products-admin (contract.yaml, Story 2.4 without create and images), each behind the JWT authorizer. */
+/** Routes of products-admin (contract.yaml, Stories 2.4 and 2.5), each behind the JWT authorizer. */
 export const PRODUCT_ROUTES: ReadonlyArray<{ path: string; method: apigwv2.HttpMethod }> = [
   { path: '/api/admin/products', method: apigwv2.HttpMethod.GET },
+  { path: '/api/admin/products', method: apigwv2.HttpMethod.POST },
+  { path: '/api/admin/products/{slug}/images', method: apigwv2.HttpMethod.POST },
   { path: '/api/admin/products/{slug}', method: apigwv2.HttpMethod.GET },
   { path: '/api/admin/products/{slug}', method: apigwv2.HttpMethod.PUT },
   { path: '/api/admin/products/{slug}', method: apigwv2.HttpMethod.DELETE },
@@ -258,6 +260,9 @@ export class ApiStage {
       objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
       lifecycleRules: [{ id: 'expire-old-versions', noncurrentVersionExpiration: Duration.days(30) }],
       removalPolicy: RemovalPolicy.RETAIN,
+      // Story 2.5, AD-36: the admin page posts image variants straight into the bucket (presigned POST); the
+      // only CORS rule allows POST from the origin of the stage. The signed policy decides key, type and size.
+      cors: [{ allowedMethods: [s3.HttpMethods.POST], allowedOrigins: [siteUrl], allowedHeaders: ['*'], maxAge: 3000 }],
     });
     this.bucket.addToResourcePolicy(
       new iam.PolicyStatement({
@@ -302,6 +307,9 @@ export class ApiStage {
         conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': PRODUCTS_KEY_PREFIXES } },
       }),
     );
+    // Story 2.5: a presigned POST is signed with this role, so s3:PutObject on data/shop/* also covers the
+    // uploads (key fixed to data/shop/img/<slug>/<id>-<variant>.<ext> by the policy); s3:GetObject reads the first
+    // bytes of an upload to check it. No new right.
     this.productsAdmin.addToRolePolicy(
       new iam.PolicyStatement({
         sid: 'ShopObjects',

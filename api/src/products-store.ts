@@ -3,14 +3,15 @@
 // PRODUCTLOG#_deleted with SK <ISO time>#<ULID>. Never Scan, never an order key: the role does not allow
 // it either. Every change is one TransactWriteItems (product under the condition version, log entry,
 // ADD revision 1 on CATALOG/META).
-import { DeleteObjectCommand, ListObjectsV2Command, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
+import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import { GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
-import { randomBytes } from 'node:crypto';
-import { CATALOG_CACHE_CONTROL, CATALOG_KEY, type StoredProduct } from '../../shared/src/products.ts';
+import { CATALOG_CACHE_CONTROL, CATALOG_KEY, IMAGE_CACHE_CONTROL, MAX_VARIANT_BYTES, type StoredProduct } from '../../shared/src/products.ts';
 import type { CatalogMeta } from './catalog.ts';
 import { productKey, type DocumentClient } from './dynamo-store.ts';
 import type { SeedStore } from './products-seed.ts';
-import type { DeletedProduct, ProductLogEntry, ProductStore, ReorderItem, ShopBucket, WriteResult } from './products-admin.ts';
+import { IMAGE_PREFIX, UPLOAD_EXPIRES_SECONDS, type DeletedProduct, type ProductLogEntry, type ProductStore, type ReorderItem, type ShopBucket, type WriteResult } from './products-admin.ts';
+import { ulid } from './ulid.ts';
 
 export const META_KEY = { PK: 'CATALOG', SK: 'META' } as const;
 export const DELETED_LOG = 'PRODUCTLOG#_deleted';
@@ -18,21 +19,7 @@ export const CATALOG_LOG = 'PRODUCTLOG#_catalog';
 /** Log entries expire after two years (TTL attribute expireAt, seconds). */
 export const LOG_TTL_SECONDS = 2 * 365 * 24 * 60 * 60;
 
-const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-
-/** A ULID (48 bit time, 80 bit random) for the sort key of log entries. */
-export function ulid(time: number = Date.now()): string {
-  let head = '';
-  let t = time;
-  for (let i = 0; i < 10; i++) {
-    head = CROCKFORD[t % 32] + head;
-    t = Math.floor(t / 32);
-  }
-  const random = randomBytes(16);
-  let tail = '';
-  for (let i = 0; i < 16; i++) tail += CROCKFORD[random[i] & 31];
-  return head + tail;
-}
+export { ulid };
 
 /** The table item of a log entry below partition (PRODUCTLOG#<slug>, …). */
 export function logItem(partition: string, entry: object & { at: string }) {
@@ -128,6 +115,15 @@ export function productsStore(client: DocumentClient, tableName: string): Produc
     async getProduct(slug) {
       const result = await client.send(new GetCommand({ TableName: tableName, Key: productKey(slug), ConsistentRead: true }));
       return result.Item ? strip<StoredProduct>(result.Item) : undefined;
+    },
+
+    async createProduct(product, entry) {
+      const result = await transact([
+        { Put: { TableName: tableName, Item: { ...productKey(product.slug), ...product }, ConditionExpression: 'attribute_not_exists(PK)' } },
+        { Put: { TableName: tableName, Item: logItem(`PRODUCTLOG#${product.slug}`, entry) } },
+        revisionUpdate(tableName),
+      ]);
+      return result === 'conflict' ? 'exists' : 'ok';
     },
 
     async updateProduct(next, expectedVersion, entry) {
@@ -239,11 +235,75 @@ export function seedStore(client: DocumentClient, tableName: string): SeedStore 
   };
 }
 
-/** The part of the S3 client the bucket uses (tests pass a fake). */
+/** The part of the S3 client the bucket uses (tests pass a fake; presigning needs a real S3Client). */
 export type ObjectClient = Pick<S3Client, 'send'>;
 
-export function shopBucket(client: ObjectClient, bucketName: string): ShopBucket & { putImage(key: string, body: Uint8Array, contentType: string, cacheControl: string): Promise<void> } {
+/** Bytes of an object the API reads to check an upload (magic bytes, JPEG frame header). */
+export const IMAGE_HEAD_BYTES = 64 * 1024;
+
+/** HeadObject/GetObject of a missing key: 404, or 403 when the role may not list that key (no s3:ListBucket for it). */
+function missing(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const status = (error as Error & { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+  return ['NotFound', 'NoSuchKey', 'Forbidden', 'AccessDenied'].includes(error.name) || status === 404 || status === 403;
+}
+
+export function shopBucket(
+  client: ObjectClient | S3Client,
+  bucketName: string,
+): ShopBucket & { putImage(key: string, body: Uint8Array, contentType: string, cacheControl: string): Promise<void> } {
   return {
+    /**
+     * AD-36: the conditions S3 enforces itself: the key (exactly), Content-Type exactly the requested type,
+     * 1 to MAX_VARIANT_BYTES bytes, Cache-Control exactly IMAGE_CACHE_CONTROL; valid for 5 minutes. The URL is the
+     * regional endpoint of the bucket (the client's region); the browser posts the file as the last field "file".
+     */
+    async presignImageUpload(key, contentType) {
+      const { url, fields } = await createPresignedPost(client as S3Client, {
+        Bucket: bucketName,
+        Key: key,
+        Conditions: [
+          ['content-length-range', 1, MAX_VARIANT_BYTES],
+          ['eq', '$Content-Type', contentType],
+          ['eq', '$Cache-Control', IMAGE_CACHE_CONTROL],
+        ],
+        Fields: { 'Content-Type': contentType, 'Cache-Control': IMAGE_CACHE_CONTROL },
+        Expires: UPLOAD_EXPIRES_SECONDS,
+      });
+      return { url, fields };
+    },
+
+    async inspectImage(key) {
+      try {
+        const head = await client.send(new HeadObjectCommand({ Bucket: bucketName, Key: key }));
+        const object = await client.send(new GetObjectCommand({ Bucket: bucketName, Key: key, Range: `bytes=0-${IMAGE_HEAD_BYTES - 1}` }));
+        const bytes = object.Body ? await object.Body.transformToByteArray() : new Uint8Array();
+        return { contentType: head.ContentType ?? '', size: Number(head.ContentLength ?? 0), head: bytes.subarray(0, IMAGE_HEAD_BYTES) };
+      } catch (error) {
+        if (missing(error)) return undefined;
+        throw error;
+      }
+    },
+
+    async deleteObjects(keys) {
+      for (const key of keys) {
+        if (key.startsWith(IMAGE_PREFIX)) await client.send(new DeleteObjectCommand({ Bucket: bucketName, Key: key }));
+      }
+    },
+
+    async listImages() {
+      const objects: { key: string; lastModified: Date }[] = [];
+      let token: string | undefined;
+      do {
+        const page = await client.send(new ListObjectsV2Command({ Bucket: bucketName, Prefix: IMAGE_PREFIX, ...(token ? { ContinuationToken: token } : {}) }));
+        for (const object of page.Contents ?? []) {
+          if (object.Key?.startsWith(IMAGE_PREFIX)) objects.push({ key: object.Key, lastModified: object.LastModified ?? new Date(0) });
+        }
+        token = page.IsTruncated ? page.NextContinuationToken : undefined;
+      } while (token);
+      return objects;
+    },
+
     async putCatalog(body) {
       await client.send(
         new PutObjectCommand({

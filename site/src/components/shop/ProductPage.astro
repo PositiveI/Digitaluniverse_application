@@ -6,6 +6,10 @@
 // Story 2.4 (E04-REQ-66/77): every state is rendered and shown by status, so the live catalogue
 // (scripts/catalog-live.ts) can switch it: buy button, «Ausverkauft» note, delivery promise and the note
 // «nicht mehr erhältlich» for a product that is no longer listed. Images from the shop bucket.
+// Story 2.5: without `product` the same page is the detail route /de/shop/artikel/?id=<slug> (AD-35, noindex):
+// empty and hidden until the live catalogue fills it (scripts/catalog-live.ts initDetailRoute), with the notes
+// «nicht mehr erhältlich» and «lässt sich gerade nicht laden», a <noscript> link to the catalogue and the
+// slugs built as static pages (data-built-slugs: the detail route sends those on with location.replace).
 import Base from '../../layouts/Base.astro';
 import Price from './Price.astro';
 import SwissOnly from './SwissOnly.astro';
@@ -18,30 +22,57 @@ import type { Lang } from '../../i18n';
 
 interface Props {
   lang: Lang;
-  product: Product;
+  /** Missing on the detail route (Story 2.5). */
+  product?: Product;
   settings: ShopSettings;
+  /** Detail route: slugs with a static product page. */
+  builtSlugs?: readonly string[];
 }
 
-const { lang, product, settings } = Astro.props;
+const { lang, product, settings, builtSlugs = [] } = Astro.props;
+const detail = product === undefined;
 const t = shopUi[lang];
-const soldOut = product.status === 'sold-out';
-const orderable = isOrderable(product);
+const soldOut = product?.status === 'sold-out';
+const orderable = product ? isOrderable(product) : false;
 ---
 
-<Base lang={lang} title={product.name[lang]} description={product.short[lang]} canonical={shopPath(lang, product.slug)} terms>
+<Base
+  lang={lang}
+  title={product ? product.name[lang] : t.title}
+  description={product ? product.short[lang] : t.description}
+  canonical={product ? shopPath(lang, product.slug) : undefined}
+  noindex={detail}
+  terms
+>
   <CartLink slot="header-extra" lang={lang} />
-  <div class="wrap page" data-product-page={product.slug} data-product-status={product.status}>
+  <div class="wrap page" data-product-page={product?.slug ?? ''} data-product-status={product?.status ?? ''} data-detail={detail ? '' : undefined}>
     <a class="back" href={shopPath(lang)}>{t.backToShop}</a>
     <AbsenceNote lang={lang} settings={settings} />
     <p class="not-found" role="status" data-not-found hidden>
       {t.notFound} <a href={shopPath(lang)}>{t.toAllParts}</a>
     </p>
-    <div class="columns">
-      <div class="images">
+    {
+      detail && (
+        <>
+          <p class="not-found" role="status" data-load-error hidden>
+            {t.loadError} <a href={shopPath(lang)}>{t.toAllParts}</a>
+          </p>
+          <noscript>
+            <p class="not-found">
+              {t.noJsDetail} <a href={shopPath(lang)}>{t.toAllParts}</a>
+            </p>
+          </noscript>
+          <script is:inline type="application/json" data-built-slugs set:html={JSON.stringify(builtSlugs)} />
+        </>
+      )
+    }
+    <div class="columns" data-detail-body hidden={detail}>
+      <div class="images" data-live-images>
         {
-          product.images.map((image, i) => (
+          product?.images.map((image, i) => (
             <img
               class:list={['photo', { first: i === 0 }]}
+              data-live-image={i === 0 ? '' : undefined}
               src={i === 0 ? image.src : image.srcSmall}
               srcset={imageSrcset(image)}
               sizes={i === 0 ? '(min-width: 900px) 45vw, 90vw' : '(min-width: 900px) 22vw, 45vw'}
@@ -56,19 +87,19 @@ const orderable = isOrderable(product);
       </div>
       <div class="info">
         <span class="label">{t.productLabel}</span>
-        <h1 data-live-name>{product.name[lang]}</h1>
+        <h1 data-live-name>{product?.name[lang]}</h1>
         <p class="sold-out label" data-sold-out hidden={!soldOut}>{t.soldOut}</p>
-        <Price price={product.price} lang={lang} vatNote={settings.vatNote[lang]} large />
+        <Price price={product?.price ?? null} lang={lang} vatNote={settings.vatNote[lang]} large />
         <div class="buy">
           <div data-buy-action hidden={!orderable}>
-            <AddToCart lang={lang} slug={product.slug} />
+            <AddToCart lang={lang} slug={product?.slug ?? ''} />
           </div>
           <p class="sold-out-ask" data-sold-out-ask hidden={!soldOut}>
             {checkoutUi[lang].soldOutAsk} <a href="mailto:info@digitaluniverse.ch">info@digitaluniverse.ch</a>
           </p>
           <ul class="notes" aria-label={t.notesLabel}>
             {/* INV-2, E04-REQ-59: no delivery promise for a sold-out part. */}
-            <li data-delivery-promise hidden={soldOut}>
+            <li data-delivery-promise hidden={soldOut || detail}>
               <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
                 <circle cx="12" cy="12" r="9"></circle>
                 <path d="M12 7v5l3 2"></path>
@@ -79,7 +110,7 @@ const orderable = isOrderable(product);
           </ul>
         </div>
         <div class="description" data-live-description>
-          {product.description[lang].map((paragraph) => <p>{paragraph}</p>)}
+          {product?.description[lang].map((paragraph) => <p>{paragraph}</p>)}
         </div>
       </div>
     </div>
@@ -87,7 +118,8 @@ const orderable = isOrderable(product);
 </Base>
 
 <script>
-  // Story 2.4, E04-REQ-66/77: live price, status and texts; «nicht mehr erhältlich» when no longer listed.
+  // Story 2.4, E04-REQ-66/77: live price, status, texts and (2.5) images; «nicht mehr erhältlich» when no longer
+  // listed. Story 2.5: on the detail route the same call renders the product of ?id= (initDetailRoute).
   import { initCatalogLive } from '../../scripts/catalog-live';
   initCatalogLive();
 </script>
@@ -130,7 +162,8 @@ const orderable = isOrderable(product);
     gap: var(--space-3);
     align-content: start;
   }
-  .photo {
+  /* Images are rebuilt by the live catalogue (createElement, without the scoped attribute): global below .images. */
+  .images :global(.photo) {
     display: block;
     width: 100%;
     height: auto;
@@ -140,7 +173,7 @@ const orderable = isOrderable(product);
     background: var(--surface-raised);
     border: 1px solid var(--line);
   }
-  .photo.first {
+  .images :global(.photo.first) {
     grid-column: 1 / -1;
   }
   .info {

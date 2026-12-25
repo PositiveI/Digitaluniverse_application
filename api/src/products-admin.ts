@@ -1,20 +1,57 @@
-// Artikelpflege (Story 2.4, AD-33 to AD-39, contract.yaml /api/admin/products*, /api/admin/catalog/*):
-// list, read, change, delete and reorder product records PRODUCT/<slug> and publish the public catalogue.
+// Artikelpflege (Stories 2.4 and 2.5, AD-33 to AD-39, contract.yaml /api/admin/products*, /api/admin/catalog/*):
+// list, read, create, change, delete and reorder product records PRODUCT/<slug>, hand out presigned POSTs for
+// image uploads straight into the shop bucket (AD-36) and publish the public catalogue.
 // API Gateway checks the Cognito JWT before the Lambda runs (E04-REQ-79); this core trusts the route.
 // Core without AWS: store, bucket and clock are injected, so tests call it directly; products-admin-lambda.ts
 // wires it to DynamoDB, S3 and API Gateway. Error, body and routing patterns are copied from admin.ts on
 // purpose (separate functions, AD-39).
-// Deviations of the story from arch/contract: 409 version_conflict instead of 412, 400 invalid_product /
-// product_not_listable instead of 422; no create, no image upload (Story 2.5).
+// Deviations of the stories from arch/contract (the stories win):
+// - 409 version_conflict instead of 412, 400 invalid_product / product_not_listable instead of 422 (2.4);
+// - create and images (2.5): 400 product_exists [slug] and 400 catalog_full instead of 409/422, new codes
+//   invalid_image_type, image_too_large, too_many_images, invalid_image;
+// - the upload request carries `bytes` (size of the original file, at most 10 MB, E04-REQ-88) and `replaces`
+//   (replace an image of a product with 3 images, E04-REQ-89); `contentType` is the type of the variants;
+// - variant l has a long edge of 1400 px (not 1600); width/height of a new image come from the file l;
+// - a hidden product may have no image and no description; listed needs both (product_not_listable);
+// - create only with status hidden and no images (an upload needs the product);
+// - a new image is always stored without rendering;
+// - orphaned uploads (not named by any product, older than 24 h) are deleted after every publish here.
 // Logs hold only slug, action, versions and error code, never product texts.
-import { isRecord, LIMITS, listingBlockers, SLUG, checkProductInput, type StoredProduct } from '../../shared/src/products.ts';
+import {
+  checkProductInput,
+  EXT_TYPES,
+  IMAGE_EDGE,
+  imageExts,
+  imageKey,
+  isRecord,
+  LIMITS,
+  listingBlockers,
+  MAX_IMAGES,
+  MAX_UPLOAD_BYTES,
+  MAX_VARIANT_BYTES,
+  SLUG,
+  SNIFFED_EXT,
+  sniffImage,
+  UPLOAD_TYPES,
+  type ImageVariant,
+  type StoredImage,
+  type StoredProduct,
+  type UploadType,
+} from '../../shared/src/products.ts';
 import { publishCatalog, type CatalogBucket, type CatalogSource, type PublishResult } from './catalog.ts';
 import { respond, type HttpResponse } from './orders.ts';
+import { ulid } from './ulid.ts';
 
 /** Larger than the order body: a whole form with 2 × 8 paragraphs of up to 1500 characters. */
 export const MAX_PRODUCT_BODY_BYTES = 64 * 1024;
 /** Entries of GET …/history (newest first). */
 export const HISTORY_LIMIT = 50;
+/** A presigned upload is valid for 5 minutes (AD-36). */
+export const UPLOAD_EXPIRES_SECONDS = 300;
+/** Uploaded objects no product names are deleted after this age (AD-36). */
+export const ORPHAN_AGE_MS = 24 * 60 * 60 * 1000;
+/** Prefix of all image objects in the shop bucket. */
+export const IMAGE_PREFIX = 'data/shop/img/';
 
 export type ProductErrorCode =
   | 'invalid_request'
@@ -23,6 +60,12 @@ export type ProductErrorCode =
   | 'precondition_required'
   | 'invalid_product'
   | 'product_not_listable'
+  | 'product_exists'
+  | 'catalog_full'
+  | 'invalid_image_type'
+  | 'image_too_large'
+  | 'too_many_images'
+  | 'invalid_image'
   | 'publish_failed'
   | 'internal';
 
@@ -33,6 +76,12 @@ const MESSAGES: Record<ProductErrorCode, string> = {
   precondition_required: 'If-Match with the version of the product is required.',
   invalid_product: 'The product fails the checks, see fields.',
   product_not_listable: 'The product may not be listed with this status, see fields.',
+  product_exists: 'A product with this slug exists already (the slug of a deleted product can be used again).',
+  catalog_full: `The shop holds at most ${LIMITS.products} products.`,
+  invalid_image_type: 'Only image/jpeg, image/png and image/webp can be uploaded.',
+  image_too_large: `The original file may have at most ${MAX_UPLOAD_BYTES} bytes.`,
+  too_many_images: 'The product has 3 images already: replace one (replaces) or remove one first.',
+  invalid_image: 'An uploaded image is missing, incomplete or not the image type it claims, see fields.',
   publish_failed: 'The public catalogue could not be written, try again.',
   internal: 'Internal error, try again.',
 };
@@ -57,6 +106,7 @@ export interface DeletedProduct {
 }
 
 export type WriteResult = 'ok' | 'conflict';
+export type CreateResult = 'ok' | 'exists';
 
 /** One product of a reorder transaction: changed ones are written, the others only checked. */
 export interface ReorderItem {
@@ -67,6 +117,8 @@ export interface ReorderItem {
 
 export interface ProductStore extends CatalogSource {
   getProduct(slug: string): Promise<StoredProduct | undefined>;
+  /** Writes a new product under the condition attribute_not_exists(PK), with the log entry and revision + 1. */
+  createProduct(product: StoredProduct, entry: ProductLogEntry): Promise<CreateResult>;
   /** Writes the product under the condition version = expectedVersion, with the log entry and revision + 1. */
   updateProduct(next: StoredProduct, expectedVersion: number, entry: ProductLogEntry): Promise<WriteResult>;
   /** Deletes under the condition version = expectedVersion, logs (with before), notes it in PRODUCTLOG#_deleted. */
@@ -78,9 +130,23 @@ export interface ProductStore extends CatalogSource {
   deletedProducts(): Promise<DeletedProduct[]>;
 }
 
+/** What HeadObject and the first 64 KB (GetObject with Range) tell about an uploaded object. */
+export interface ImageObject {
+  readonly contentType: string;
+  readonly size: number;
+  readonly head: Uint8Array;
+}
+
 export interface ShopBucket extends CatalogBucket {
   /** Deletes every object below data/shop/img/<slug>/. */
   deleteImages(slug: string): Promise<void>;
+  /** Presigned POST for exactly this key and type, 1 to MAX_VARIANT_BYTES bytes, IMAGE_CACHE_CONTROL, 5 minutes. */
+  presignImageUpload(key: string, contentType: UploadType): Promise<{ url: string; fields: Record<string, string> }>;
+  /** undefined when the object does not exist. */
+  inspectImage(key: string): Promise<ImageObject | undefined>;
+  deleteObjects(keys: readonly string[]): Promise<void>;
+  /** Every object below data/shop/img/ with its last change. */
+  listImages(): Promise<{ key: string; lastModified: Date }[]>;
 }
 
 export interface ProductLog {
@@ -194,8 +260,59 @@ export function createProductsHandler(deps: ProductsDeps) {
 
   const withEtag = (response: HttpResponse, version: number): HttpResponse => ({ ...response, headers: { ...response.headers, etag: etag(version) } });
 
-  const publish = (): Promise<PublishResult> =>
-    publishCatalog({ store: deps.store, bucket: deps.bucket, now: deps.now, log: (e) => log({ ...e }) });
+  /**
+   * Writes the public catalogue, then (best effort, AD-36) deletes uploaded objects no product names that are
+   * older than 24 hours: uploads never saved, or left by a rejected save.
+   */
+  const publish = async (): Promise<PublishResult> => {
+    const result = await publishCatalog({ store: deps.store, bucket: deps.bucket, now: deps.now, log: (e) => log({ ...e }) });
+    try {
+      const named = new Set(
+        (await deps.store.listProducts()).flatMap((p) => p.images.flatMap((image) => [imageKey(p.slug, image, 'l'), imageKey(p.slug, image, 's')])),
+      );
+      const limit = deps.now().getTime() - ORPHAN_AGE_MS;
+      const orphans = (await deps.bucket.listImages())
+        .filter((o) => o.key.startsWith(IMAGE_PREFIX) && !named.has(o.key) && o.lastModified.getTime() < limit)
+        .map((o) => o.key);
+      if (orphans.length > 0) await deps.bucket.deleteObjects(orphans);
+    } catch (error) {
+      log({ level: 'warn', event: 'images_cleanup_failed', code: error instanceof Error ? error.name : 'Error' });
+    }
+    return result;
+  };
+
+  /** Both variants of an image id in every type, so a rejected upload goes whatever type it was sent with. */
+  const imageObjectKeys = (slug: string, id: string) =>
+    imageExts.flatMap((ext) => (['l', 's'] as const).map((variant) => imageKey(slug, { id, ext }, variant)));
+
+  /** Deletes objects after a commit or a rejection; a failure only logs (orphans go after 24 h). */
+  async function deleteQuietly(slug: string, keys: readonly string[]) {
+    if (keys.length === 0) return;
+    try {
+      await deps.bucket.deleteObjects(keys);
+    } catch (error) {
+      log({ level: 'warn', event: 'images_delete_failed', slug, code: error instanceof Error ? error.name : 'Error' });
+    }
+  }
+
+  /**
+   * Checks the files of a new image (Story 2.5 «Dateiinhalt zählt», arch «Prüfweg Bild beim PUT»): both variants
+   * exist, the stored Content-Type is the type of ext, the magic bytes are that type, and the size from the
+   * header fits (l at most 1400 px, s at most 640 px per edge). Returns the size of l, or undefined.
+   */
+  async function checkUploadedImage(slug: string, image: StoredImage): Promise<{ width: number; height: number } | undefined> {
+    const sizes: Partial<Record<ImageVariant, { width: number; height: number }>> = {};
+    for (const variant of ['l', 's'] as const) {
+      const object = await deps.bucket.inspectImage(imageKey(slug, image, variant));
+      if (!object || object.size < 1 || object.size > MAX_VARIANT_BYTES) return undefined;
+      if (object.contentType.split(';')[0].trim().toLowerCase() !== EXT_TYPES[image.ext]) return undefined;
+      const sniffed = sniffImage(object.head);
+      if (!sniffed || SNIFFED_EXT[sniffed.type] !== image.ext || !sniffed.width || !sniffed.height) return undefined;
+      if (Math.max(sniffed.width, sniffed.height) > IMAGE_EDGE[variant]) return undefined;
+      sizes[variant] = { width: sniffed.width, height: sniffed.height };
+    }
+    return sizes.l;
+  }
 
   /** After a failed condition: the current state decides between 404 and 409. */
   async function conflict(slug: string): Promise<HttpResponse> {
@@ -237,7 +354,7 @@ export function createProductsHandler(deps: ProductsDeps) {
       if (taken) return fail(400, 'invalid_product', { fields: ['order'], slug });
     }
     const { order: _order, ...value } = checked.value;
-    const next: StoredProduct = {
+    let next: StoredProduct = {
       ...productView(stored),
       ...value,
       order,
@@ -248,6 +365,30 @@ export function createProductsHandler(deps: ProductsDeps) {
     };
     const blockers = listingBlockers(next, { wwwRules: deps.wwwRules });
     if (blockers.length > 0) return fail(400, 'product_not_listable', { fields: blockers, slug });
+
+    // New images: the files decide (type, size); a rejected one leaves the product as it is and its objects go.
+    if (checked.newImageIds.length > 0) {
+      const bad: string[] = [];
+      const rejected: string[] = [];
+      const images: StoredImage[] = [];
+      for (const [i, image] of next.images.entries()) {
+        if (!checked.newImageIds.includes(image.id)) {
+          images.push(image);
+          continue;
+        }
+        const size = await checkUploadedImage(slug, image);
+        if (size) images.push({ ...image, width: size.width, height: size.height });
+        else {
+          bad.push(`images[${i}]`);
+          rejected.push(image.id);
+        }
+      }
+      if (bad.length > 0) {
+        await deleteQuietly(slug, rejected.flatMap((id) => imageObjectKeys(slug, id)));
+        return fail(400, 'invalid_image', { fields: bad, slug });
+      }
+      next = { ...next, images };
+    }
 
     const entry: ProductLogEntry = {
       at: next.updatedAt,
@@ -260,8 +401,86 @@ export function createProductsHandler(deps: ProductsDeps) {
     };
     if ((await deps.store.updateProduct(next, stored.version, entry)) === 'conflict') return conflict(slug);
     log({ level: 'info', event: 'product_saved', slug, action: 'update', fromVersion: stored.version, toVersion: next.version });
+    // AD-36: objects of removed (or replaced) images go only after products.json no longer names them; when
+    // publishing fails they stay (the published catalogue still shows them) and the 24 h cleanup takes them later.
     const result = await publish();
+    if (result.ok) {
+      await deleteQuietly(
+        slug,
+        checked.removedImages.flatMap((image) => [imageKey(slug, image, 'l'), imageKey(slug, image, 's')]),
+      );
+    }
     return withEtag(respond(200, { product: next, publish: result }), next.version);
+  }
+
+  /** POST /api/admin/products (Story 2.5, E04-REQ-80/81): always hidden, without images, at the end. */
+  async function create(request: ProductsRequest): Promise<HttpResponse> {
+    const parsed = parseObject(request);
+    if (!parsed.ok) return fail(400, 'invalid_request');
+    const body = parsed.value;
+    const checked = checkProductInput(body);
+    if (!checked.ok && checked.code === 'invalid_request') return fail(400, 'invalid_request');
+    const slug = typeof body.slug === 'string' ? body.slug : undefined;
+    const fields = checked.ok ? [] : [...checked.fields];
+    if (slug === undefined) fields.push('slug');
+    // Deviation 5: a new product starts as a hidden draft; images follow after the first save.
+    if (body.status !== 'hidden' && !fields.includes('status')) fields.push('status');
+    if (!Array.isArray(body.images) || body.images.length > 0) fields.push('images');
+    const known = slug && !fields.includes('slug') ? slug : undefined;
+    if (fields.length > 0 || !checked.ok || !known) {
+      return fail(400, 'invalid_product', { fields: [...new Set(fields)], ...(known ? { slug: known } : {}) });
+    }
+    const products = await deps.store.listProducts();
+    if (products.some((p) => p.slug === known)) return fail(400, 'product_exists', { fields: ['slug'], slug: known });
+    if (products.length >= LIMITS.products) return fail(400, 'catalog_full', { slug: known });
+    const order = checked.value.order ?? products.reduce((max, p) => Math.max(max, p.order), 0) + 10;
+    if (order > LIMITS.orderMax || products.some((p) => p.order === order)) return fail(400, 'invalid_product', { fields: ['order'], slug: known });
+
+    const at = deps.now().toISOString();
+    const { order: _order, ...value } = checked.value;
+    const product: StoredProduct = { ...value, slug: known, order, version: 1, createdAt: at, updatedAt: at, updatedBy: request.actor };
+    const entry: ProductLogEntry = { at, action: 'create', by: request.actor, toVersion: 1 };
+    // A race (two tabs, same slug): the condition attribute_not_exists decides.
+    if ((await deps.store.createProduct(product, entry)) === 'exists') return fail(400, 'product_exists', { fields: ['slug'], slug: known });
+    log({ level: 'info', event: 'product_created', slug: known, action: 'create', toVersion: 1 });
+    const result = await publish();
+    return withEtag(respond(201, { product, publish: result }), 1);
+  }
+
+  /** POST /api/admin/products/{slug}/images (Story 2.5, E04-REQ-83, -87 to -89, AD-36). */
+  async function imageUpload(slug: string, request: ProductsRequest): Promise<HttpResponse> {
+    const parsed = parseObject(request);
+    if (!parsed.ok) return fail(400, 'invalid_request', { slug });
+    const body = parsed.value;
+    if (Object.keys(body).some((k) => !['contentType', 'bytes', 'replaces'].includes(k))) return fail(400, 'invalid_request', { slug });
+    const { contentType, bytes, replaces } = body;
+    if (typeof bytes !== 'number' || !Number.isInteger(bytes) || bytes < 1) return fail(400, 'invalid_request', { slug });
+    if (replaces !== undefined && typeof replaces !== 'string') return fail(400, 'invalid_request', { slug });
+    if (typeof contentType !== 'string' || !Object.hasOwn(UPLOAD_TYPES, contentType)) {
+      return fail(400, 'invalid_image_type', { fields: ['contentType'], slug });
+    }
+    if (bytes > MAX_UPLOAD_BYTES) return fail(400, 'image_too_large', { fields: ['bytes'], slug });
+    const product = await deps.store.getProduct(slug);
+    if (!product) return fail(404, 'not_found', { slug });
+    if (replaces !== undefined && !product.images.some((image) => image.id === replaces)) return fail(400, 'invalid_request', { slug });
+    if (replaces === undefined && product.images.length >= MAX_IMAGES) return fail(400, 'too_many_images', { slug });
+
+    const type = contentType as UploadType;
+    const now = deps.now();
+    const image = { id: ulid(now.getTime()), ext: UPLOAD_TYPES[type] };
+    const uploads = [];
+    for (const variant of ['l', 's'] as const) {
+      const target = await deps.bucket.presignImageUpload(imageKey(slug, image, variant), type);
+      uploads.push({ variant, url: target.url, fields: target.fields });
+    }
+    log({ level: 'info', event: 'image_upload_issued', slug, action: 'upload' });
+    return respond(201, {
+      imageId: image.id,
+      ext: image.ext,
+      maxBytes: MAX_VARIANT_BYTES,
+      expiresAt: new Date(now.getTime() + UPLOAD_EXPIRES_SECONDS * 1000).toISOString(),
+      uploads,
+    });
   }
 
   async function remove(slug: string, request: ProductsRequest): Promise<HttpResponse> {
@@ -350,6 +569,11 @@ export function createProductsHandler(deps: ProductsDeps) {
       switch (request.routeKey) {
         case 'GET /api/admin/products':
           return await list();
+        case 'POST /api/admin/products':
+          return await create(request);
+        case 'POST /api/admin/products/{slug}/images':
+          if (!slug || !SLUG.test(slug)) return fail(404, 'not_found');
+          return await imageUpload(slug, request);
         case 'GET /api/admin/products/{slug}':
         case 'PUT /api/admin/products/{slug}':
         case 'DELETE /api/admin/products/{slug}':

@@ -2,9 +2,9 @@
 // by the story): list, read, save with If-Match, conflicts, checks, listing rules per stage, delete with log
 // and images, history, reorder in one step, republish, logs without product texts.
 import { describe, expect, it } from 'vitest';
-import type { StoredProduct } from '../../shared/src/products.ts';
+import { IMAGE_CACHE_CONTROL, IMAGE_ID, type StoredProduct } from '../../shared/src/products.ts';
 import { actorOf, createProductsHandler, type ProductLog, type ProductsDeps, type ProductsRequest } from '../src/products-admin.ts';
-import { memoryBucket, memoryProductStore, storedProduct } from './helpers.ts';
+import { jpegBytes, memoryBucket, memoryProductStore, pngBytes, storedProduct, webpBytes } from './helpers.ts';
 
 const NOW = new Date('2026-12-25T10:30:00.000Z');
 const USER = 'c3a1-operator';
@@ -126,8 +126,8 @@ describe('PUT /api/admin/products/{slug}', () => {
     ['empty English name', { name: { de: 'SUP', en: '' } }, ['name.en']],
     ['price 0', { price: 0 }, ['price']],
     ['four images', { images: [...storedProduct().images, ...storedProduct().images] }, ['images']],
-    ['a foreign image id', { images: [{ ...storedProduct().images[0], id: '01JZZZZZZZZZZZZZZZZZZZZZZZ' }, storedProduct().images[1]] }, ['images']],
-    ['changed alt text', { images: [{ ...storedProduct().images[0], alt: { de: 'Neu', en: 'Lock' } }, storedProduct().images[1]] }, ['images']],
+    ['an image id twice', { images: [storedProduct().images[0], storedProduct().images[0]] }, ['images']],
+    ['an image without English alt text (Alt-Text Pflicht)', { images: [{ ...storedProduct().images[0], alt: { de: 'Schloss', en: '' } }] }, ['images[0].alt.en']],
   ])('E04-REQ-69: %s is 400 invalid_product with fields', async (_case, patch, fields) => {
     const t = setup();
     const r = await t.put('sup-board-lock', form(undefined, patch));
@@ -136,9 +136,9 @@ describe('PUT /api/admin/products/{slug}', () => {
     expect(t.products.get('sup-board-lock')!.version).toBe(1);
   });
 
-  it('an unknown key, no JSON or another slug is 400 invalid_request', async () => {
+  it('an unknown key or no JSON is 400 invalid_request', async () => {
     const t = setup();
-    for (const body of [form(undefined, { colour: 'red' }), '{', form(undefined, { slug: 'other' }), '[]']) {
+    for (const body of [form(undefined, { colour: 'red' }), '{', '[]']) {
       const r = await t.put('sup-board-lock', body);
       expect(r.statusCode).toBe(400);
       expect(json(r).error.code).toBe('invalid_request');
@@ -341,7 +341,7 @@ describe('E04-REQ-78: PUT /api/admin/catalog/order', () => {
 describe('routes and logs', () => {
   it('unknown routes are 404; a store failure is 500 internal without details', async () => {
     const t = setup();
-    expect((await t.call('POST /api/admin/products')).statusCode).toBe(404);
+    expect((await t.call('PATCH /api/admin/products')).statusCode).toBe(404);
     t.store.listProducts = async () => {
       throw Object.assign(new Error('SUP Board Lock secret'), { name: 'ProvisionedThroughputExceededException' });
     };
@@ -368,5 +368,361 @@ describe('routes and logs', () => {
     expect(actorOf(claims({ username: 'op', sub: 's-1' }))).toBe('op');
     expect(actorOf(claims({ sub: 's-1' }))).toBe('s-1');
     expect(actorOf({})).toBe('unknown');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Story 2.5: create, image upload, new / replaced / removed / reordered images.
+// ---------------------------------------------------------------------------------------------------
+
+/** The body of «Als Entwurf speichern» of a new product. */
+function newProduct(patch: Record<string, unknown> = {}) {
+  return {
+    slug: 'test-halter',
+    status: 'hidden',
+    price: null,
+    name: { de: 'Test-Halter', en: 'Test holder' },
+    short: { de: 'Hält den Test.', en: 'Holds the test.' },
+    description: { de: [], en: [] },
+    images: [],
+    ...patch,
+  };
+}
+
+const post = (t: ReturnType<typeof setup>, body: unknown) =>
+  t.call('POST /api/admin/products', { body: typeof body === 'string' ? body : JSON.stringify(body) });
+const upload = (t: ReturnType<typeof setup>, slug: string, body: unknown) =>
+  t.call('POST /api/admin/products/{slug}/images', { pathParameters: { slug }, body: JSON.stringify(body) });
+
+const NEW_ID = '01JNEWS0000000000000000000';
+
+/** Puts both variants of an uploaded image into the bucket. */
+function uploaded(t: ReturnType<typeof setup>, id: string, ext: string, l: Uint8Array, s: Uint8Array, type = `image/${ext === 'jpg' ? 'jpeg' : ext}`, slug = 'sup-board-lock') {
+  t.objects.set(`data/shop/img/${slug}/${id}-l.${ext}`, { body: l, contentType: type, cacheControl: IMAGE_CACHE_CONTROL });
+  t.objects.set(`data/shop/img/${slug}/${id}-s.${ext}`, { body: s, contentType: type, cacheControl: IMAGE_CACHE_CONTROL });
+}
+
+const newImage = (patch: Record<string, unknown> = {}) => ({ id: NEW_ID, ext: 'webp', width: 1, height: 1, alt: { de: 'Schloss', en: 'Lock' }, ...patch });
+
+describe('Story 2.5: POST /api/admin/products', () => {
+  it('E04-REQ-80, Reihenfolge neu: 201, ETag "1", hidden, order = max + 10, version 1, log create without before, revision + 1, catalogue lists it as hidden', async () => {
+    const t = setup([storedProduct({ order: 40 }), storedProduct({ slug: 'other', order: 20 })]);
+    const r = await post(t, newProduct());
+    expect(r.statusCode).toBe(201);
+    expect(r.headers.etag).toBe('"1"');
+    const body = json(r);
+    expect(body.product).toMatchObject({ slug: 'test-halter', status: 'hidden', order: 50, version: 1, price: null, createdAt: NOW.toISOString(), updatedBy: USER, images: [] });
+    expect(body.publish).toEqual({ ok: true, revision: 1 });
+    expect(t.entries.get('test-halter')).toEqual([{ at: NOW.toISOString(), action: 'create', by: USER, toVersion: 1 }]);
+    expect(t.meta.revision).toBe(1);
+    expect(t.catalog().hidden).toContain('test-halter');
+    expect(t.logs.map((l) => l.event)).toContain('product_created');
+  });
+
+  it('an empty table starts at order 10', async () => {
+    const t = setup([]);
+    expect(json(await post(t, newProduct())).product.order).toBe(10);
+  });
+
+  it('Anlegen Pflichtfelder: empty name.en / short.de, status visible, images given are 400 invalid_product with fields; nothing written', async () => {
+    const t = setup([]);
+    const r = await post(t, newProduct({ name: { de: 'Halter', en: '' }, short: { de: ' ', en: 'x' }, status: 'visible', images: [newImage()] }));
+    expect(r.statusCode).toBe(400);
+    expect(json(r).error.code).toBe('invalid_product');
+    expect([...json(r).error.fields].sort()).toEqual(['images', 'name.en', 'short.de', 'status']);
+    expect(t.products.size).toBe(0);
+    expect(t.meta.revision).toBe(0);
+  });
+
+  it('the 51st product is 400 catalog_full', async () => {
+    const fifty = Array.from({ length: 50 }, (_, i) => storedProduct({ slug: `p${i}`, order: (i + 1) * 10 }));
+    const t = setup(fifty);
+    const r = await post(t, newProduct());
+    expect(r.statusCode).toBe(400);
+    expect(json(r).error.code).toBe('catalog_full');
+    expect(t.products.has('test-halter')).toBe(false);
+  });
+
+  it.each(['kasse', 'artikel', 'item', 'neu', 'Test_Halter', '', 'a'.repeat(61)])('E04-REQ-81: slug %j is 400 invalid_product [slug]', async (slug) => {
+    const t = setup([]);
+    const r = await post(t, newProduct({ slug }));
+    expect(r.statusCode).toBe(400);
+    expect(json(r).error).toMatchObject({ code: 'invalid_product', fields: ['slug'] });
+    expect(t.products.size).toBe(0);
+  });
+
+  it('a missing slug is 400 invalid_product [slug]; a slug that is not text or an unknown key is invalid_request', async () => {
+    const t = setup([]);
+    const { slug: _slug, ...noSlug } = newProduct();
+    expect(json(await post(t, noSlug)).error).toMatchObject({ code: 'invalid_product', fields: ['slug'] });
+    expect(json(await post(t, newProduct({ slug: 5 }))).error.code).toBe('invalid_request');
+    expect(json(await post(t, newProduct({ colour: 'red' }))).error.code).toBe('invalid_request');
+    expect(json(await post(t, '{')).error.code).toBe('invalid_request');
+  });
+
+  it('E04-REQ-81: an existing slug is 400 product_exists [slug], also when another tab wins the race (attribute_not_exists)', async () => {
+    const t = setup([storedProduct()]);
+    const taken = await post(t, newProduct({ slug: 'sup-board-lock' }));
+    expect(taken.statusCode).toBe(400);
+    expect(json(taken).error).toMatchObject({ code: 'product_exists', fields: ['slug'] });
+    expect(t.products.get('sup-board-lock')!.name.de).toBe('SUP Board Lock');
+    const race = setup([]);
+    race.store.createProduct = async () => 'exists';
+    const r = await post(race, newProduct());
+    expect(r.statusCode).toBe(400);
+    expect(json(r).error).toMatchObject({ code: 'product_exists', fields: ['slug'] });
+  });
+});
+
+describe('Story 2.5: slug fixed, listing needs image and description', () => {
+  it('Slug fest: PUT with another slug is 400 invalid_product [slug], nothing changed', async () => {
+    const t = setup();
+    const r = await t.put('sup-board-lock', { ...form(), slug: 'anders' });
+    expect(r.statusCode).toBe(400);
+    expect(json(r).error).toMatchObject({ code: 'invalid_product', fields: ['slug'] });
+    expect(t.products.get('sup-board-lock')!.version).toBe(1);
+    expect(t.products.has('anders')).toBe(false);
+  });
+
+  it('E04-REQ-90: visible or sold-out without images is 400 product_not_listable [images]; listed without description.de [description.de]', async () => {
+    for (const status of ['visible', 'sold-out']) {
+      const t = setup();
+      const r = await t.put('sup-board-lock', form(undefined, { status, images: [] }));
+      expect(r.statusCode).toBe(400);
+      expect(json(r).error).toMatchObject({ code: 'product_not_listable', fields: ['images'] });
+    }
+    const t = setup();
+    const r = await t.put('sup-board-lock', form(undefined, { description: { de: [], en: ['x'] } }));
+    expect(json(r).error).toMatchObject({ code: 'product_not_listable', fields: ['description.de'] });
+  });
+
+  it('Letztes Bild: removing the last image of a listed product is rejected, the old image stays', async () => {
+    const one = storedProduct({ images: [storedProduct().images[0]] });
+    const t = setup([one]);
+    uploaded(t, one.images[0].id, 'png', pngBytes(700, 500), pngBytes(640, 457));
+    const r = await t.put('sup-board-lock', form(one, { images: [] }));
+    expect(json(r).error).toMatchObject({ code: 'product_not_listable', fields: ['images'] });
+    expect(t.products.get('sup-board-lock')!.images).toHaveLength(1);
+    expect(t.objects.size).toBe(2);
+  });
+
+  it('hidden may have no images and no description: 200, the removed objects are deleted', async () => {
+    const t = setup();
+    for (const image of storedProduct().images) uploaded(t, image.id, 'png', pngBytes(700, 500), pngBytes(640, 457));
+    const r = await t.put('sup-board-lock', form(undefined, { status: 'hidden', images: [], description: { de: [], en: [] } }));
+    expect(r.statusCode).toBe(200);
+    expect(json(r).product.images).toEqual([]);
+    expect([...t.objects.keys()].filter((k) => k.startsWith('data/shop/img/'))).toEqual([]);
+  });
+
+  it('removed objects are deleted only after products.json was written; publish failed → they stay', async () => {
+    const removeAll = form(undefined, { status: 'hidden', images: [], description: { de: [], en: [] } });
+    const prepared = () => {
+      const t = setup();
+      for (const image of storedProduct().images) uploaded(t, image.id, 'png', pngBytes(700, 500), pngBytes(640, 457));
+      const images = () => [...t.objects.keys()].filter((k) => k.startsWith('data/shop/img/'));
+      const atPublish: string[][] = [];
+      const putCatalog = t.bucket.putCatalog.bind(t.bucket);
+      t.bucket.putCatalog = async (body) => {
+        atPublish.push(images());
+        return putCatalog(body);
+      };
+      return { t, images, atPublish, before: images() };
+    };
+
+    const ok = prepared();
+    const saved = await ok.t.put('sup-board-lock', removeAll);
+    expect(json(saved).publish.ok).toBe(true);
+    expect(ok.atPublish).toEqual([ok.before]);
+    expect(ok.images()).toEqual([]);
+
+    const down = prepared();
+    down.t.failCatalog(true);
+    const failed = await down.t.put('sup-board-lock', removeAll);
+    expect(failed.statusCode).toBe(200);
+    expect(json(failed).publish.ok).toBe(false);
+    expect(down.images()).toEqual(down.before);
+  });
+});
+
+describe('Story 2.5: POST /api/admin/products/{slug}/images', () => {
+  it('E04-REQ-83: 201 with ULID, ext, maxBytes, expiresAt + 5 min and presigned POSTs for l and s on the exact keys', async () => {
+    const t = setup([storedProduct({ images: [storedProduct().images[0]] })]);
+    const r = await upload(t, 'sup-board-lock', { contentType: 'image/webp', bytes: 3_000_000 });
+    expect(r.statusCode).toBe(201);
+    const body = json(r);
+    expect(body.imageId).toMatch(IMAGE_ID);
+    expect(body).toMatchObject({ ext: 'webp', maxBytes: 3_145_728, expiresAt: new Date(NOW.getTime() + 300_000).toISOString() });
+    expect(body.uploads.map((u: { variant: string }) => u.variant)).toEqual(['l', 's']);
+    expect(body.uploads[0].fields.key).toBe(`data/shop/img/sup-board-lock/${body.imageId}-l.webp`);
+    expect(t.presigned).toEqual([
+      { key: `data/shop/img/sup-board-lock/${body.imageId}-l.webp`, contentType: 'image/webp' },
+      { key: `data/shop/img/sup-board-lock/${body.imageId}-s.webp`, contentType: 'image/webp' },
+    ]);
+    // Nothing changes on the product until a PUT names the image.
+    expect(t.products.get('sup-board-lock')!.version).toBe(1);
+  });
+
+  it('JPEG and PNG get jpg and png', async () => {
+    const t = setup([storedProduct({ images: [] })]);
+    expect(json(await upload(t, 'sup-board-lock', { contentType: 'image/jpeg', bytes: 1 })).ext).toBe('jpg');
+    expect(json(await upload(t, 'sup-board-lock', { contentType: 'image/png', bytes: 1 })).ext).toBe('png');
+  });
+
+  it.each(['application/pdf', 'image/svg+xml', 'text/html', 'image/gif'])('E04-REQ-87: %s is 400 invalid_image_type [contentType]', async (contentType) => {
+    const t = setup();
+    const r = await upload(t, 'sup-board-lock', { contentType, bytes: 1000 });
+    expect(r.statusCode).toBe(400);
+    expect(json(r).error).toMatchObject({ code: 'invalid_image_type', fields: ['contentType'] });
+    expect(t.presigned).toEqual([]);
+  });
+
+  it('E04-REQ-88: 10.5 MB is 400 image_too_large [bytes]; exactly 10 MB is fine', async () => {
+    const t = setup([storedProduct({ images: [] })]);
+    const r = await upload(t, 'sup-board-lock', { contentType: 'image/png', bytes: 11_010_048 });
+    expect(r.statusCode).toBe(400);
+    expect(json(r).error).toMatchObject({ code: 'image_too_large', fields: ['bytes'] });
+    expect((await upload(t, 'sup-board-lock', { contentType: 'image/png', bytes: 10_485_760 })).statusCode).toBe(201);
+  });
+
+  it('E04-REQ-89: a product with 3 images is 400 too_many_images; with replaces = one of its ids 201; a foreign replaces 400 invalid_request', async () => {
+    const three = storedProduct({ images: [...storedProduct().images, { ...storedProduct().images[0], id: '01JABCDEFGHJKMNPQRSTVWXYZ2' }] });
+    const t = setup([three]);
+    const full = await upload(t, 'sup-board-lock', { contentType: 'image/webp', bytes: 1000 });
+    expect(full.statusCode).toBe(400);
+    expect(json(full).error.code).toBe('too_many_images');
+    expect((await upload(t, 'sup-board-lock', { contentType: 'image/webp', bytes: 1000, replaces: three.images[1].id })).statusCode).toBe(201);
+    const foreign = await upload(t, 'sup-board-lock', { contentType: 'image/webp', bytes: 1000, replaces: '01JZZZZZZZZZZZZZZZZZZZZZZZ' });
+    expect(foreign.statusCode).toBe(400);
+    expect(json(foreign).error.code).toBe('invalid_request');
+  });
+
+  it('unknown slug 404; unknown key, missing bytes or no JSON 400 invalid_request', async () => {
+    const t = setup();
+    expect((await upload(t, 'nope', { contentType: 'image/webp', bytes: 1 })).statusCode).toBe(404);
+    for (const body of [{ contentType: 'image/webp', bytes: 1, file: 'x' }, { contentType: 'image/webp' }, { contentType: 'image/webp', bytes: 1.5 }]) {
+      expect(json(await upload(t, 'sup-board-lock', body)).error.code).toBe('invalid_request');
+    }
+  });
+});
+
+describe('Story 2.5: new images on PUT (E04-REQ-83, E04-REQ-84, «Dateiinhalt zählt»)', () => {
+  it('E04-REQ-84: a new image at place 1 with the alt texts of the old one replaces it: 200, no rendering, size from file l, old objects deleted after the commit, log images with before', async () => {
+    const t = setup();
+    const [old, second] = storedProduct().images;
+    uploaded(t, old.id, 'png', pngBytes(700, 500), pngBytes(640, 457));
+    uploaded(t, NEW_ID, 'webp', webpBytes(1400, 933), webpBytes(640, 427));
+    const r = await t.put('sup-board-lock', form(undefined, { images: [newImage({ alt: old.alt, rendering: true }), second] }));
+    expect(r.statusCode).toBe(200);
+    const image = json(r).product.images[0];
+    expect(image).toEqual({ id: NEW_ID, ext: 'webp', width: 1400, height: 933, alt: old.alt });
+    expect(t.objects.has(`data/shop/img/sup-board-lock/${old.id}-l.png`)).toBe(false);
+    expect(t.objects.has(`data/shop/img/sup-board-lock/${old.id}-s.png`)).toBe(false);
+    expect(t.objects.has(`data/shop/img/sup-board-lock/${NEW_ID}-l.webp`)).toBe(true);
+    const [entry] = t.entries.get('sup-board-lock')!;
+    expect(entry.changed).toEqual(['images']);
+    expect(entry.before).toEqual(storedProduct());
+    expect(t.catalog().products[0].images[0]).toMatchObject({ src: `/data/shop/img/sup-board-lock/${NEW_ID}-l.webp`, width: 1400, height: 933 });
+  });
+
+  it('E04-REQ-83: a new image at the end is the last image; JPEG and PNG pass as well', async () => {
+    for (const [ext, l, sm] of [
+      ['jpg', jpegBytes(1400, 1050), jpegBytes(640, 480)],
+      ['png', pngBytes(900, 1400), pngBytes(411, 640)],
+    ] as const) {
+      const t = setup();
+      uploaded(t, NEW_ID, ext, l, sm);
+      const r = await t.put('sup-board-lock', form(undefined, { images: [...storedProduct().images, newImage({ ext })] }));
+      expect(r.statusCode).toBe(200);
+      expect(json(r).product.images.map((i: { id: string }) => i.id).at(-1)).toBe(NEW_ID);
+    }
+  });
+
+  it.each([
+    ['variant s missing (upload broke off)', (t: ReturnType<typeof setup>) => t.objects.set(`data/shop/img/sup-board-lock/${NEW_ID}-l.webp`, { body: webpBytes(1400, 933), contentType: 'image/webp' })],
+    ['PDF bytes as .png', (t: ReturnType<typeof setup>) => uploaded(t, NEW_ID, 'png', new TextEncoder().encode('%PDF-1.7 xxxxxxxxxxxxxxxxxxxx'), new TextEncoder().encode('%PDF-1.7'))],
+    ['HTML', (t: ReturnType<typeof setup>) => uploaded(t, NEW_ID, 'webp', new TextEncoder().encode('<html><script>alert(1)</script>'), new TextEncoder().encode('<html>'))],
+    ['SVG', (t: ReturnType<typeof setup>) => uploaded(t, NEW_ID, 'webp', new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'), new TextEncoder().encode('<svg/>'))],
+    ['l wider than 1400', (t: ReturnType<typeof setup>) => uploaded(t, NEW_ID, 'webp', webpBytes(1600, 1067), webpBytes(640, 427))],
+    ['s longer than 640', (t: ReturnType<typeof setup>) => uploaded(t, NEW_ID, 'webp', webpBytes(1400, 933), webpBytes(800, 533))],
+    ['type ≠ ext (PNG bytes as webp)', (t: ReturnType<typeof setup>) => uploaded(t, NEW_ID, 'webp', pngBytes(1400, 933), pngBytes(640, 427))],
+    ['stored Content-Type ≠ ext', (t: ReturnType<typeof setup>) => uploaded(t, NEW_ID, 'webp', webpBytes(1400, 933), webpBytes(640, 427), 'text/html')],
+  ])('Ersetzen gescheitert, %s: 400 invalid_image [images[0]], product unchanged, objects of the id deleted', async (_case, prepare) => {
+    const t = setup();
+    const [old, second] = storedProduct().images;
+    uploaded(t, old.id, 'png', pngBytes(700, 500), pngBytes(640, 457));
+    prepare(t);
+    const r = await t.put('sup-board-lock', form(undefined, { images: [newImage({ alt: old.alt }), second] }));
+    expect(r.statusCode).toBe(400);
+    expect(json(r).error).toMatchObject({ code: 'invalid_image', fields: ['images[0]'] });
+    expect(t.products.get('sup-board-lock')).toEqual(storedProduct());
+    expect([...t.objects.keys()].filter((k) => k.includes(NEW_ID))).toEqual([]);
+    expect(t.objects.has(`data/shop/img/sup-board-lock/${old.id}-l.png`)).toBe(true);
+    expect(t.meta.revision).toBe(0);
+  });
+
+  it('a new image with an empty English alt text is 400 invalid_product [images[0].alt.en] (Alt-Text Pflicht)', async () => {
+    const t = setup();
+    uploaded(t, NEW_ID, 'webp', webpBytes(1400, 933), webpBytes(640, 427));
+    const r = await t.put('sup-board-lock', form(undefined, { images: [newImage({ alt: { de: 'Schloss', en: '' } })] }));
+    expect(json(r).error).toMatchObject({ code: 'invalid_product', fields: ['images[0].alt.en'] });
+  });
+
+  it('E04-REQ-85/86, Protokoll Bilder: reorder and a changed alt text are saved and logged as images with before', async () => {
+    const t = setup();
+    const [a, b] = storedProduct().images;
+    const r = await t.put('sup-board-lock', form(undefined, { images: [b, { ...a, alt: { de: 'Schloss', en: 'Board lock' } }] }));
+    expect(r.statusCode).toBe(200);
+    expect(json(r).product.images.map((i: { id: string }) => i.id)).toEqual([b.id, a.id]);
+    expect(json(r).product.images[1].alt.en).toBe('Board lock');
+    expect(t.entries.get('sup-board-lock')![0]).toMatchObject({ changed: ['images'], before: storedProduct() });
+    expect(t.catalog().products[0].images[0].src).toContain(b.id);
+    expect(t.catalog().products[0].images[1].alt.en).toBe('Board lock');
+  });
+
+  it('known images keep ext and size of the record whatever the form says', async () => {
+    const t = setup();
+    const [a, b] = storedProduct().images;
+    const r = await t.put('sup-board-lock', form(undefined, { images: [{ ...a, width: 1, height: 1, ext: 'webp' }, b] }));
+    expect(json(r).product.images[0]).toEqual(a);
+  });
+});
+
+describe('Story 2.5: orphaned uploads', () => {
+  const old = new Date(NOW.getTime() - 25 * 60 * 60 * 1000);
+  const fresh = new Date(NOW.getTime() - 60 * 60 * 1000);
+
+  it('every publish deletes objects no product names that are older than 24 h; fresh uploads and named images stay', async () => {
+    const t = setup();
+    const named = storedProduct().images[0];
+    t.objects.set(`data/shop/img/sup-board-lock/${named.id}-l.png`, { body: pngBytes(700, 500), lastModified: old });
+    t.objects.set('data/shop/img/sup-board-lock/01JOLD00000000000000000000-l.webp', { body: 'x', lastModified: old });
+    t.objects.set('data/shop/img/gone/01JOLD00000000000000000001-s.webp', { body: 'x', lastModified: old });
+    t.objects.set('data/shop/img/sup-board-lock/01JFRESH000000000000000000-l.webp', { body: 'x', lastModified: fresh });
+    const r = await t.call('POST /api/admin/catalog/publish');
+    expect(r.statusCode).toBe(200);
+    expect([...t.objects.keys()].filter((k) => k.startsWith('data/shop/img/')).sort()).toEqual([
+      `data/shop/img/sup-board-lock/${named.id}-l.png`,
+      'data/shop/img/sup-board-lock/01JFRESH000000000000000000-l.webp',
+    ]);
+  });
+
+  it('a failing cleanup only logs images_cleanup_failed', async () => {
+    const t = setup();
+    t.bucket.listImages = async () => {
+      throw Object.assign(new Error('denied'), { name: 'AccessDenied' });
+    };
+    const r = await t.put('sup-board-lock', form(undefined, { price: 4250 }));
+    expect(r.statusCode).toBe(200);
+    expect(t.logs.map((l) => [l.event, l.code])).toContainEqual(['images_cleanup_failed', 'AccessDenied']);
+  });
+
+  it('logs of create and upload hold no texts', async () => {
+    const t = setup([]);
+    await post(t, newProduct({ name: { de: 'Geheimer Halter', en: 'Secret holder' } }));
+    await upload(t, 'test-halter', { contentType: 'image/webp', bytes: 5 });
+    const text = JSON.stringify(t.logs);
+    for (const secret of ['Geheimer', 'Secret', USER]) expect(text).not.toContain(secret);
+    expect(t.logs.map((l) => l.event)).toEqual(['product_created', 'catalog_published', 'image_upload_issued']);
   });
 });

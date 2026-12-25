@@ -19,6 +19,7 @@ var SLUGS = {
     checkout: 'kasse',
     confirmation: 'bestaetigung',
     terms: 'agb',
+    item: 'artikel',
   },
   en: {
     impressum: 'imprint',
@@ -27,6 +28,7 @@ var SLUGS = {
     kasse: 'checkout',
     bestaetigung: 'confirmation',
     agb: 'terms',
+    artikel: 'item',
   },
 };
 
