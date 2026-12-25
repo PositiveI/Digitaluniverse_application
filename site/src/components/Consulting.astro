@@ -1,0 +1,354 @@
+---
+// Consulting microsite Enterprise Architektur for both languages (E03): stage with pill, title
+// without gradient (E03-REQ-19), intro and the mailto button (E03-REQ-04); approach with an inline
+// diagram (E03-REQ-10); person with portrait (E03-REQ-16/17); experience; references without client
+// names unless approved (E03-REQ-18); contact with the address as plain text (E03-REQ-06) and a
+// text link into the lab (E03-REQ-20). Calm background without light spots (E03-REQ-09).
+// No cart, no prices, no teasers, no shop link (INV-7).
+import Base from '../layouts/Base.astro';
+import portrait from '../assets/portrait-placeholder.svg';
+import { consulting, referenceLine, references } from '../consulting';
+import { pagePath, type Lang } from '../i18n';
+import { operator } from '../imprint';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const t = consulting[lang];
+const mailto = `mailto:${operator.email}`;
+const number = (i: number) => String(i + 1).padStart(2, '0');
+
+// Horizontal diagram (wide screens): five nodes in a row, viewBox units.
+const nodeW = 176;
+const nodeH = 64;
+const pitch = 226;
+const rowY = 20;
+// Vertical diagram (narrow screens).
+const vNodeH = 52;
+const vPitch = 88;
+const vTop = 10;
+const last = t.steps.length - 1;
+const vLoopLabelY = vTop + last * vPitch + vNodeH + 30;
+const vHeight = vLoopLabelY + vTop;
+---
+
+<Base lang={lang} title={t.title} description={t.description} calm>
+  <section class="stage wrap">
+    <span class="pill">{t.pill}</span>
+    <h1>{t.heading}</h1>
+    <p class="intro">{t.intro}</p>
+    <a class="button-primary" href={mailto}>{t.cta}</a>
+  </section>
+
+  <section class="block wrap" data-section="approach" aria-labelledby={`approach-${lang}`}>
+    <span class="label">01 · {t.approachLabel}</span>
+    <h2 id={`approach-${lang}`}>{t.approachHeading}</h2>
+    <p class="text">{t.approachText}</p>
+    <figure class="diagram">
+      <svg
+        class="diagram-wide"
+        role="img"
+        aria-label={t.diagramLabel}
+        viewBox={`0 0 ${pitch * last + nodeW} 170`}
+        width="100%"
+      >
+        {
+          t.steps.map((step, i) => (
+            <g>
+              <rect class="node" x={i * pitch} y={rowY} width={nodeW} height={nodeH} rx="8" />
+              <text class="node-label" x={i * pitch + nodeW / 2} y={rowY + nodeH / 2 + 6} text-anchor="middle">
+                {step.label}
+              </text>
+              <text class="node-number" x={i * pitch + nodeW / 2} y={rowY + nodeH + 26} text-anchor="middle">
+                {number(i)}
+              </text>
+              {i < last && (
+                <path
+                  class="edge"
+                  d={`M${i * pitch + nodeW + 6} ${rowY + nodeH / 2}H${(i + 1) * pitch - 6}m-7 -6l7 6l-7 6`}
+                />
+              )}
+            </g>
+          ))
+        }
+        <path
+          class="loop"
+          d={`M${last * pitch + nodeW / 2} ${rowY + nodeH + 38}V140H${nodeW / 2}V${rowY + nodeH + 38}m-6 8l6 -8l6 8`}
+        />
+        <text class="loop-label" x={(last * pitch + nodeW) / 2} y="162" text-anchor="middle">{t.diagramLoop}</text>
+      </svg>
+      <svg class="diagram-narrow" role="img" aria-label={t.diagramLabel} viewBox={`0 0 320 ${vHeight}`} width="320">
+        {
+          t.steps.map((step, i) => (
+            <g>
+              <rect class="node" x="24" y={vTop + i * vPitch} width="256" height={vNodeH} rx="8" />
+              <text class="node-number" x="42" y={vTop + i * vPitch + vNodeH / 2 + 5}>
+                {number(i)}
+              </text>
+              <text class="node-label" x="80" y={vTop + i * vPitch + vNodeH / 2 + 5}>
+                {step.label}
+              </text>
+              {i < last && (
+                <path
+                  class="edge"
+                  d={`M152 ${vTop + i * vPitch + vNodeH + 5}V${vTop + (i + 1) * vPitch - 5}m-6 -7l6 7l6 -7`}
+                />
+              )}
+            </g>
+          ))
+        }
+        <path
+          class="loop"
+          d={`M280 ${vTop + last * vPitch + vNodeH / 2}H304V${vTop + vNodeH / 2}H286m8 -6l-8 6l8 6`}
+        />
+        <text class="loop-label" x="152" y={vLoopLabelY} text-anchor="middle">{t.diagramLoop}</text>
+      </svg>
+      <figcaption>{t.diagramCaption}</figcaption>
+    </figure>
+    <ol class="steps">
+      {
+        t.steps.map((step, i) => (
+          <li>
+            <span class="label">
+              {number(i)} · {step.label}
+            </span>
+            <p>{step.text}</p>
+          </li>
+        ))
+      }
+    </ol>
+  </section>
+
+  <section class="block wrap person" data-section="person" aria-labelledby={`person-${lang}`}>
+    <div class="portrait">
+      <img src={portrait.src} width="280" height="350" alt={t.portraitAlt} data-portrait decoding="async" />
+    </div>
+    <div class="person-text">
+      <span class="label">02 · {t.personLabel}</span>
+      <h2 id={`person-${lang}`}>{t.personHeading}</h2>
+      <p class="name">{t.name}</p>
+      <p class="role">{t.role}</p>
+      <p>{t.profile}</p>
+      <p>{t.builder}</p>
+      <p><a href={pagePath(lang, 'home')} data-lab-link>{t.labLink}</a></p>
+    </div>
+  </section>
+
+  <section class="block wrap" data-section="experience" aria-labelledby={`experience-${lang}`}>
+    <span class="label">03 · {t.experienceLabel}</span>
+    <h2 id={`experience-${lang}`}>{t.experienceHeading}</h2>
+    <dl class="facts">
+      {
+        t.experience.map((fact) => (
+          <div class="card">
+            <dt class="label">{fact.term}</dt>
+            <dd>{fact.value}</dd>
+          </div>
+        ))
+      }
+    </dl>
+  </section>
+
+  <section class="block wrap" data-section="references" aria-labelledby={`references-${lang}`}>
+    <span class="label">04 · {t.referencesLabel}</span>
+    <h2 id={`references-${lang}`}>{t.referencesHeading}</h2>
+    <p class="text">{t.referencesText}</p>
+    <ul class="references">
+      {references.map((reference) => <li class="card" data-reference>{referenceLine(reference, lang)}</li>)}
+    </ul>
+  </section>
+
+  <section class="block wrap contact" data-section="contact" aria-labelledby={`contact-${lang}`}>
+    <span class="label">05 · {t.contactLabel}</span>
+    <h2 id={`contact-${lang}`}>{t.contactHeading}</h2>
+    <p class="text">{t.contactText}</p>
+    <p class="text">{t.contactFallback}</p>
+    <p class="address" data-contact-address>{operator.email}</p>
+  </section>
+</Base>
+
+<style>
+  .stage {
+    padding-top: var(--space-18);
+    padding-bottom: var(--space-18);
+    text-align: center;
+  }
+  h1 {
+    max-width: 880px;
+    margin: var(--space-4) auto 18px;
+    font-size: var(--text-display);
+    line-height: 1.06;
+    letter-spacing: -0.02em;
+  }
+  .intro {
+    max-width: 620px;
+    margin: 0 auto var(--space-8);
+    font-size: var(--text-body-lg);
+    color: var(--ink-muted);
+  }
+  .block {
+    padding-bottom: var(--section-gap);
+  }
+  .block h2 {
+    margin-top: var(--space-2);
+  }
+  .text {
+    max-width: var(--measure);
+    color: var(--ink-muted);
+  }
+
+  /* Diagram (BRAND.md «Diagramme»): nodes rx 8, lines 1.5–2px ink-muted, active path accent, mono labels. */
+  .diagram {
+    margin: var(--space-8) 0 0;
+    padding: var(--space-8) var(--space-6) var(--space-6);
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--rounded-lg);
+  }
+  .diagram svg {
+    display: block;
+    height: auto;
+    max-width: 100%;
+    margin: 0 auto;
+  }
+  .diagram-narrow {
+    display: none !important;
+  }
+  .node {
+    fill: var(--surface-overlay);
+    stroke: var(--ink-muted);
+    stroke-width: 1.5;
+  }
+  .node-label {
+    fill: var(--ink);
+    font: 500 16px var(--font-mono);
+    letter-spacing: 0.06em;
+  }
+  .node-number,
+  .loop-label {
+    fill: var(--ink-muted);
+    font: 500 14px var(--font-mono);
+    letter-spacing: 0.08em;
+  }
+  .edge {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .loop {
+    fill: none;
+    stroke: var(--ink-muted);
+    stroke-width: 1.5;
+    stroke-dasharray: 6 6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  figcaption {
+    margin-top: var(--space-4);
+    font-size: var(--text-small);
+    color: var(--ink-muted);
+    text-align: center;
+  }
+  .steps {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 18px;
+    margin: var(--space-6) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .steps p {
+    margin: var(--space-2) 0 0;
+    font-size: var(--text-small);
+    color: var(--ink-muted);
+  }
+
+  .person {
+    display: grid;
+    grid-template-columns: 280px 1fr;
+    gap: var(--space-12);
+    align-items: start;
+  }
+  .portrait img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: var(--rounded-lg);
+  }
+  .person-text {
+    max-width: var(--measure);
+  }
+  .name {
+    margin-bottom: 0;
+    font: 600 var(--text-h3) / 1.3 var(--font-display);
+  }
+  .role {
+    color: var(--ink-muted);
+  }
+
+  .card {
+    padding: var(--space-6);
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--rounded-lg);
+  }
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 18px;
+    margin: var(--space-6) 0 0;
+  }
+  .facts dd {
+    margin: var(--space-2) 0 0;
+  }
+  .references {
+    display: grid;
+    gap: var(--space-3);
+    margin: var(--space-6) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .address {
+    font: 500 var(--text-body-lg) / 1.4 var(--font-mono);
+    color: var(--ink);
+    user-select: all;
+  }
+
+  /* The wide diagram needs its full 1080 viewBox units so labels stay >= 12px and strokes >= 1.5px. */
+  @media (max-width: 1199.98px) {
+    .diagram-wide {
+      display: none !important;
+    }
+    .diagram-narrow {
+      display: block !important;
+    }
+  }
+  @media (max-width: 899.98px) {
+    .stage {
+      padding-top: var(--space-12);
+      padding-bottom: var(--space-12);
+    }
+    h1 {
+      font-size: var(--text-display-mobile);
+      line-height: 1.1;
+    }
+    .diagram {
+      padding: var(--space-6) var(--space-3) var(--space-4);
+    }
+    .steps,
+    .facts {
+      grid-template-columns: 1fr;
+    }
+    .person {
+      grid-template-columns: 1fr;
+      gap: var(--space-6);
+    }
+    .portrait {
+      max-width: 240px;
+    }
+  }
+</style>

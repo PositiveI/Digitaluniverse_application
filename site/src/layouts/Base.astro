@@ -13,9 +13,11 @@ interface Props {
   description?: string;
   /** Render header and footer in both languages (404 page); a script hides one. */
   bilingual?: boolean;
+  /** Calm background without the two light spots (consulting microsite, E03-REQ-09). */
+  calm?: boolean;
 }
 
-const { lang, title, description, bilingual = false } = Astro.props;
+const { lang, title, description, bilingual = false, calm = false } = Astro.props;
 const path = Astro.url.pathname;
 const blocks: Lang[] = bilingual ? ['de', 'en'] : [lang];
 const switchHref = (l: Lang) => (bilingual ? pagePath(l === 'de' ? 'en' : 'de', 'home') : alternatePath(path));
@@ -32,7 +34,7 @@ const year = new Date().getFullYear();
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>{title} – {ui[lang].siteName}</title>
   </head>
-  <body>
+  <body class={calm ? 'calm' : undefined}>
     {
       blocks.map((l) => (
         <header class="site-header" data-lang-block={bilingual ? l : undefined} lang={bilingual ? l : undefined}>

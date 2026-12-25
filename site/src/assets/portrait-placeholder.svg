@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500" viewBox="0 0 400 500">
+  <!-- PLATZHALTER until the real portrait of the operator is delivered (E03-REQ-17). Colours: DESIGN.md tokens. -->
+  <rect width="400" height="500" rx="18" fill="#16142A"/>
+  <rect x="0.5" y="0.5" width="399" height="499" rx="17.5" fill="none" stroke="#2B2747"/>
+  <g fill="none" stroke="#625C8C" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="200" cy="190" r="70"/>
+    <path d="M80 420c10-70 60-110 120-110s110 40 120 110"/>
+  </g>
+  <text x="200" y="468" fill="#A49FBE" font-family="'JetBrains Mono', ui-monospace, Consolas, monospace" font-size="20" font-weight="500" letter-spacing="2" text-anchor="middle">PLATZHALTER</text>
+</svg>

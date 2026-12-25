@@ -1,7 +1,8 @@
 ---
 // Datenschutzerklärung nach revDSG (E01-REQ-08, INV-4). Betreiberangaben aus src/imprint.ts.
 // Fakten aus dem Betrieb: AWS Frankfurt, CloudFront mit Zugriffsprotokollen (395 Tage),
-// einziges Cookie «lang» (AD-3, AD-12), kein Tracking, Schriften selbst ausgeliefert.
+// einziges Cookie «lang» (AD-3, AD-12), kein Tracking, Schriften selbst ausgeliefert,
+// Kontakt per E-Mail an das Postfach bei Hoststar (E03-REQ-13; Aufbewahrungsfrist noch zu bestätigen).
 import Base from '../../layouts/Base.astro';
 import OperatorAddress from '../../components/OperatorAddress.astro';
 import { operator } from '../../imprint';
@@ -76,10 +77,27 @@ import { operator } from '../../imprint';
       Besuch entsteht keine Verbindung zu Google Fonts oder anderen Anbietern.
     </p>
 
+    <h2>Kontakt per E-Mail</h2>
+    <p>
+      Wer eine E-Mail an <a href={`mailto:${operator.email}`}>{operator.email}</a> schreibt, zum Beispiel über die
+      Seite Enterprise Architektur, übermittelt die eigene E-Mail-Adresse, den Inhalt der Nachricht und alle
+      weiteren Angaben darin, etwa Name oder Firma. Diese Daten dienen nur dazu, die Anfrage zu beantworten und
+      eine mögliche Zusammenarbeit vorzubereiten.
+    </p>
+    <p>
+      Das Postfach liegt beim Anbieter Hoststar, bei dem auch die Domain digitaluniverse.ch verwaltet wird. Hoststar
+      bearbeitet die Nachrichten als Auftragsbearbeiter. Die Website selbst speichert keine Kontaktnachrichten.
+    </p>
+    <p>
+      Anfragen, aus denen keine Zusammenarbeit entsteht, werden spätestens nach 2 Jahren (PLATZHALTER Frist
+      bestätigen) gelöscht. Kommt ein
+      Auftrag zustande, bleibt die Korrespondenz so lange, wie gesetzliche Aufbewahrungspflichten es verlangen.
+    </p>
+
     <h2>Weitergabe</h2>
     <p>
-      Daten werden nicht verkauft und nicht an Dritte weitergegeben. Ausnahme ist AWS als Auftragsbearbeiter für
-      das Hosting, oder eine gesetzliche Pflicht.
+      Daten werden nicht verkauft und nicht an Dritte weitergegeben. Ausnahmen sind AWS als Auftragsbearbeiter für
+      das Hosting, Hoststar als Auftragsbearbeiter für das E-Mail-Postfach, oder eine gesetzliche Pflicht.
     </p>
 
     <h2>Rechte nach revDSG</h2>

@@ -60,10 +60,17 @@ export const ui = {
   },
 } as const satisfies Record<Lang, Record<string, string>>;
 
+/** Slugs of the consulting microsite Enterprise Architektur (E03-REQ-01). */
+export const consultingSlugs: Readonly<Record<Lang, string>> = {
+  de: 'enterprise-architektur',
+  en: 'enterprise-architecture',
+};
+
 /** Pages whose slug differs between the languages. Same slug in both languages otherwise. */
 export const slugPairs: ReadonlyArray<Record<Lang, string>> = [
   { de: 'impressum', en: 'imprint' },
   { de: 'datenschutz', en: 'privacy' },
+  consultingSlugs,
 ];
 
 export function otherLang(lang: Lang): Lang {
