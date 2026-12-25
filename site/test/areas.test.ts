@@ -33,8 +33,17 @@ describe('areas', () => {
     expect(areaStatus(garmin, 'en')).toEqual({ href: '/en/windsports/', label: 'Visit page →' });
   });
 
-  it('E01-REQ-11: 3D-printed parts and enterprise architecture are not live yet', () => {
-    for (const area of areas.filter((a) => a.id !== 'garmin-apps')) expect(area.href).toBeUndefined();
+  it('E03-REQ-15: enterprise architecture links to the consulting microsite in each language', () => {
+    const ea = areas.find((a) => a.id === 'enterprise-architektur')!;
+    expect(ea.href).toEqual({ de: '/de/enterprise-architektur/', en: '/en/enterprise-architecture/' });
+    expect(areaStatus(ea, 'de')).toEqual({ href: '/de/enterprise-architektur/', label: 'Zur Seite →' });
+    expect(areaStatus(ea, 'en')).toEqual({ href: '/en/enterprise-architecture/', label: 'Visit page →' });
+  });
+
+  it('E01-REQ-11: 3D-printed parts are not live yet', () => {
+    const parts = areas.find((a) => a.id === '3d-druckteile')!;
+    expect(parts.href).toBeUndefined();
+    expect(areaStatus(parts, 'de')).toEqual({ label: 'Shop folgt' });
   });
 });
 

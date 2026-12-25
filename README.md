@@ -79,9 +79,10 @@ It is deployed by `.github/workflows/deploy-prod.yml` when a tag `v*` is pushed:
 `check:release` fails and names the files while `site/dist` contains `PLATZHALTER`. Placeholders live in:
 
 - `site/src/imprint.ts`: operator data of the imprint and the privacy policy;
-- `site/src/consulting.ts`: facts of the consulting microsite Enterprise Architektur (role, profile,
-  experience, references) and the portrait flag `portraitPending`; while it is `true` the page shows
-  `site/src/assets/portrait-placeholder.svg`, which is marked `PLATZHALTER` too;
+- `site/src/consulting.ts`: the consulting microsite Enterprise Architektur still lacks only the name
+  (taken from `imprint.ts`) and the portrait: the flag `portraitPending` and the alt texts `portraitAlt`;
+  while the flag is `true` the page shows `site/src/assets/portrait-placeholder.svg`, which is marked
+  `PLATZHALTER` too. Services, profile, experience, credentials and references are filled in;
 - `site/src/pages/de/datenschutz.astro`, `site/src/pages/en/privacy.astro`: the retention period of
   contact e-mails (2 years), not yet confirmed by the operator.
 
@@ -97,9 +98,9 @@ git tag v1.0.0 && git push origin v1.0.0         # release
 1. Deliver the imprint data (name, postal address, e-mail, UID if any) and enter it in
    `site/src/imprint.ts`; check the texts on `test.digitaluniverse.ch`.
 2. For the consulting microsite: deliver the portrait (replace the import in
-   `site/src/components/Consulting.astro`, set `portraitPending = false`, write the real alt text),
-   the profile, the experience and the references in `site/src/consulting.ts`; set a reference's
-   `client` only with the client's written approval.
+   `site/src/components/Consulting.astro`, set `portraitPending = false`, write the real alt text in
+   `site/src/consulting.ts`); the name comes with the imprint data. Set a reference's `client` only
+   with the client's written approval.
 3. Confirm the retention period of contact e-mails in the privacy pages (DE/EN) and remove its
    `PLATZHALTER`.
 4. Send a test mail via the contact link of the microsite on `test.digitaluniverse.ch` and check that
