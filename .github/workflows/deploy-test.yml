@@ -10,6 +10,9 @@ name: deploy-test
 on:
   push:
     branches: [main]
+  # Manual start ("Run workflow" in Actions), e.g. after changing the repository variable DU_EA_TEST
+  # (docs/admin-ea-schalter.md). Only a run on main can log in to AWS (trust policy above).
+  workflow_dispatch:
 
 permissions:
   id-token: write

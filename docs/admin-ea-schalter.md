@@ -40,13 +40,13 @@ keine Rolle (`Off` gilt als `off`).
 
 ## Danach den Deploy auslösen
 
-**test.digitaluniverse.ch:** Jeder Push auf den Branch `main` baut und liefert test neu aus. Wenn Sie nichts
-am Code ändern wollen, starten Sie den letzten Lauf neu: Reiter **Actions** → Workflow **deploy-test** →
-den obersten Lauf öffnen → **Re-run jobs** → **Re-run all jobs**. Der neue Lauf liest die Variable neu.
+**test.digitaluniverse.ch:** Jeder Push auf den Branch `main` baut und liefert test neu aus. Ohne Code-Änderung
+starten Sie den Deploy von Hand: Reiter **Actions** → links den Workflow **deploy-test** wählen → rechts
+**Run workflow** → Branch `main` lassen → **Run workflow**. Nehmen Sie dafür nicht «Re-run» eines alten Laufs,
+sondern immer einen neuen Lauf, damit sicher der aktuelle Wert der Variable gilt.
 
-**www.digitaluniverse.ch:** www wird nur mit einem Release-Tag ausgeliefert, wie im README unter «Release to
-www» beschrieben (zum Beispiel `git tag v1.0.1` und `git push origin v1.0.1`). Alternativ starten Sie im
-Reiter **Actions** den letzten Lauf von **deploy-prod** neu (**Re-run all jobs**). Die Release-Sperre prüft
+**www.digitaluniverse.ch:** www wird nur mit einem neuen Release-Tag ausgeliefert, wie im README unter «Release
+to www» beschrieben (zum Beispiel `git tag v1.0.1` und `git push origin v1.0.1`). Die Release-Sperre prüft
 dabei wie immer, ob noch `PLATZHALTER` im Build steht.
 
 Ein Lauf dauert einige Minuten. Er ist fertig, wenn er in **Actions** einen grünen Haken zeigt.
@@ -68,10 +68,19 @@ Laden Sie die Seiten neu (bei Bedarf mit Strg+F5, damit der Browser keine alte F
 
 Wer das Repository auf dem eigenen Rechner hat, kann beide Fälle ohne Deploy prüfen:
 
+In der Git Bash (oder auf Mac/Linux):
+
 ```sh
 npm test                 # Standard (ein): Build und alle Tests
 DU_EA=off npm test       # aus: Build und alle Tests ohne Microseite
 DU_EA=off DU_STAGE=prod npm run build && npm run check:release -w site   # Release-Sperre ohne Microseite
+```
+
+In der Windows PowerShell:
+
+```powershell
+$env:DU_EA = 'off'; npm test      # aus: Build und alle Tests ohne Microseite
+Remove-Item Env:DU_EA             # danach wieder Standard (ein)
 ```
 
 ## Häufige Fehler
@@ -79,7 +88,7 @@ DU_EA=off DU_STAGE=prod npm run build && npm run check:release -w site   # Relea
 - **Tippfehler im Wert:** Ein anderer Wert als `on` oder `off` (zum Beispiel `aus`, `ein`, `true`) lässt den
   Build abbrechen. Der Lauf in **Actions** wird rot, die Meldung lautet etwa
   `DU_EA="aus" is unknown: use on or off, or leave it empty (default: on).` Nichts wird ausgeliefert, die
-  Website bleibt im alten Zustand. Korrigieren Sie den Wert und starten Sie den Lauf neu.
+  Website bleibt im alten Zustand. Korrigieren Sie den Wert und starten Sie einen neuen Lauf (siehe oben).
 - **Release auf www bricht bei «ein» ab:** Solange die Microseite noch Platzhalter enthält (Name und Porträt
   sind als `PLATZHALTER` markiert), sperrt die Release-Sperre die Auslieferung nach www. Entweder liefern Sie
   die fehlenden Angaben nach (siehe README «Release to www»), oder Sie setzen `DU_EA_PROD` auf `off`.
