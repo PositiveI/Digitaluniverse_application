@@ -5,6 +5,8 @@ import { CATALOG_FILE, CONTENT_DIR, loadApiData } from './api-data.ts';
 import { ApiStage, MAIL_DOMAIN } from './api-stage.ts';
 import { SharedStack } from './shared-stack.ts';
 import { WebStage } from './web-stage.ts';
+import { WindsportsBackendStack } from './windsports-backend.ts';
+import { WINDSPORTS_RAW } from './windsports-raw.ts';
 
 export const ACCOUNT = '386691060292';
 export const REGION = 'eu-central-1';
@@ -13,12 +15,10 @@ export const BOOTSTRAP_QUALIFIER = 'du';
 export const PROJECT_TAGS = { project: 'digitaluniverse' };
 /** Operator mailbox for the cost budget and the alarms (E01-REQ-16, AD-30). */
 export const OPERATOR_EMAIL = 'info@digitaluniverse.ch';
-/**
- * Raw data of the Windsports app (arch-epic E02, Spike S3): one CSV in the app's bucket in this
- * account, not managed here. The usage-figures job may only GetObject this object (AD-24).
- * The bucket name lives only here; do not repeat it in tickets, plans or logs.
- */
-export const WINDSPORTS_RAW = { bucketName: 'windsports', key: 'daten.csv' } as const;
+/** Raw data of the Windsports app; the bucket name lives only in windsports-raw.ts (re-exported here). */
+export { WINDSPORTS_RAW };
+/** Tags of the stack windsports-backend and its resources (E06-REQ-10): never project=digitaluniverse. */
+export const WINDSPORTS_TAGS = { project: 'windsports' };
 
 export interface DuAppOptions {
   /** Directory with the built site. */
@@ -53,7 +53,10 @@ export function assertReleaseReady(siteDir: string, contentDir: string = CONTENT
   }
 }
 
-/** All stacks of the project (AD-11): names start with du-, everything tagged project=digitaluniverse. */
+/**
+ * All stacks of the project (AD-11): names start with du-, everything tagged project=digitaluniverse.
+ * Exception (E06, AD-42): the stack windsports-backend of the Windsports app, tagged project=windsports only.
+ */
 export function buildDuApp(app: App, options: DuAppOptions) {
   for (const [key, value] of Object.entries(PROJECT_TAGS)) Tags.of(app).add(key, value);
   const env = { account: ACCOUNT, region: REGION };
@@ -112,5 +115,15 @@ export function buildDuApp(app: App, options: DuAppOptions) {
     alarmEmail: OPERATOR_EMAIL,
   });
 
-  return { shared, test, prod, testApi, prodApi };
+  // E06 (AD-42, Story 6.1): own stack of the Windsports app with the raw-data table and windsports-ingest.
+  // No stage: test and prod read the same table (D-5). Deployed by deploy-test.yml after du-test-*.
+  const windsports = new WindsportsBackendStack(app, 'windsports-backend', {
+    stackName: 'windsports-backend',
+    env,
+    tags: WINDSPORTS_TAGS,
+    description: 'Windsports app: raw-data table windsports-events and Lambda windsports-ingest (E06, AD-42)',
+    raw: WINDSPORTS_RAW,
+  });
+
+  return { shared, test, prod, testApi, prodApi, windsports };
 }

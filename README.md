@@ -6,8 +6,9 @@ Website of Digital Universe: static pages in German and English (Astro) on AWS
 | Directory | Content |
 |---|---|
 | `site/` | Astro site, pages under `/de/` and `/en/`, shared layout with language switch and footer, design «Orbit» |
-| `infra/` | CDK app: stacks `du-shared`, `du-<stage>-cert`, `du-<stage>-web`; CloudFront Function `functions/lang-redirect.js` |
-| `infra/bootstrap/` | CDK bootstrap template (qualifier `du`, deploy role limited to `du-*` stacks, CloudFormation execution policy instead of AdministratorAccess) |
+| `infra/` | CDK app: stacks `du-shared`, `du-<stage>-cert`, `du-<stage>-web`, `du-<stage>-api` and `windsports-backend` (Windsports app, see below); CloudFront Function `functions/lang-redirect.js` |
+| `infra/bootstrap/` | CDK bootstrap template (qualifier `du`, deploy role limited to `du-*` and `windsports-*` stacks, CloudFormation execution policy instead of AdministratorAccess) |
+| `windsports/` | Windsports app backend (Story 6.1): Lambda `windsports-ingest` (`src/`, bundled by `infra`) writes every call of the app once to the table `windsports-events`; operator scripts `scripts/switch-api.ts` and `scripts/import-csv.ts` ([runbook](docs/windsports-umstellung.md)) |
 | `stats/` | Usage-figures job of the microsite Windsports (Lambda, bundled by `infra`): reads the app's raw data read-only, writes `/data/windsports-stats.json`; `scripts/okr4-report.ts`: monthly OKR-4 report from the access logs |
 | `.github/workflows/` | `deploy-test.yml`: every push to `main` goes to `test.digitaluniverse.ch`; `deploy-prod.yml`: every tag `v*` goes to `www.digitaluniverse.ch` |
 | `hoststar/` | `.htaccess` for the Hoststar webspace: 301 from `digitaluniverse.ch` to `https://www.digitaluniverse.ch` |
@@ -19,7 +20,7 @@ Node 26 (`.nvmrc`), npm workspaces.
 ```sh
 npm ci
 npm run dev -w site      # local dev server
-npm run typecheck        # tsc in site, infra and stats
+npm run typecheck        # tsc in every workspace
 npm test                 # builds the site, then runs all Vitest suites
 npm run ci               # typecheck + test, what CI runs before deploying
 ```
@@ -48,7 +49,9 @@ cd infra && npx cdk synth
 ## AWS
 
 Account 386691060292, everything in eu-central-1 except the certificate (us-east-1). All stacks are
-named `du-*` and tagged `project=digitaluniverse`. Windsports resources in the same account are never touched.
+named `du-*` and tagged `project=digitaluniverse`. Windsports resources in the same account are never touched
+by them. Exception (E06, AD-42): the stack `windsports-backend` of the Windsports app, tagged `project=windsports`
+only (see «Windsports backend» below).
 No Route 53: DNS stays at Hoststar.
 
 ### Bootstrap (once, locally, profile `du`)
@@ -79,6 +82,13 @@ statement in `infra/bootstrap/bootstrap-template.yaml` and bootstrap again.
 gets a CORS rule for the image upload, which needs `s3:PutBucketCORS` in the statement `S3Buckets` of the
 execution policy. Without the new bootstrap the deploy of `du-<stage>-api` fails with `AccessDenied`.
 
+**Re-bootstrap after Story 6.1** (same command, once, **before** merging Story 6.1 to `main`): the deploy role
+(`DeployPermissions`, `CliPermissions`) and the execution policy (CloudFormation outputs, Lambda, Logs, DynamoDB,
+IAM roles) also allow `windsports-*` next to `du-*`, for the stack `windsports-backend` (E06-REQ-16); no new
+action, no new service. Without it the step «cdk deploy windsports-backend» of `deploy-test` fails with
+`AccessDenied`. Way back: bootstrap with the template of commit `051ccbb`
+([runbook](docs/windsports-umstellung.md), step 2). The variant (`BootstrapVariant`) stays, so the CLI accepts the update.
+
 ### First deployment (once, locally, profile `du`)
 
 1. `npm run build`, then in `infra/`: `npx cdk deploy du-shared du-test-cert --profile du`.
@@ -104,6 +114,25 @@ After the first deploy of a stage:
 `du-shared` is never deployed by a workflow. After a change to it (e.g. the trust of the deploy role,
 which admits `refs/heads/main` and `refs/tags/v*`), deploy it locally:
 `npx cdk deploy du-shared --profile du`.
+
+### Windsports backend (stack `windsports-backend`, Story 6.1)
+
+Own stack of the Windsports app (AD-42), not a `du-` stack: table `windsports-events` (key `id`, on demand,
+PITR, retained), Lambda `windsports-ingest` (512 MB, 25 s) behind `POST /statistic` of the REST API
+`windsports-statistics` (console, not in CDK), role `windsports-ingest-role` (only `dynamodb:PutItem` on the table
+and `s3:GetObject`/`s3:PutObject` on `daten.csv`). `deploy-test.yml` deploys it after `du-test-*`; it has no stage
+and `deploy-prod.yml` never deploys it. The Lambda answers like the old `windsports-data`, writes each `id` once
+(`attribute_not_exists(id)`) and appends new items to `daten.csv` while `CSV_ENABLED` is `true` (until Story 6.4).
+It logs no field value. Table name, fields and API constants: `shared/src/windsports-events.ts`.
+
+Switching the API and importing the old CSV are operator steps, in this order, described in German in
+[docs/windsports-umstellung.md](docs/windsports-umstellung.md):
+
+```sh
+npm run switch-api -w windsports -- --to ingest --profile du            # dry run (default)
+npm run switch-api -w windsports -- --to ingest --profile du --apply    # way back: --to data --apply
+npm run import-csv -w windsports -- --profile du --dry-run              # then without --dry-run; repeatable
+```
 
 ### OKR-4 report: microsite Windsports → shop (monthly, locally)
 
