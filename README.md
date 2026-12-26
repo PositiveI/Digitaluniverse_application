@@ -342,7 +342,8 @@ on `test` and (since Story 2.3) on `www`. Logs hold only order number, error cod
   both from and with reply to info@digitaluniverse.ch. Every status change in the admin sends the mail of
   the new status in the order language (`content/mail/{paid,production,shipped,cancelled}.{de,en}.json`;
   `paid` names the ship date = payment + 7 calendar days, `shipped` the tracking number with a Swiss Post
-  link if one was entered). A failed mail never fails the order or the status change; it is noted in the
+  link if one was entered, `cancelled` the reason chosen in the admin and the operator's note, see
+  «Storno-Grund»). A failed mail never fails the order or the status change; it is noted in the
   order's `mailLog` and shown in red in the admin («Mail nochmals senden» sends it again).
 - **Release gate:** `check:release` also searches PNG files, so the placeholder QR
   (`shop/twint-qr.png`) blocks `www`.
@@ -380,6 +381,13 @@ orders never count, months in Swiss time, from `launchDate`).
   index `GSI1`, read and update `ORDER#*` items and send mail (no put, delete or scan). A status change
   is conditional on the current status (`from`); a second tab gets 409 and the admin reloads.
   Nothing cancels an order by itself: «Storno fällig» is only a hint.
+- **Storno-Grund:** «Stornieren …» asks for a reason (required, no preselection): «wegen nicht bezahlt»
+  (`unpaid`) or «auf Kundenwunsch» (`customer_request`), plus an optional «Nachricht an den Käufer» (at most
+  1000 characters). The API requires `cancelReason` for `to: cancelled` (else 400 `invalid_cancel_reason`),
+  takes `cancelNote` (control characters removed, trimmed; longer: 400) and rejects both for any other status;
+  both are stored with the status change. The mail «storniert» follows the reason (unpaid: no payment within
+  14 days; customer request: cancelled as asked, a payment is refunded) and shows the note as a paragraph of
+  its own. Orders cancelled before the reason existed count as «wegen nicht bezahlt».
 - **Artikel (Story 2.4):** `/admin/artikel` (list with status, price, check line, order ↑/↓, deleted
   products, «Katalog veröffentlichen» when the published catalogue is behind) and `/admin/artikel/<slug>`
   (status, price in CHF, name, short text and description DE/EN, images read-only, history, delete).

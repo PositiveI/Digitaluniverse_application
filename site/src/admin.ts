@@ -5,7 +5,7 @@
 // incl. shipping; products get the field «Versand» next to the price (Rappen, default CHF 5.00).
 import { addZurichDays, formatDateTime, formatDayMonth, formatWeekdayDayMonth, PAYMENT_DAYS, SHIPPING_DAYS, zurichDate } from '../../shared/src/dates.ts';
 import { computeMetrics, dueLine, formatRate, monthName, OKR2_TARGETS, waitingDays, type DueLine, type Metrics } from '../../shared/src/metrics.ts';
-import type { OrderStatus } from '../../shared/src/order-status.ts';
+import { cancelReasonOf, cancelReasons, isCancelReason, MAX_CANCEL_NOTE_LENGTH, normalizeCancelNote, type CancelReason, type OrderStatus } from '../../shared/src/order-status.ts';
 import {
   checkProductInput,
   DEFAULT_SHIPPING,
@@ -48,6 +48,9 @@ export interface AdminOrder {
   readonly total: number;
   readonly timestamps: { readonly ordered: string; readonly paid?: string; readonly production?: string; readonly shipped?: string; readonly cancelled?: string };
   readonly trackingNumber?: string;
+  /** Storno-Grund: reason and note of a cancellation; missing on cancellations before the reason existed (= unpaid). */
+  readonly cancelReason?: CancelReason;
+  readonly cancelNote?: string;
   readonly knownPerson: boolean;
   readonly isTest: boolean;
   readonly mailLog: ReadonlyArray<{ readonly template: string; readonly at: string; readonly ok: boolean; readonly errorCode?: string }>;
@@ -123,6 +126,15 @@ export const adminText = {
   trackingHint: 'Steht dann in der Mail «versendet» mit Link zur Sendungsverfolgung.',
   trackingPlaceholder: 'z. B. 99.00.123456.78901234',
   trackingTooLong: 'Die Sendungsnummer hat höchstens 64 Zeichen.',
+  cancelReasonLegend: 'Grund',
+  cancelReasonRequired: '(Pflicht)',
+  cancelReasonMissing: 'Wähl einen Grund.',
+  cancelNoteLabel: 'Nachricht an den Käufer',
+  cancelNoteOptional: '(optional)',
+  cancelNoteHint: 'Steht als eigener Absatz in der Mail «storniert», genau so, wie du sie schreibst.',
+  cancelNoteTooLong: `Die Nachricht hat höchstens ${MAX_CANCEL_NOTE_LENGTH} Zeichen.`,
+  cancelReasonFact: 'Grund',
+  cancelNoteFact: 'Nachricht an den Käufer',
   knownPerson: 'Person bekannt',
   knownPersonHint: 'Zählt nicht als fremde Bestellung (Kennzahl erste fremde Bestellung).',
   isTest: 'Testbestellung',
@@ -148,6 +160,39 @@ export const statusLabel: Readonly<Record<OrderStatus, string>> = {
   shipped: 'Versendet',
   cancelled: 'Storniert',
 };
+
+/** Storno-Grund: the reasons as the confirmation offers them, with what the mail says. */
+export const cancelReasonText: Readonly<Record<CancelReason, { label: string; hint: string }>> = {
+  unpaid: { label: 'wegen nicht bezahlt', hint: 'Mail: innert 14 Tagen keine Zahlung angekommen.' },
+  customer_request: { label: 'auf Kundenwunsch', hint: 'Mail: wie gewünscht storniert, bezahlter Betrag kommt zurück.' },
+};
+
+export const cancelReasonOptions: ReadonlyArray<{ readonly value: CancelReason; readonly label: string; readonly hint: string }> = cancelReasons.map(
+  (value) => ({ value, ...cancelReasonText[value] }),
+);
+
+export interface CancelChoice {
+  readonly cancelReason: CancelReason;
+  readonly cancelNote?: string;
+}
+
+/**
+ * Checks the cancellation form as the API does: a reason is required (no preselection), the note is optional,
+ * normalized (shared/src/order-status.ts) and at most 1000 characters.
+ */
+export function checkCancel(reason: string | undefined, note: string): { ok: true; value: CancelChoice } | { ok: false; field: 'reason' | 'note'; message: string } {
+  if (!isCancelReason(reason)) return { ok: false, field: 'reason', message: adminText.cancelReasonMissing };
+  const normalized = normalizeCancelNote(note);
+  if (!normalized.ok) return { ok: false, field: 'note', message: adminText.cancelNoteTooLong };
+  return { ok: true, value: { cancelReason: reason, ...(normalized.value ? { cancelNote: normalized.value } : {}) } };
+}
+
+/** Reason and note of a cancelled order for the detail; an order without reason shows «wegen nicht bezahlt». */
+export function cancelFacts(order: AdminOrder): { reason: string; note: string[] } | undefined {
+  if (order.status !== 'cancelled') return undefined;
+  const note = order.cancelNote?.trim();
+  return { reason: cancelReasonText[cancelReasonOf(order)].label, note: note ? note.split(/\r?\n/) : [] };
+}
 
 /** Name of the customer mail per status, as the confirmation in the panel names it. */
 export const mailName: Readonly<Record<OrderStatus, string>> = {

@@ -1,7 +1,45 @@
 // Status machine (arch «Status machine») and dates of an order in Europe/Zurich (AD-18, E04-REQ-54/55).
 import { describe, expect, it } from 'vitest';
 import { formatLongDate, formatShortDate, paymentDeadline, zurichYear } from '../src/dates.ts';
-import { canTransition, INITIAL_STATUS, isFinal, isOrderStatus, orderStatuses } from '../src/order-status.ts';
+import {
+  cancelReasonOf,
+  cancelReasons,
+  canTransition,
+  INITIAL_STATUS,
+  isCancelReason,
+  isFinal,
+  isOrderStatus,
+  MAX_CANCEL_NOTE_LENGTH,
+  normalizeCancelNote,
+  orderStatuses,
+} from '../src/order-status.ts';
+
+describe('Storno-Grund', () => {
+  it('knows exactly the reasons unpaid and customer_request', () => {
+    expect(cancelReasons).toEqual(['unpaid', 'customer_request']);
+    expect(isCancelReason('unpaid')).toBe(true);
+    expect(isCancelReason('customer_request')).toBe(true);
+    for (const value of ['', 'other', 'UNPAID', undefined, null, 1]) expect(isCancelReason(value)).toBe(false);
+  });
+
+  it('an order without (valid) reason counts as unpaid', () => {
+    expect(cancelReasonOf({})).toBe('unpaid');
+    expect(cancelReasonOf({ cancelReason: 'x' })).toBe('unpaid');
+    expect(cancelReasonOf({ cancelReason: 'customer_request' })).toBe('customer_request');
+  });
+
+  it('normalizes the note: line breaks as LF, tab as space, control characters removed, trimmed, empty = none', () => {
+    expect(normalizeCancelNote('  a\r\nb\rc\td\u0000\u0007\u001b\u007f\u0085 e  ')).toEqual({ ok: true, value: 'a\nb\nc de' });
+    expect(normalizeCancelNote(' \n\t ')).toEqual({ ok: true });
+    expect(normalizeCancelNote('')).toEqual({ ok: true });
+  });
+
+  it('takes at most 1000 characters after normalizing', () => {
+    expect(MAX_CANCEL_NOTE_LENGTH).toBe(1000);
+    expect(normalizeCancelNote(` ${'x'.repeat(1000)} `)).toEqual({ ok: true, value: 'x'.repeat(1000) });
+    expect(normalizeCancelNote('x'.repeat(1001))).toEqual({ ok: false });
+  });
+});
 
 describe('order status', () => {
   it('starts with ordered', () => {

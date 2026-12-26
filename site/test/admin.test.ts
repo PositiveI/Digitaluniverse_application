@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   addressText,
+  cancelFacts,
+  cancelReasonOptions,
+  checkCancel,
   failedMail,
   filterOrders,
   listRow,
@@ -293,6 +296,29 @@ describe('detail', () => {
     expect(normalizeTracking('   ')).toEqual({ ok: true });
     expect(normalizeTracking('x'.repeat(64))).toEqual({ ok: true, value: 'x'.repeat(64) });
     expect(normalizeTracking('x'.repeat(65)).ok).toBe(false);
+  });
+
+  it('Storno-Grund: two reasons in this order, no preselection, with what the mail says', () => {
+    expect(cancelReasonOptions.map((o) => [o.value, o.label])).toEqual([
+      ['unpaid', 'wegen nicht bezahlt'],
+      ['customer_request', 'auf Kundenwunsch'],
+    ]);
+    expect(cancelReasonOptions.every((o) => o.hint.startsWith('Mail: '))).toBe(true);
+  });
+
+  it('Storno-Grund: checkCancel requires a reason, the note is optional, normalized and at most 1000 characters', () => {
+    expect(checkCancel(undefined, '')).toEqual({ ok: false, field: 'reason', message: 'Wähl einen Grund.' });
+    expect(checkCancel('other', 'x')).toMatchObject({ ok: false, field: 'reason' });
+    expect(checkCancel('unpaid', '')).toEqual({ ok: true, value: { cancelReason: 'unpaid' } });
+    expect(checkCancel('customer_request', '  Danke!\r\nBis bald.  ')).toEqual({ ok: true, value: { cancelReason: 'customer_request', cancelNote: 'Danke!\nBis bald.' } });
+    expect(checkCancel('unpaid', 'x'.repeat(1000))).toMatchObject({ ok: true });
+    expect(checkCancel('unpaid', 'x'.repeat(1001))).toEqual({ ok: false, field: 'note', message: 'Die Nachricht hat höchstens 1000 Zeichen.' });
+  });
+
+  it('Storno-Grund: the detail of a cancelled order names reason and note; without reason «wegen nicht bezahlt»', () => {
+    expect(cancelFacts(ordered)).toBeUndefined();
+    expect(cancelFacts(cancelled)).toEqual({ reason: 'wegen nicht bezahlt', note: [] });
+    expect(cancelFacts({ ...cancelled, cancelReason: 'customer_request', cancelNote: 'Zeile 1\nZeile 2' })).toEqual({ reason: 'auf Kundenwunsch', note: ['Zeile 1', 'Zeile 2'] });
   });
 
   it('E04-REQ-28: 409 and 422 show the conflict hint and reload', () => {
@@ -973,6 +999,38 @@ describe('AD-21: customer text only as text', () => {
       const due = created.find((n) => n.attrs['data-due'] !== undefined);
       expect(due?.attrs.class).toBe('due warn');
       expect(due?.children[0].data).toBe('wartet auf Zahlung seit 15 Tagen · Storno fällig');
+    });
+
+    const textsOf = (n: FakeNode): string[] => (n.kind === 'text' ? [n.data!] : n.children.flatMap(textsOf));
+
+    it('Storno-Grund: the confirmation form has two radios without preselection, the button disabled, a note of max. 1000', async () => {
+      Object.defineProperty(globalThis, 'document', { value: fakeDocument, configurable: true });
+      const { cancelForm, el } = await import('../src/scripts/admin/views');
+      const yes = el('button', {}, 'Ja, stornieren') as unknown as FakeNode & HTMLElement;
+      const form = cancelForm(yes);
+      expect(yes.attrs.disabled).toBe('');
+      const radios = created.filter((n) => n.tag === 'input' && n.attrs.type === 'radio');
+      expect(radios.map((r) => r.attrs.value)).toEqual(['unpaid', 'customer_request']);
+      expect(radios.every((r) => r.attrs.name === 'cancelReason' && r.attrs.checked === undefined)).toBe(true);
+      const note = created.find((n) => n.tag === 'textarea');
+      expect(note?.attrs).toMatchObject({ name: 'cancelNote', maxlength: '1000' });
+      const texts = textsOf(form.node as unknown as FakeNode);
+      expect(texts).toEqual(expect.arrayContaining(['Grund', 'wegen nicht bezahlt', 'auf Kundenwunsch', 'Nachricht an den Käufer', '(optional)']));
+      expect(texts.some((t) => t.includes('Mail «storniert»'))).toBe(true);
+    });
+
+    it('Storno-Grund: the detail of a cancelled order shows reason and note as text, never as markup', async () => {
+      Object.defineProperty(globalThis, 'document', { value: fakeDocument, configurable: true });
+      const { detailView } = await import('../src/scripts/admin/views');
+      const noop = async () => {};
+      const handlers = { navigate: () => {}, setStatus: noop, setFlag: noop, resend: noop, copy: () => {}, normalizeTracking: () => ({ ok: true as const }) };
+      const evil = { ...cancelled, cancelReason: 'customer_request' as const, cancelNote: '<script>alert(1)</script>\nZeile 2' };
+      const node = detailView(evil, now, handlers) as unknown as FakeNode;
+      const texts = textsOf(node);
+      expect(texts).toEqual(expect.arrayContaining(['Grund', 'auf Kundenwunsch', 'Nachricht an den Käufer', '<script>alert(1)</script>', 'Zeile 2']));
+      expect(created.some((n) => n.tag === 'script')).toBe(false);
+      created.length = 0;
+      expect(textsOf(detailView(cancelled, now, handlers) as unknown as FakeNode)).toContain('wegen nicht bezahlt');
     });
   });
 });

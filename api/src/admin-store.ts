@@ -43,7 +43,13 @@ export function adminStore(client: DocumentClient, tableName: string): AdminStor
 
     getOrder,
 
-    async setStatus(orderNumber, { from, to, at, trackingNumber }) {
+    async setStatus(orderNumber, { from, to, at, trackingNumber, cancelReason, cancelNote }) {
+      // Optional attributes written in the same update as the status (atomic with the change).
+      const extra = [
+        ...(trackingNumber ? [{ name: '#tracking', attribute: 'trackingNumber', value: ':tracking', data: trackingNumber }] : []),
+        ...(cancelReason ? [{ name: '#cancelReason', attribute: 'cancelReason', value: ':cancelReason', data: cancelReason }] : []),
+        ...(cancelNote ? [{ name: '#cancelNote', attribute: 'cancelNote', value: ':cancelNote', data: cancelNote }] : []),
+      ];
       try {
         const result = await client.send(
           new UpdateCommand({
@@ -51,15 +57,15 @@ export function adminStore(client: DocumentClient, tableName: string): AdminStor
             Key: orderKey(orderNumber),
             // AD-19: only when the order exists and still has the status the operator saw.
             ConditionExpression: 'attribute_exists(PK) AND #status = :from',
-            UpdateExpression: `SET #status = :to, #timestamps.#to = :at, #version = #version + :one${trackingNumber ? ', #tracking = :tracking' : ''}`,
+            UpdateExpression: `SET #status = :to, #timestamps.#to = :at, #version = #version + :one${extra.map((e) => `, ${e.name} = ${e.value}`).join('')}`,
             ExpressionAttributeNames: {
               '#status': 'status',
               '#timestamps': 'timestamps',
               '#to': to,
               '#version': 'version',
-              ...(trackingNumber ? { '#tracking': 'trackingNumber' } : {}),
+              ...Object.fromEntries(extra.map((e) => [e.name, e.attribute])),
             },
-            ExpressionAttributeValues: { ':from': from, ':to': to, ':at': at, ':one': 1, ...(trackingNumber ? { ':tracking': trackingNumber } : {}) },
+            ExpressionAttributeValues: { ':from': from, ':to': to, ':at': at, ':one': 1, ...Object.fromEntries(extra.map((e) => [e.value, e.data])) },
             ReturnValues: 'ALL_NEW',
           }),
         );

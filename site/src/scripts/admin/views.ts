@@ -19,14 +19,18 @@ import {
   filterOrders,
   failedMail,
   addressText,
+  cancelFacts,
+  cancelReasonOptions,
+  checkCancel,
   type AdminOrder,
+  type CancelChoice,
   type StepAction,
   type Tab,
   type Tile,
 } from '../../admin';
 import { formatDateTime } from '../../../../shared/src/dates.ts';
 import { computeMetrics, dueLine } from '../../../../shared/src/metrics.ts';
-import type { OrderStatus } from '../../../../shared/src/order-status.ts';
+import { MAX_CANCEL_NOTE_LENGTH, type OrderStatus } from '../../../../shared/src/order-status.ts';
 
 export type Child = Node | string | number | null | undefined | false;
 export type Attrs = Record<string, string | boolean | undefined | ((event: Event) => void)>;
@@ -192,7 +196,8 @@ export function listView(orders: readonly AdminOrder[], tab: Tab, launchDate: st
 
 export interface DetailHandlers {
   navigate: Navigate;
-  setStatus(action: StepAction, trackingNumber?: string): Promise<void>;
+  /** cancel: reason and note of the change to cancelled (Storno-Grund). */
+  setStatus(action: StepAction, trackingNumber?: string, cancel?: CancelChoice): Promise<void>;
   setFlag(flag: 'knownPerson' | 'isTest', value: boolean): Promise<void>;
   resend(): Promise<void>;
   copy(text: string, status: HTMLElement): void;
@@ -212,6 +217,82 @@ function lines(texts: readonly string[]): Child[] {
   return texts.flatMap((t, i) => (i === 0 ? [t] : [el('br'), t]));
 }
 
+/**
+ * Storno-Grund in the confirmation of «Stornieren …»: the reasons as radios without preselection (the confirm
+ * button stays disabled until one is chosen) and the optional note to the buyer with a counter. read() checks
+ * like the API and marks the field in error, or returns reason and normalized note.
+ */
+export function cancelForm(yes: HTMLElement): { node: HTMLElement; read(): CancelChoice | undefined; focus(): void } {
+  yes.setAttribute('disabled', '');
+  const radios = cancelReasonOptions.map(
+    (o) => el('input', { type: 'radio', name: 'cancelReason', id: `cr-${o.value}`, value: o.value, required: true }) as HTMLInputElement,
+  );
+  const labels = cancelReasonOptions.map((o, i) =>
+    el('label', { class: 'radio', for: `cr-${o.value}` }, radios[i], el('span', {}, o.label, el('span', { class: 'muted' }, o.hint))),
+  );
+  const reasonError = el('span', { class: 'field-error', id: 'cr-error', role: 'alert' });
+  const note = el('textarea', {
+    id: 'cn',
+    name: 'cancelNote',
+    rows: '3',
+    maxlength: String(MAX_CANCEL_NOTE_LENGTH),
+    'aria-describedby': 'cn-error cn-hint cn-count',
+  }) as HTMLTextAreaElement;
+  const noteError = el('span', { class: 'field-error', id: 'cn-error', role: 'alert' });
+  const count = el('span', { class: 'count', id: 'cn-count' }, `0 / ${MAX_CANCEL_NOTE_LENGTH}`);
+  radios.forEach((radio) =>
+    radio.addEventListener('change', () => {
+      radios.forEach((r, i) => labels[i].setAttribute('class', r.checked ? 'radio on' : 'radio'));
+      reasonError.textContent = '';
+      yes.removeAttribute('disabled');
+    }),
+  );
+  note.addEventListener('input', () => {
+    count.textContent = `${note.value.length} / ${MAX_CANCEL_NOTE_LENGTH}`;
+    count.setAttribute('class', note.value.length > MAX_CANCEL_NOTE_LENGTH ? 'count over' : 'count');
+  });
+  const node = el(
+    'div',
+    { class: 'cancel-form' },
+    el(
+      'fieldset',
+      { 'aria-describedby': 'cr-error' },
+      el('legend', {}, adminText.cancelReasonLegend, ' ', el('span', { class: 'muted' }, adminText.cancelReasonRequired)),
+      ...labels,
+      reasonError,
+    ),
+    el(
+      'div',
+      { class: 'field' },
+      el('label', { for: 'cn' }, adminText.cancelNoteLabel, ' ', el('span', { class: 'muted' }, adminText.cancelNoteOptional)),
+      note,
+      el('span', { class: 'hint', id: 'cn-hint' }, adminText.cancelNoteHint),
+      count,
+      noteError,
+    ),
+  );
+  return {
+    node,
+    focus: () => radios[0].focus(),
+    read() {
+      const checked = checkCancel(radios.find((r) => r.checked)?.value, note.value);
+      reasonError.textContent = '';
+      noteError.textContent = '';
+      note.removeAttribute('aria-invalid');
+      if (checked.ok) return checked.value;
+      if (checked.field === 'reason') {
+        reasonError.textContent = checked.message;
+        radios[0].focus();
+      } else {
+        noteError.textContent = checked.message;
+        note.setAttribute('aria-invalid', 'true');
+        note.focus();
+      }
+      return undefined;
+    },
+  };
+}
+
 export function detailView(order: AdminOrder, now: Date, h: DetailHandlers, flash?: { kind: 'error' | 'neutral'; text: string }): HTMLElement {
   const facts = orderFacts(order);
   const panel = nextStepPanel(order, now);
@@ -219,10 +300,19 @@ export function detailView(order: AdminOrder, now: Date, h: DetailHandlers, flas
   // E04-REQ-56: the deadline line of the list, also in the detail («Storno fällig» in error).
   const due = dueLine(order, now);
 
-  const track =
-    order.status === 'cancelled'
-      ? el('p', { class: 'cancelled-line' }, statusPill('cancelled'), order.timestamps.cancelled ? ` ${formatDateTime(order.timestamps.cancelled)}` : null)
-      : el(
+  // Storno-Grund: reason (an old cancellation without one shows «wegen nicht bezahlt») and the note, if any.
+  const cancelled = cancelFacts(order);
+  const track = cancelled
+    ? el(
+        'div',
+        { class: 'cancelled-info' },
+        el('p', { class: 'cancelled-line' }, statusPill('cancelled'), order.timestamps.cancelled ? ` ${formatDateTime(order.timestamps.cancelled)}` : null),
+        kv(
+          [adminText.cancelReasonFact, [cancelled.reason]],
+          ...(cancelled.note.length > 0 ? [[adminText.cancelNoteFact, lines(cancelled.note)] as [string, Child[]]] : []),
+        ),
+      )
+    : el(
           'ol',
           { class: 'track' },
           ...trackSteps(order).map((s) => el('li', { class: s.done ? 'done' : undefined }, el('span', { class: 'dot', 'aria-hidden': 'true' }), s.label, s.time ? el('time', {}, s.time) : null)),
@@ -316,20 +406,29 @@ export function detailView(order: AdminOrder, now: Date, h: DetailHandlers, flas
     const c = action.confirm(tracking);
     const yes = el('button', { type: 'button', class: action.danger ? 'btn btn-danger' : 'btn btn-primary' }, c.yes);
     const no = el('button', { type: 'button', class: 'btn btn-secondary', onclick: showButtons }, adminText.cancel);
+    const reason = action.to === 'cancelled' ? cancelForm(yes) : undefined;
     yes.addEventListener('click', () => {
+      let cancel: CancelChoice | undefined;
+      if (reason) {
+        const checked = reason.read();
+        if (!checked) return;
+        cancel = checked;
+      }
       yes.setAttribute('disabled', '');
       no.setAttribute('disabled', '');
-      void h.setStatus(action, tracking);
+      void h.setStatus(action, tracking, cancel);
     });
     actionArea.replaceChildren(
       el(
         'div',
         { class: 'confirm', role: 'group', 'aria-labelledby': 'confirm-title' },
         el('p', {}, el('b', { id: 'confirm-title' }, c.title), el('br'), el('span', { class: 'small' }, c.text)),
+        reason ? reason.node : null,
         el('div', { class: 'buttons' }, yes, no),
       ),
     );
-    yes.focus();
+    if (reason) reason.focus();
+    else yes.focus();
   };
   showButtons();
 

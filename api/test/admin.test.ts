@@ -49,7 +49,7 @@ function memoryAdminStore(initial: OrderRecord[]) {
     async getOrder(n) {
       return orders.get(n);
     },
-    async setStatus(n, { from, to, at, trackingNumber }) {
+    async setStatus(n, { from, to, at, trackingNumber, cancelReason, cancelNote }) {
       await Promise.resolve();
       const current = orders.get(n);
       if (!current) return { ok: false, reason: 'not_found' };
@@ -60,6 +60,8 @@ function memoryAdminStore(initial: OrderRecord[]) {
         timestamps: { ...current.timestamps, [to]: at },
         version: current.version + 1,
         ...(trackingNumber ? { trackingNumber } : {}),
+        ...(cancelReason ? { cancelReason } : {}),
+        ...(cancelNote ? { cancelNote } : {}),
       };
       orders.set(n, next);
       writes.push(`status ${n} ${to}`);
@@ -163,7 +165,7 @@ describe('E04-REQ-27/29/30: setStatus forward', () => {
 
   it('INV-3, E04-REQ-40: ordered -> cancelled sends the mail «storniert» with reason and reply hint', async () => {
     const t = setup([order(1, { lang: 'en' })]);
-    const r = await t.status(N1, { from: 'ordered', to: 'cancelled' });
+    const r = await t.status(N1, { from: 'ordered', to: 'cancelled', cancelReason: 'unpaid' });
     expect(r.statusCode).toBe(200);
     expect(json(r).order.status).toBe('cancelled');
     expect(json(r).order.timestamps.cancelled).toBe(NOW.toISOString());
@@ -256,6 +258,116 @@ describe('E04-REQ-47: tracking number', () => {
     expect(t.orders.get(N1)!.trackingNumber).toBeUndefined();
     expect(t.sent[0].text).toContain('Es kommt in der Regel in 1 bis 3 Werktagen an.');
     expect(t.sent[0].html).not.toContain('Sendung verfolgen');
+  });
+});
+
+describe('Storno-Grund: cancelReason and cancelNote', () => {
+  it.each([
+    ['no reason', {}],
+    ['an unknown reason', { cancelReason: 'other' }],
+    ['an empty reason', { cancelReason: '' }],
+    ['a reason that is no string', { cancelReason: 1 }],
+    ['a null reason', { cancelReason: null }],
+    ['a note but no reason', { cancelNote: 'Hallo' }],
+  ])('ordered -> cancelled with %s is 400 invalid_cancel_reason, nothing written, no mail', async (_, extra) => {
+    const t = setup();
+    const r = await t.status(N1, { from: 'ordered', to: 'cancelled', ...extra });
+    expect(r.statusCode).toBe(400);
+    expect(json(r).error.code).toBe('invalid_cancel_reason');
+    expect(t.writes).toEqual([]);
+    expect(t.sent).toEqual([]);
+    expect(t.orders.get(N1)!.status).toBe('ordered');
+  });
+
+  it.each([
+    ['cancelReason on to = paid', { from: 'ordered', to: 'paid', cancelReason: 'unpaid' }],
+    ['cancelNote on to = paid', { from: 'ordered', to: 'paid', cancelNote: 'x' }],
+    ['cancelReason on to = shipped', { from: 'production', to: 'shipped', cancelReason: 'customer_request' }],
+    ['a note of 1001 characters', { from: 'ordered', to: 'cancelled', cancelReason: 'unpaid', cancelNote: 'x'.repeat(1001) }],
+    ['a note that is no string', { from: 'ordered', to: 'cancelled', cancelReason: 'unpaid', cancelNote: ['x'] }],
+    ['a null note', { from: 'ordered', to: 'cancelled', cancelReason: 'unpaid', cancelNote: null }],
+  ])('setStatus with %s is 400 invalid_request, nothing written, no mail', async (_, body) => {
+    const t = setup([order(1, { status: body.from as OrderStatus })]);
+    const r = await t.status(N1, body);
+    expect(r.statusCode).toBe(400);
+    expect(json(r).error.code).toBe('invalid_request');
+    expect(t.writes).toEqual([]);
+    expect(t.sent).toEqual([]);
+  });
+
+  it('a forbidden transition stays 422 even with a valid reason', async () => {
+    const t = setup([order(1, { status: 'paid' })]);
+    const r = await t.status(N1, { from: 'paid', to: 'cancelled', cancelReason: 'customer_request' });
+    expect(r.statusCode).toBe(422);
+    expect(json(r).error.code).toBe('transition_not_allowed');
+    expect(t.writes).toEqual([]);
+  });
+
+  it('customer_request with a note: stored with the status, shown in the answer, mail «wie gewünscht» with the note', async () => {
+    const t = setup();
+    const r = await t.status(N1, { from: 'ordered', to: 'cancelled', cancelReason: 'customer_request', cancelNote: 'Danke für die Nachricht.\nBis bald!' });
+    expect(r.statusCode).toBe(200);
+    expect(json(r).order).toMatchObject({ status: 'cancelled', cancelReason: 'customer_request', cancelNote: 'Danke für die Nachricht.\nBis bald!' });
+    expect(t.orders.get(N1)).toMatchObject({ cancelReason: 'customer_request', cancelNote: 'Danke für die Nachricht.\nBis bald!' });
+    expect(t.writes).toEqual([`status ${N1} cancelled`]);
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0].subject).toBe('Bestellung DU-2027-0001: storniert');
+    expect(t.sent[0].text).toContain('wie gewünscht habe ich deine Bestellung DU-2027-0001 vom 1. Januar 2027 storniert.');
+    expect(t.sent[0].text).toContain('ich zahle dir den Betrag zurück.');
+    expect(t.sent[0].text).toContain('Danke für die Nachricht.\nBis bald!');
+    expect(t.sent[0].text).not.toContain('keine Zahlung angekommen');
+    expect(t.sent[0].html).toContain('Danke für die Nachricht.<br>Bis bald!');
+  });
+
+  it('the note is normalized: CR LF to LF, control characters removed, trimmed; blank = no note', async () => {
+    const t = setup([order(1), order(2)]);
+    await t.status(N1, { from: 'ordered', to: 'cancelled', cancelReason: 'unpaid', cancelNote: '  Zeile 1\r\nZeile\u0007 2\u0000  ' });
+    expect(t.orders.get(N1)!.cancelNote).toBe('Zeile 1\nZeile 2');
+    const r = await t.status('DU-2027-0002', { from: 'ordered', to: 'cancelled', cancelReason: 'unpaid', cancelNote: ' \n\t ' });
+    expect(r.statusCode).toBe(200);
+    expect(t.orders.get('DU-2027-0002')!.cancelNote).toBeUndefined();
+    expect(t.orders.get('DU-2027-0002')!.cancelReason).toBe('unpaid');
+  });
+
+  it('a note of 1000 characters (plus blanks around it) is taken', async () => {
+    const t = setup();
+    const r = await t.status(N1, { from: 'ordered', to: 'cancelled', cancelReason: 'unpaid', cancelNote: `  ${'ä'.repeat(1000)}\n` });
+    expect(r.statusCode).toBe(200);
+    expect(t.orders.get(N1)!.cancelNote).toBe('ä'.repeat(1000));
+  });
+
+  it('HTML in the note never reaches the html part as markup; the text part keeps it unchanged', async () => {
+    const evil = '</p><script>alert(1)</script>\n<img src=x onerror="alert(2)">';
+    const t = setup();
+    await t.status(N1, { from: 'ordered', to: 'cancelled', cancelReason: 'customer_request', cancelNote: evil });
+    const mail = t.sent[0];
+    expect(mail.html).not.toContain('<script>');
+    expect(mail.html).not.toContain('<img src=x');
+    expect(mail.html).toContain('&lt;/p&gt;&lt;script&gt;alert(1)&lt;/script&gt;<br>&lt;img src=x onerror=&quot;alert(2)&quot;&gt;');
+    expect(mail.text).toContain(evil);
+  });
+
+  it('E04-REQ-34: the note and the name never appear in the logs', async () => {
+    const t = setup();
+    await t.status(N1, { from: 'ordered', to: 'cancelled', cancelReason: 'customer_request', cancelNote: 'Geheimer Hinweis' });
+    await t.status(N1, { from: 'ordered', to: 'cancelled', cancelReason: 'nope', cancelNote: 'Geheimer Hinweis' });
+    const logs = JSON.stringify(t.logs);
+    expect(logs).not.toContain('Geheimer Hinweis');
+    expect(logs).not.toContain('Muster');
+  });
+
+  it('«Mail nochmals senden» uses the stored reason and note; an old cancellation without reason is «unpaid»', async () => {
+    const at = '2027-01-15T10:00:00.000Z';
+    const t = setup([
+      order(1, { status: 'cancelled', timestamps: { ordered: '2027-01-01T13:00:00.000Z', cancelled: at }, cancelReason: 'customer_request', cancelNote: 'Gern wieder.' }),
+      order(2, { status: 'cancelled', timestamps: { ordered: '2027-01-02T13:00:00.000Z', cancelled: at } }),
+    ]);
+    await t.resend(N1);
+    await t.resend('DU-2027-0002');
+    expect(t.sent[0].text).toContain('wie gewünscht habe ich deine Bestellung');
+    expect(t.sent[0].text).toContain('Gern wieder.');
+    expect(t.sent[1].text).toContain('ist innert 14 Tagen keine Zahlung angekommen');
+    expect(t.sent[1].html).toContain('Keine Zahlung innert 14 Tagen, die Bestellung ist storniert.');
   });
 });
 

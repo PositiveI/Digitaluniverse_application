@@ -2,6 +2,7 @@
 // in curly braces. Every value is HTML-escaped in the html part, except the pre-rendered blocks whose
 // key ends in «Html» (built here from escaped values). A placeholder without value is an error.
 import { formatLongDate, paymentDeadline, shippingDeadline } from '../../shared/src/dates.ts';
+import { cancelReasonOf, type CancelReason } from '../../shared/src/order-status.ts';
 import { formatAmount, formatChf, type Lang } from '../../shared/src/products.ts';
 import type { OrderRecord, StatusMailName } from './orders.ts';
 
@@ -178,6 +179,9 @@ const STATUS_VARIABLES = [
   'shopUrl',
 ];
 
+/** Placeholders of the mail «storniert»: the status ones plus reason block, preheader and the note of the operator. */
+const CANCELLED_VARIABLES = [...STATUS_VARIABLES, 'cancelPreheader', 'cancelReasonText', 'cancelReasonHtml', 'cancelNoteText', 'cancelNoteHtml'];
+
 /** Tracking page of Swiss Post for a parcel number. */
 export function trackingUrl(trackingNumber: string): string {
   return `https://service.post.ch/ekp-web/ui/entry/search/${encodeURIComponent(trackingNumber)}`;
@@ -203,6 +207,63 @@ ${w.track}: ${url}`,
   };
 }
 
+const cancelWords: Readonly<
+  Record<Lang, Readonly<Record<CancelReason, { preheader: string; paragraphs: (name: string, orderNumber: string, orderDate: string) => string[] }>>>
+> = {
+  de: {
+    unpaid: {
+      preheader: 'Keine Zahlung innert 14 Tagen, die Bestellung ist storniert.',
+      paragraphs: (name, orderNumber, orderDate) => [
+        `Hallo ${name}, für die Bestellung ${orderNumber} vom ${orderDate} ist innert 14 Tagen keine Zahlung angekommen. Darum habe ich sie storniert. Du musst nichts weiter tun.`,
+        'Hast du schon bezahlt? Dann antworte auf diese Mail, ich kläre es sofort.',
+      ],
+    },
+    customer_request: {
+      preheader: 'Deine Bestellung ist wie gewünscht storniert.',
+      paragraphs: (name, orderNumber, orderDate) => [
+        `Hallo ${name}, wie gewünscht habe ich deine Bestellung ${orderNumber} vom ${orderDate} storniert. Du musst nichts weiter tun.`,
+        'Hast du schon bezahlt? Dann antworte auf diese Mail, ich zahle dir den Betrag zurück.',
+      ],
+    },
+  },
+  en: {
+    unpaid: {
+      preheader: 'No payment within 14 days, the order is cancelled.',
+      paragraphs: (name, orderNumber, orderDate) => [
+        `Hello ${name}, for order ${orderNumber} of ${orderDate} no payment arrived within 14 days. That is why I cancelled it. You do not need to do anything.`,
+        'Already paid? Then reply to this mail and I will sort it out right away.',
+      ],
+    },
+    customer_request: {
+      preheader: 'Your order is cancelled as you asked.',
+      paragraphs: (name, orderNumber, orderDate) => [
+        `Hello ${name}, as you asked, I cancelled your order ${orderNumber} of ${orderDate}. You do not need to do anything.`,
+        'Already paid? Then reply to this mail and I will pay the amount back to you.',
+      ],
+    },
+  },
+};
+
+const PARAGRAPH = '<p style="margin:0 0 14px;">';
+
+/**
+ * Reason block and note of the mail «storniert» (Storno-Grund): the paragraphs of the reason (an order cancelled
+ * before the reason existed counts as «unpaid»), then the free text of the operator as a paragraph of its own,
+ * HTML-escaped with line breaks as <br> and unchanged in the text part; without a note no paragraph at all.
+ */
+function cancelBlocks(order: OrderRecord, lang: Lang, orderDate: string) {
+  const w = cancelWords[lang][cancelReasonOf(order)];
+  const paragraphs = w.paragraphs(order.customer.name, order.orderNumber, orderDate);
+  const note = order.cancelNote?.replace(/\r\n?/g, '\n').trim();
+  return {
+    cancelPreheader: w.preheader,
+    cancelReasonText: paragraphs.join('\n\n'),
+    cancelReasonHtml: paragraphs.map((p) => `${PARAGRAPH}${escapeHtml(p)}</p>`).join(''),
+    cancelNoteText: note ? `\n\n${note}` : '',
+    cancelNoteHtml: note ? `${PARAGRAPH}${note.split('\n').map(escapeHtml).join('<br>')}</p>` : '',
+  };
+}
+
 /** Long date without weekday: DE «1. Januar 2027», EN «1 January 2027». */
 function dateWithoutWeekday(date: Date, lang: Lang): string {
   const long = formatLongDate(date, lang);
@@ -212,18 +273,20 @@ function dateWithoutWeekday(date: Date, lang: Lang): string {
 /**
  * Mail of a status change to the buyer in the language of the order (E04-REQ-29, -40, -47, INV-3):
  * paid (shipping date = payment + 7 calendar days in Zurich), production, shipped (tracking number
- * and link, or «1 bis 3 Werktage»), cancelled (reason, «Schon bezahlt? Antworte …», link to the shop).
+ * and link, or «1 bis 3 Werktage»), cancelled (reason of the order, optional note of the operator,
+ * «Schon bezahlt? Antworte …», link to the shop).
  */
 export function statusMail(order: OrderRecord, template: StatusTemplate, templates: MailTemplates, siteUrl: string): RenderedMail {
   const lang = order.lang;
   const items = itemBlocks(order, lang);
   const tracking = trackingBlocks(order, lang);
   const paidAt = order.timestamps.paid;
+  const orderDate = dateWithoutWeekday(new Date(order.timestamps.ordered), lang);
   return renderTemplate(templateOf(templates, `${template}.${lang}`), {
     orderNumber: order.orderNumber,
     name: order.customer.name,
     total: formatChf(order.total),
-    orderDate: dateWithoutWeekday(new Date(order.timestamps.ordered), lang),
+    orderDate,
     shipBy: paidAt ? formatLongDate(shippingDeadline(paidAt), lang) : '',
     itemsText: items.text,
     itemsHtml: items.html,
@@ -231,6 +294,7 @@ export function statusMail(order: OrderRecord, template: StatusTemplate, templat
     trackingText: tracking.text,
     trackingHtml: tracking.html,
     ...pages(siteUrl, lang),
+    ...(template === 'cancelled' ? cancelBlocks(order, lang, orderDate) : {}),
   });
 }
 
@@ -245,7 +309,7 @@ export const TEMPLATE_VARIABLES: Readonly<Record<string, readonly string[]>> = {
   paid: STATUS_VARIABLES,
   production: STATUS_VARIABLES,
   shipped: STATUS_VARIABLES,
-  cancelled: STATUS_VARIABLES,
+  cancelled: CANCELLED_VARIABLES,
   'operator-new-order': ['orderNumber', 'total', 'parts', 'lang', 'adminUrl'],
 };
 

@@ -1,7 +1,7 @@
 // Calls of the admin API /api/admin/* (contract.yaml listOrders, setStatus, updateOrderFlags, resendStatusMail)
 // with the access token as Bearer. Same origin: CloudFront routes /api/admin/* to the API (no CORS).
 import type { OrderStatus } from '../../../../shared/src/order-status.ts';
-import type { AdminOrder } from '../../admin';
+import type { AdminOrder, CancelChoice } from '../../admin';
 
 /** Error body {error:{code,message,fields?,product?}} of the admin APIs. */
 export interface ApiError {
@@ -75,11 +75,13 @@ export function listOrders(token: string) {
   return call<{ orders: AdminOrder[] }>(token, 'GET', '/api/admin/orders');
 }
 
-export function setStatus(token: string, orderNumber: string, from: OrderStatus, to: OrderStatus, trackingNumber?: string) {
+export function setStatus(token: string, orderNumber: string, from: OrderStatus, to: OrderStatus, trackingNumber?: string, cancel?: CancelChoice) {
   return call<{ order: AdminOrder }>(token, 'POST', `${orderUrl(orderNumber)}/status`, {
     from,
     to,
     ...(trackingNumber ? { trackingNumber } : {}),
+    // Storno-Grund: the reason (required by the API for cancelled) and the optional note.
+    ...(cancel ? { cancelReason: cancel.cancelReason, ...(cancel.cancelNote ? { cancelNote: cancel.cancelNote } : {}) } : {}),
   });
 }
 

@@ -3,7 +3,7 @@
 // orders from /api/admin/orders and renders the views. 401 → login and back to the requested path;
 // 409/422 on a status change → hint and reload (E04-REQ-28). Story 2.4: /admin/artikel and
 // /admin/artikel/<slug> (products-views.ts); leaving the editor with unsaved changes asks first. Story 2.5: /admin/artikel/neu.
-import { adminText, normalizeTracking, parseRoute, safeReturnPath, statusErrorMessage, type AdminOrder, type Route, type StepAction, type Tab } from '../../admin';
+import { adminText, normalizeTracking, parseRoute, safeReturnPath, statusErrorMessage, type AdminOrder, type CancelChoice, type Route, type StepAction, type Tab } from '../../admin';
 import { finishLogin, logout, parseConfig, startLogin, storedToken, storedUser, type AdminConfig } from './auth';
 import { listOrders, resendMail, setStatus, Unauthorized, updateFlags } from './api';
 import { guardNavigation, leaveProducts, showNewProduct, showProductEditor, showProductList, type ProductsContext } from './products-views';
@@ -209,9 +209,9 @@ function detailHandlers(state: State, order: AdminOrder, token: string) {
         setTimeout(() => (status.textContent = ''), 2000);
       });
     },
-    setStatus: (action: StepAction, trackingNumber?: string) =>
+    setStatus: (action: StepAction, trackingNumber?: string, cancel?: CancelChoice) =>
       guard(async () => {
-        const result = await setStatus(token, order.orderNumber, order.status, action.to, trackingNumber);
+        const result = await setStatus(token, order.orderNumber, order.status, action.to, trackingNumber, cancel);
         if (result.ok) {
           replaceOrder(state, result.data.order);
           await render(state);
