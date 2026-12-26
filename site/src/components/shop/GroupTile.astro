@@ -1,0 +1,123 @@
+---
+// Artikelgruppen: tile of a group on the shop start page /{de,en}/shop/, built like the product card (DESIGN.md
+// «area-card»): the whole tile is one link to the group page in the same language; image on top, name, short
+// text, «Zur Gruppe →». Without a group image the image area shows the designed fallback: a calm surface with the
+// symbol tile of the area cards (44 px, brand-violet 18 %, line symbol in primary-hover), no gradient, no
+// placeholder text. data-live-* hooks for the live catalogue (scripts/catalog-live.ts); without `group` the tile is
+// the empty model of <template data-group-tile-template> for a group added after the build (live route link).
+import { imageSrcset, shopPath, shopUi, type Group } from '../../shop';
+import type { Lang } from '../../i18n';
+
+interface Props {
+  /** Missing: empty tile for the template. */
+  group?: Group;
+  lang: Lang;
+}
+
+const { group, lang } = Astro.props;
+const t = shopUi[lang];
+const image = group?.image ?? undefined;
+---
+
+<a class="group-tile" href={group ? shopPath(lang, group.slug) : undefined} data-group-tile={group?.slug ?? ''}>
+  <span class="media">
+    <img
+      class="photo"
+      data-live-group-image
+      src={image?.src}
+      srcset={image ? imageSrcset(image) : undefined}
+      sizes="(min-width: 900px) 360px, 90vw"
+      width={image?.width}
+      height={image?.height}
+      alt={image?.alt[lang] ?? ''}
+      loading="lazy"
+      decoding="async"
+      hidden={!image}
+    />
+    <span class="fallback" data-group-fallback aria-hidden="true" hidden={!!image}>
+      <span class="icon">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+          <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" />
+        </svg>
+      </span>
+    </span>
+  </span>
+  <span class="body">
+    <h3 data-live-group-name>{group?.name[lang]}</h3>
+    <span class="short" data-live-group-short>{group?.short[lang]}</span>
+    <span class="status">{t.viewGroup}</span>
+  </span>
+</a>
+
+<style>
+  [hidden] {
+    display: none !important;
+  }
+  .group-tile {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    padding: var(--space-4);
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--rounded-lg);
+    color: inherit;
+    text-decoration: none;
+  }
+  .group-tile:hover {
+    border-color: var(--outline);
+    color: inherit;
+  }
+  .media {
+    display: block;
+    aspect-ratio: 3 / 2;
+    border-radius: var(--rounded-md);
+    overflow: hidden;
+    background: var(--surface-overlay);
+  }
+  .photo {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .fallback {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    border: 1px solid var(--line);
+    border-radius: var(--rounded-md);
+  }
+  .icon {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--rounded-md);
+    background: rgb(176 64 255 / 18%);
+  }
+  .icon svg {
+    stroke: var(--primary-hover);
+  }
+  .body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 1;
+    padding: 0 var(--space-2) var(--space-2);
+  }
+  h3 {
+    margin: 0;
+  }
+  .short {
+    color: var(--ink-muted);
+  }
+  .status {
+    margin-top: auto;
+    padding-top: var(--space-2);
+    font-size: var(--text-small);
+    color: var(--accent);
+  }
+</style>

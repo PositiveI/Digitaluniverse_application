@@ -12,6 +12,7 @@ import {
   nextStepPanel,
   orderFacts,
   PRODUCTS_PATH,
+  GROUPS_PATH,
   statusLabel,
   tabCounts,
   tabs,
@@ -79,15 +80,16 @@ export function tile(t: Tile): HTMLElement {
   return el('div', { class: 'kpi' }, el('span', { class: 'label' }, t.label), el('b', {}, t.value), el('span', { class: 'sub' }, t.sub));
 }
 
-export type NavItem = 'orders' | 'products' | 'metrics' | 'windsports';
+export type NavItem = 'orders' | 'products' | 'groups' | 'metrics' | 'windsports';
 
-/** Navigation «Bestellungen · Artikel · Kennzahlen · Windsports · Abmelden» (EXPERIENCE «Verwaltung», Story 6.3). */
+/** Navigation «Bestellungen · Artikel · Gruppen · Kennzahlen · Windsports · Abmelden» (EXPERIENCE «Verwaltung», Story 6.3, Artikelgruppen). */
 export function nav(current: NavItem | null, navigate: Navigate, onLogout: () => void): HTMLElement {
   return el(
     'nav',
     { class: 'adm-nav', 'aria-label': adminText.navLabel },
     link(ADMIN_BASE, navigate, { 'aria-current': current === 'orders' ? 'page' : undefined }, adminText.navOrders),
     link(PRODUCTS_PATH, navigate, { 'aria-current': current === 'products' ? 'page' : undefined }, adminText.navProducts),
+    link(GROUPS_PATH, navigate, { 'aria-current': current === 'groups' ? 'page' : undefined }, adminText.navGroups),
     link(METRICS_PATH, navigate, { 'aria-current': current === 'metrics' ? 'page' : undefined }, adminText.navMetrics),
     link(WINDSPORTS_PATH, navigate, { 'aria-current': current === 'windsports' ? 'page' : undefined }, adminText.navWindsports),
     el('button', { type: 'button', class: 'nav-button', onclick: onLogout }, adminText.logout),

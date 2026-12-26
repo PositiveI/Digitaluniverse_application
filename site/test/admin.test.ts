@@ -80,7 +80,31 @@ import {
   slugFromName,
   slugText,
   type FormImage,
+  GROUPS_PATH,
+  groupPath,
+  NEW_GROUP_PATH,
 } from '../src/admin';
+import {
+  checkGroupForm,
+  emptyGroupForm,
+  groupDeleteConfirm,
+  groupErrorText,
+  groupFieldErrors,
+  groupFieldId,
+  groupFieldLabel,
+  groupFormBody,
+  groupFormFromGroup,
+  groupListSummary,
+  groupLogLine,
+  groupOptionLabel,
+  groupRow,
+  groupStatusLabel,
+  notEmptyProducts,
+  notEmptyText,
+  parseGroupOrder,
+  sameGroupForm,
+  type AdminGroup,
+} from '../src/admin-groups';
 import {
   authorizeUrl,
   base64url,
@@ -560,13 +584,14 @@ describe('Artikel: editor', () => {
         { kind: 'stored', key: '01JFA00000000000000000000A', id: '01JFA00000000000000000000A', ext: 'png', width: 700, height: 525, alt: { de: 'Schloss', en: 'Lock' }, rendering: true },
         { kind: 'stored', key: '01JFA00000000000000000000B', id: '01JFA00000000000000000000B', ext: 'webp', width: 700, height: 525, alt: { de: 'Am Board', en: 'On the board' }, rendering: false },
       ],
+      groups: [],
     });
     const images = [
       { ...form.images[0], rendering: false },
       { ...form.images[1], rendering: true },
     ];
     const body = formBody({ ...form, images, name: { de: ' Lock ', en: 'Lock' } }, p, 4250, 800);
-    expect(Object.keys(body).sort()).toEqual(['description', 'images', 'name', 'price', 'shipping', 'short', 'status']);
+    expect(Object.keys(body).sort()).toEqual(['description', 'groups', 'images', 'name', 'price', 'shipping', 'short', 'status']);
     expect(body.shipping).toBe(800);
     expect(body.name).toEqual({ de: 'Lock', en: 'Lock' });
     expect(body.price).toBe(4250);
@@ -781,6 +806,7 @@ describe('Artikel anlegen (Story 2.5)', () => {
       name: { de: 'Action Cam Hardcase', en: 'Action cam hard case' },
       short: { de: 'Koffer.', en: 'Case.' },
       description: { de: [], en: [] },
+      groups: [],
       images: [],
     });
     expect(checkForm(form).ok).toBe(true);
@@ -900,13 +926,14 @@ describe('AD-21: customer text only as text', () => {
   const sources = [
     ...readdirSync(dir).map((f) => join(dir, f)),
     fileURLToPath(new URL('../src/admin.ts', import.meta.url)),
+    fileURLToPath(new URL('../src/admin-groups.ts', import.meta.url)),
     fileURLToPath(new URL('../src/pages/admin/index.astro', import.meta.url)),
     fileURLToPath(new URL('../src/components/admin/AdminShell.astro', import.meta.url)),
   ];
 
   it('the check covers the scripts of the page «Artikel»', () => {
     const names = sources.map((f) => f.replace(/\\/g, '/').split('/').pop());
-    expect(names).toEqual(expect.arrayContaining(['app.ts', 'api.ts', 'auth.ts', 'views.ts', 'products-api.ts', 'products-views.ts', 'image-resize.ts', 'windsports-views.ts', 'admin.ts']));
+    expect(names).toEqual(expect.arrayContaining(['app.ts', 'api.ts', 'auth.ts', 'views.ts', 'products-api.ts', 'products-views.ts', 'image-resize.ts', 'windsports-views.ts', 'admin.ts', 'admin-groups.ts', 'groups-api.ts', 'groups-views.ts']));
   });
 
   it('no innerHTML, outerHTML, insertAdjacentHTML, document.write, set:html, cookie or localStorage in the admin', () => {
@@ -972,15 +999,17 @@ describe('AD-21: customer text only as text', () => {
       expect(texts).toContain('<script>alert(1)</script>');
     });
 
-    it('E04-REQ-64, Story 6.3: navigation «Bestellungen · Artikel · Kennzahlen · Windsports · Abmelden», «Artikel» current on its pages', async () => {
+    it('E04-REQ-64, Story 6.3, Artikelgruppen: navigation «Bestellungen · Artikel · Gruppen · Kennzahlen · Windsports · Abmelden», «Artikel» current on its pages', async () => {
       Object.defineProperty(globalThis, 'document', { value: fakeDocument, configurable: true });
       const { nav } = await import('../src/scripts/admin/views');
       const node = nav('products', () => {}, () => {}) as unknown as FakeNode;
-      expect(node.children.map((c) => c.children[0].data)).toEqual(['Bestellungen', 'Artikel', 'Kennzahlen', 'Windsports', 'Abmelden']);
-      expect(node.children.map((c) => c.attrs.href)).toEqual(['/admin/', '/admin/artikel', '/admin/kennzahlen', '/admin/windsports/', undefined]);
-      expect(node.children.map((c) => c.attrs['aria-current'])).toEqual([undefined, 'page', undefined, undefined, undefined]);
+      expect(node.children.map((c) => c.children[0].data)).toEqual(['Bestellungen', 'Artikel', 'Gruppen', 'Kennzahlen', 'Windsports', 'Abmelden']);
+      expect(node.children.map((c) => c.attrs.href)).toEqual(['/admin/', '/admin/artikel', '/admin/gruppen', '/admin/kennzahlen', '/admin/windsports/', undefined]);
+      expect(node.children.map((c) => c.attrs['aria-current'])).toEqual([undefined, 'page', undefined, undefined, undefined, undefined]);
       const windsports = nav('windsports', () => {}, () => {}) as unknown as FakeNode;
-      expect(windsports.children.map((c) => c.attrs['aria-current'])).toEqual([undefined, undefined, undefined, 'page', undefined]);
+      expect(windsports.children.map((c) => c.attrs['aria-current'])).toEqual([undefined, undefined, undefined, undefined, 'page', undefined]);
+      const groups = nav('groups', () => {}, () => {}) as unknown as FakeNode;
+      expect(groups.children.map((c) => c.attrs['aria-current'])).toEqual([undefined, undefined, 'page', undefined, undefined, undefined]);
     });
 
     it('product status pill: label as a text node, no element from text', async () => {
@@ -1138,5 +1167,204 @@ describe('Story 2.6: shipping of a product in the editor', () => {
   it('the change log names «Versand»', () => {
     const me = { username: 'op', email: 'op@x.ch' };
     expect(logLine({ at: '2027-01-08T08:14:00Z', action: 'update', by: 'seed', fromVersion: 1, toVersion: 2, changed: ['shipping'] }, me).what).toBe('Geändert: Versand · Version 1 → 2');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// Artikelgruppen: page «Gruppen» and the group checkboxes of the product editor.
+
+function adminGroup(fields: Partial<AdminGroup> = {}): AdminGroup {
+  return {
+    slug: 'camping',
+    order: 10,
+    status: 'visible',
+    name: { de: 'Camping', en: 'Camping' },
+    short: { de: 'Für draussen.', en: 'For outside.' },
+    description: { de: ['Erster Absatz.'], en: ['First paragraph.'] },
+    seoTitle: { de: '', en: '' },
+    seoDescription: { de: '', en: '' },
+    image: null,
+    version: 2,
+    createdAt: '2027-01-01T09:00:00Z',
+    updatedAt: '2027-01-02T09:00:00Z',
+    updatedBy: 'seed',
+    productCount: 2,
+    ...fields,
+  };
+}
+
+describe('Artikelgruppen: routing and navigation', () => {
+  it('/admin/gruppen, /admin/gruppen/neu and /admin/gruppen/<slug>', () => {
+    expect(parseRoute('/admin/gruppen')).toEqual({ view: 'groups' });
+    expect(parseRoute('/admin/gruppen/')).toEqual({ view: 'groups' });
+    expect(parseRoute('/admin/gruppen/neu')).toEqual({ view: 'group-new' });
+    expect(parseRoute('/admin/gruppen/camping')).toEqual({ view: 'group', slug: 'camping' });
+    expect(parseRoute('/admin/gruppen/Bad Slug')).toEqual({ view: 'notfound' });
+    expect(groupPath('camping')).toBe('/admin/gruppen/camping');
+    expect(NEW_GROUP_PATH).toBe('/admin/gruppen/neu');
+    expect(GROUPS_PATH).toBe('/admin/gruppen');
+    expect(safeReturnPath('/admin/gruppen/camping')).toBe('/admin/gruppen/camping');
+    expect(leaveText('/admin/gruppen')).toBe('Wenn du jetzt zu «Gruppen» wechselst, gehen sie verloren.');
+  });
+});
+
+describe('Artikelgruppen: group form', () => {
+  it('form ↔ PUT body: texts trimmed, paragraphs split, order as number, image with alt; no slug', () => {
+    const g = adminGroup({ image: { id: '01JFA00000000000000000000A', ext: 'webp', width: 1400, height: 900, alt: { de: 'Zelt', en: 'Tent' } } });
+    const form = groupFormFromGroup(g);
+    expect(form).toMatchObject({ status: 'visible', order: '10', slug: 'camping', description: { de: 'Erster Absatz.', en: 'First paragraph.' }, image: { kind: 'stored', id: '01JFA00000000000000000000A' } });
+    const body = groupFormBody({ ...form, order: ' 5 ', name: { de: ' Zelten ', en: 'Camping' }, description: { de: 'A\n\nB', en: '' } }, g);
+    expect(body).toEqual({
+      order: 5,
+      status: 'visible',
+      name: { de: 'Zelten', en: 'Camping' },
+      short: { de: 'Für draussen.', en: 'For outside.' },
+      description: { de: ['A', 'B'], en: [] },
+      seoTitle: { de: '', en: '' },
+      seoDescription: { de: '', en: '' },
+      image: { id: '01JFA00000000000000000000A', ext: 'webp', width: 1400, height: 900, alt: { de: 'Zelt', en: 'Tent' } },
+    });
+    expect(checkGroupForm(form, g)).toMatchObject({ ok: true });
+    expect(sameGroupForm(form, { ...form, name: { de: ' Camping ', en: 'Camping' } })).toBe(true);
+    expect(sameGroupForm(form, { ...form, status: 'hidden' })).toBe(false);
+    expect(sameGroupForm(form, { ...form, image: null })).toBe(false);
+  });
+
+  it('new group: POST body with slug, without image; empty order = at the end', () => {
+    const form = { ...emptyGroupForm(), slug: 'discgolf', name: { de: 'Discgolf', en: 'Disc golf' }, short: { de: 'Scheiben.', en: 'Discs.' } };
+    expect(emptyGroupForm().status).toBe('visible');
+    const body = groupFormBody(form, undefined);
+    expect(body.slug).toBe('discgolf');
+    expect('image' in body).toBe(false);
+    expect('order' in body).toBe(false);
+    expect(checkGroupForm(form).ok).toBe(true);
+  });
+
+  it('errors name the field in German, with the same rules as the API', () => {
+    const form = { ...emptyGroupForm(), slug: 'kasse', order: 'zehn', name: { de: '', en: 'x' }, short: { de: 'k', en: 'k' }, seoTitle: { de: 'x'.repeat(71), en: '' } };
+    const check = checkGroupForm(form);
+    expect(check.ok).toBe(false);
+    if (check.ok) return;
+    const byPath = Object.fromEntries(check.errors.map((e) => [e.path, e]));
+    expect(byPath.order).toMatchObject({ label: 'Reihenfolge', message: 'Gib eine ganze Zahl von 0 bis 100000 ein oder lass das Feld leer.' });
+    expect(byPath['name.de']).toMatchObject({ label: 'Name Deutsch', message: 'Gib den Namen auf Deutsch ein.' });
+    expect(byPath['seoTitle.de']).toMatchObject({ label: 'SEO-Titel Deutsch', message: 'SEO-Titel ist 71 Zeichen lang. Erlaubt sind 70.' });
+    expect(byPath.slug).toMatchObject({ label: 'Adresse im Shop', message: slugText.reserved });
+    expect(groupFieldId('seoDescription.en')).toBe('g-seoDescription-en');
+    expect(groupFieldId('image.alt.de')).toBe('g-alt-de');
+    expect(groupFieldLabel('image.alt.en')).toBe('Bildbeschreibung Englisch');
+    expect(parseGroupOrder('')).toEqual({ ok: true });
+    expect(parseGroupOrder('100001')).toEqual({ ok: false });
+  });
+
+  it('API codes: slug_taken and group_exists at the address, groups_full as notice; PLATZHALTER on www', () => {
+    expect(groupErrorText('slug_taken')).toMatchObject({ field: 'slug', message: expect.stringContaining('Artikel') });
+    expect(groupErrorText('group_exists')).toMatchObject({ field: 'slug' });
+    expect(groupErrorText('groups_full')?.message).toBe('Der Shop hat schon 30 Gruppen. Lösche zuerst eine, bevor du eine neue anlegst.');
+    expect(groupErrorText('version_conflict')).toBeUndefined();
+    expect(groupFieldErrors(['short.de'], 'group_not_listable')[0].message).toContain('PLATZHALTER');
+  });
+
+  it('group_not_empty: a clear message naming the products', () => {
+    const products = notEmptyProducts([{ slug: 'sup-board-lock', name: 'SUP Board Lock' }, { slug: 'x' }, 'y']);
+    expect(products).toEqual([{ slug: 'sup-board-lock', name: 'SUP Board Lock' }]);
+    expect(notEmptyText(products)).toEqual({
+      title: 'Die Gruppe ist nicht leer.',
+      text: 'Sie enthält noch 1 Artikel: «SUP Board Lock». Nimm die Gruppe zuerst bei diesen Artikeln heraus (Artikel bearbeiten, Häkchen bei der Gruppe entfernen) oder stell sie auf «Verborgen».',
+    });
+    expect(notEmptyProducts(undefined)).toEqual([]);
+    expect(groupDeleteConfirm(adminGroup()).title).toBe('«Camping» löschen?');
+  });
+
+  it('list row, summary, status labels and change log', () => {
+    const row = groupRow(adminGroup({ status: 'hidden', productCount: 1, image: { id: '01JFA00000000000000000000A', ext: 'jpg', width: 10, height: 10, alt: { de: 'a', en: 'b' } } }));
+    expect(row).toMatchObject({ href: '/admin/gruppen/camping', products: '1 Artikel', statusLabel: 'Verborgen', hidden: true, thumb: '/data/shop/img/camping/01JFA00000000000000000000A-s.jpg' });
+    expect(groupStatusLabel).toEqual({ visible: 'Sichtbar', hidden: 'Verborgen' });
+    expect(groupListSummary([adminGroup(), adminGroup({ status: 'hidden' })])).toMatch(/^2 Gruppen · 1 sichtbar · 1 verborgen\./);
+    const me = { username: 'op', email: 'op@x.ch' };
+    expect(groupLogLine({ at: '2027-01-08T08:14:00Z', action: 'update', by: 'op', fromVersion: 1, toVersion: 2, changed: ['seoTitle', 'image', 'name'] }, me)).toMatchObject({
+      who: 'op@x.ch',
+      what: 'Geändert: SEO-Titel, Bild, Name · Version 1 → 2',
+    });
+    expect(groupOptionLabel(adminGroup({ status: 'hidden' }), productText.groupHidden)).toBe('Camping (verborgen)');
+  });
+});
+
+describe('Artikelgruppen: groups in the product editor', () => {
+  it('the form carries the groups sorted; the body sends them; a change makes the form dirty', () => {
+    const p = product({ groups: ['outdoor', 'camping'] });
+    const form = formFromProduct(p);
+    expect(form.groups).toEqual(['camping', 'outdoor']);
+    expect(formBody(form, p, 3900, 500).groups).toEqual(['camping', 'outdoor']);
+    expect(sameForm(form, { ...form, groups: ['outdoor', 'camping'] })).toBe(true);
+    expect(sameForm(form, { ...form, groups: ['camping'] })).toBe(false);
+    expect(formFromProduct(product()).groups).toEqual([]);
+    expect(checkForm({ ...form, groups: ['Nope'] }, p)).toMatchObject({ ok: false, errors: [{ path: 'groups', label: 'Gruppen' }] });
+    expect(fieldId('groups')).toBe('f-groups');
+    expect(fieldErrors(['groups'], 'invalid_product')[0].message).toBe('Eine gewählte Gruppe gibt es nicht mehr. Lade den Artikel neu.');
+    expect(slugText.takenByGroup).toBe('Diese Adresse hat schon eine Gruppe. Wähl eine andere.');
+    expect(logLine({ at: '2027-01-08T08:14:00Z', action: 'update', by: 'seed', changed: ['groups'] }, {}).what).toBe('Geändert: Gruppen');
+  });
+
+  it('a kept draft keeps its groups; a draft from before the checkboxes gets the product groups', () => {
+    const p = product({ groups: ['outdoor'] });
+    const form = formFromProduct(p);
+    expect(parseProductDraft(draftText(p.slug, p.version, { ...form, groups: ['camping'] }), p.slug, p.version, p.images, '5.00', ['outdoor'])?.groups).toEqual(['camping']);
+    const { groups: _g, ...old } = form;
+    expect(parseProductDraft(draftText(p.slug, p.version, old as typeof form), p.slug, p.version, p.images, '5.00', ['outdoor'])?.groups).toEqual(['outdoor']);
+    expect(parseProductDraft(draftText(p.slug, p.version, { ...form, groups: ['<b>'] }), p.slug, p.version, p.images)).toBeUndefined();
+  });
+});
+
+describe('Artikelgruppen: list page with a minimal DOM (AD-21)', () => {
+  interface Node0 {
+    kind: 'element' | 'text';
+    tag?: string;
+    data?: string;
+    attrs: Record<string, string>;
+    children: Node0[];
+  }
+  const created: Node0[] = [];
+  const fakeDocument = {
+    createElement(tag: string) {
+      const node: Node0 & Record<string, unknown> = {
+        kind: 'element',
+        tag,
+        attrs: {},
+        children: [],
+        setAttribute(name: string, value: string) {
+          node.attrs[name] = value;
+        },
+        addEventListener() {},
+        append(...nodes: Node0[]) {
+          node.children.push(...nodes);
+        },
+      };
+      created.push(node);
+      return node;
+    },
+    createTextNode(data: string): Node0 {
+      return { kind: 'text', data, attrs: {}, children: [] };
+    },
+  };
+  afterEach(() => {
+    Reflect.deleteProperty(globalThis, 'document');
+    created.length = 0;
+  });
+
+  it('group names with markup stay text; rows link to the editor; the product count shows', async () => {
+    Object.defineProperty(globalThis, 'document', { value: fakeDocument, configurable: true });
+    const { groupListPage } = await import('../src/scripts/admin/groups-views');
+    const evil = adminGroup({ slug: 'evil', name: { de: '<img src=x onerror=alert(1)>', en: '<script>x</script>' } });
+    groupListPage({ navigate: () => {}, me: {} }, { groups: [evil, adminGroup({ status: 'hidden', productCount: 0 })], revision: 3, publishedRevision: 3, deleted: [{ slug: 'old', by: 'seed', at: '2027-01-01T09:00:00Z' }] });
+    expect(created.some((n) => n.tag === 'script')).toBe(false);
+    expect(created.filter((n) => n.tag === 'img')).toHaveLength(0);
+    const texts: string[] = [];
+    const walk = (n: Node0) => (n.kind === 'text' ? texts.push(n.data!) : n.children.forEach(walk));
+    created.forEach(walk);
+    expect(texts).toContain('<img src=x onerror=alert(1)>');
+    expect(texts).toEqual(expect.arrayContaining(['2 Artikel', '0 Artikel', 'Verborgen', '+ Gruppe anlegen']));
+    expect(created.filter((n) => n.tag === 'a').map((n) => n.attrs.href)).toEqual(expect.arrayContaining(['/admin/gruppen/neu', '/admin/gruppen/evil', '/admin/gruppen/camping']));
+    expect(texts.some((t) => t.startsWith('old · gelöscht'))).toBe(true);
   });
 });

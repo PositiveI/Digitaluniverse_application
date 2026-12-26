@@ -77,6 +77,8 @@ export const confirmationSlugs: Readonly<Record<Lang, string>> = { de: 'bestaeti
 export const termsSlugs: Readonly<Record<Lang, string>> = { de: 'agb', en: 'terms' };
 /** Detail route of a product without a static page (Story 2.5, AD-35): /de/shop/artikel/?id=<slug>. */
 export const detailSlugs: Readonly<Record<Lang, string>> = { de: 'artikel', en: 'item' };
+/** Artikelgruppen: live route of a group without a static page: /de/shop/gruppe/?id=<slug>, /en/shop/group/?id=. */
+export const groupLiveSlugs: Readonly<Record<Lang, string>> = { de: 'gruppe', en: 'group' };
 
 /** Pages whose slug differs between the languages. Same slug in both languages otherwise. */
 export const slugPairs: ReadonlyArray<Record<Lang, string>> = [
@@ -87,6 +89,7 @@ export const slugPairs: ReadonlyArray<Record<Lang, string>> = [
   confirmationSlugs,
   termsSlugs,
   detailSlugs,
+  groupLiveSlugs,
 ];
 
 export function otherLang(lang: Lang): Lang {

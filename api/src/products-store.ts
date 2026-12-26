@@ -3,19 +3,25 @@
 // PRODUCTLOG#_deleted with SK <ISO time>#<ULID>. Never Scan, never an order key: the role does not allow
 // it either. Every change is one TransactWriteItems (product under the condition version, log entry,
 // ADD revision 1 on CATALOG/META).
+// Artikelgruppen: groups GROUP/<slug> with the log GROUPLOG#<slug> and GROUPLOG#_deleted, written the same way
+// (same revision, so a group change republishes the catalogue); the seed marker of the groups is SEED/groups.
 import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import { GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import type { StoredGroup } from '../../shared/src/groups.ts';
 import { CATALOG_CACHE_CONTROL, CATALOG_KEY, IMAGE_CACHE_CONTROL, MAX_VARIANT_BYTES, type StoredProduct } from '../../shared/src/products.ts';
 import type { CatalogMeta } from './catalog.ts';
 import { productKey, type DocumentClient } from './dynamo-store.ts';
 import type { SeedStore } from './products-seed.ts';
-import { IMAGE_PREFIX, UPLOAD_EXPIRES_SECONDS, type DeletedProduct, type ProductLogEntry, type ProductStore, type ReorderItem, type ShopBucket, type WriteResult } from './products-admin.ts';
+import { IMAGE_PREFIX, UPLOAD_EXPIRES_SECONDS, type DeletedGroup, type DeletedProduct, type GroupLogEntry, type ProductLogEntry, type ProductStore, type ReorderItem, type ShopBucket, type WriteResult } from './products-admin.ts';
 import { ulid } from './ulid.ts';
 
 export const META_KEY = { PK: 'CATALOG', SK: 'META' } as const;
 export const DELETED_LOG = 'PRODUCTLOG#_deleted';
 export const CATALOG_LOG = 'PRODUCTLOG#_catalog';
+export const DELETED_GROUP_LOG = 'GROUPLOG#_deleted';
+/** Key of a group record (Artikelgruppen). */
+export const groupKey = (slug: string) => ({ PK: 'GROUP', SK: slug });
 /** Log entries expire after two years (TTL attribute expireAt, seconds). */
 export const LOG_TTL_SECONDS = 2 * 365 * 24 * 60 * 60;
 
@@ -92,6 +98,53 @@ export function productsStore(client: DocumentClient, tableName: string): Produc
 
     async listProducts() {
       return (await query('PRODUCT', { consistent: true })).map((item) => strip<StoredProduct>(item));
+    },
+
+    async listGroups() {
+      return (await query('GROUP', { consistent: true })).map((item) => strip<StoredGroup>(item));
+    },
+
+    async getGroup(slug) {
+      const result = await client.send(new GetCommand({ TableName: tableName, Key: groupKey(slug), ConsistentRead: true }));
+      return result.Item ? strip<StoredGroup>(result.Item) : undefined;
+    },
+
+    async createGroup(group, entry) {
+      const result = await transact([
+        { Put: { TableName: tableName, Item: { ...groupKey(group.slug), ...group }, ConditionExpression: 'attribute_not_exists(PK)' } },
+        { Put: { TableName: tableName, Item: logItem(`GROUPLOG#${group.slug}`, entry) } },
+        revisionUpdate(tableName),
+      ]);
+      return result === 'conflict' ? 'exists' : 'ok';
+    },
+
+    async updateGroup(next, expectedVersion, entry) {
+      return transact([
+        { Put: { TableName: tableName, Item: { ...groupKey(next.slug), ...next }, ...versionCondition, ExpressionAttributeValues: { ':v': expectedVersion } } },
+        { Put: { TableName: tableName, Item: logItem(`GROUPLOG#${next.slug}`, entry) } },
+        revisionUpdate(tableName),
+      ]);
+    },
+
+    async deleteGroup(slug, expectedVersion, entry) {
+      const deleted: DeletedGroup = { slug, by: entry.by, at: entry.at };
+      return transact([
+        { Delete: { TableName: tableName, Key: groupKey(slug), ...versionCondition, ExpressionAttributeValues: { ':v': expectedVersion } } },
+        { Put: { TableName: tableName, Item: logItem(`GROUPLOG#${slug}`, entry) } },
+        { Put: { TableName: tableName, Item: logItem(DELETED_GROUP_LOG, deleted) } },
+        revisionUpdate(tableName),
+      ]);
+    },
+
+    async groupHistory(slug, limit) {
+      return (await query(`GROUPLOG#${slug}`, { newestFirst: true, limit })).map((item) => strip<GroupLogEntry>(item));
+    },
+
+    async deletedGroups() {
+      return (await query(DELETED_GROUP_LOG, { newestFirst: true, limit: 50 })).map((item) => {
+        const { slug, by, at } = strip<DeletedGroup>(item);
+        return { slug, by, at };
+      });
     },
 
     async setPublished(revision, at) {
@@ -191,6 +244,8 @@ export function productsStore(client: DocumentClient, tableName: string): Produc
 }
 
 export const MARKER_KEY = { PK: 'SEED', SK: 'products' } as const;
+/** Marker of the group seed (Artikelgruppen), separate from the products' one. */
+export const GROUP_MARKER_KEY = { PK: 'SEED', SK: 'groups' } as const;
 
 /** SeedStore on the table: the product store for reads and publishing, plus marker and conditional puts. */
 export function seedStore(client: DocumentClient, tableName: string): SeedStore {
@@ -198,6 +253,8 @@ export function seedStore(client: DocumentClient, tableName: string): SeedStore 
   return {
     getMeta: products.getMeta,
     listProducts: products.listProducts,
+    listGroups: products.listGroups,
+    getGroup: products.getGroup,
     setPublished: products.setPublished,
     getProduct: products.getProduct,
     // Story 2.6: the shipping migration writes like a save in the admin (version condition, log, revision).
@@ -233,6 +290,30 @@ export function seedStore(client: DocumentClient, tableName: string): SeedStore 
     },
     async putMarker(seedVersion, at, slugs) {
       await client.send(new PutCommand({ TableName: tableName, Item: { ...MARKER_KEY, seedVersion, at, slugs: [...slugs] } }));
+    },
+    async getGroupMarker() {
+      const result = await client.send(new GetCommand({ TableName: tableName, Key: GROUP_MARKER_KEY, ConsistentRead: true }));
+      return typeof result.Item?.seedVersion === 'number' ? result.Item.seedVersion : undefined;
+    },
+    async putGroupIfAbsent(group, entry) {
+      try {
+        await client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              { Put: { TableName: tableName, Item: { ...groupKey(group.slug), ...group }, ConditionExpression: 'attribute_not_exists(PK)' } },
+              { Put: { TableName: tableName, Item: logItem(`GROUPLOG#${group.slug}`, entry) } },
+              revisionUpdate(tableName),
+            ],
+          }),
+        );
+        return 'ok';
+      } catch (error) {
+        if (conditionFailed(error)) return 'exists';
+        throw error;
+      }
+    },
+    async putGroupMarker(seedVersion, at, slugs) {
+      await client.send(new PutCommand({ TableName: tableName, Item: { ...GROUP_MARKER_KEY, seedVersion, at, slugs: [...slugs] } }));
     },
   };
 }

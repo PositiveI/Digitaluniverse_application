@@ -18,7 +18,7 @@ import { EA_ASSET_PREFIXES, eaEnabled } from '../src/features';
 import { consulting, consultingMailto, consultingPath, portraitPending, referenceLine, references, type Reference } from '../src/consulting';
 import { alternatePath, languages, pagePath, termsSlugs, ui, type Lang } from '../src/i18n';
 import { operator } from '../src/imprint';
-import { detailPath, formatPrice, launchDate, listedProducts, products, shippingNote, shopEnabled, shopPath, shopSettings, shopUi } from '../src/shop';
+import { detailPath, formatPrice, groupLivePath, groupMeta, groupProducts, groups, launchDate, listedProducts, products, shippingNote, shopEnabled, shopPath, shopSettings, shopUi } from '../src/shop';
 import { checkoutPath, confirmationPath, termsPath, TWINT_QR_PATH } from '../src/checkout';
 
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
@@ -95,6 +95,9 @@ describe('build output', () => {
     ...listedProducts().map((p) => shopPath(lang, p.slug)),
     // Story 2.5: detail route of products without a static page (/de/shop/artikel/, /en/shop/item/).
     detailPath(lang, 'x').split('?')[0],
+    // Artikelgruppen: one page per visible group of the build catalogue, plus the live route of new groups.
+    ...groups.map((g) => shopPath(lang, g.slug)),
+    groupLivePath(lang, 'x').split('?')[0],
     checkoutPath(lang),
     confirmationPath(lang),
     termsPath(lang),
@@ -136,8 +139,19 @@ describe('build output', () => {
       expect(html).toContain(shopUi[lang].noJsDetail);
     });
 
-    it(`Story 2.5: the catalogue /${lang}/shop/ carries the card template for products added after the build`, () => {
+    it(`Artikelgruppen: the shop start /${lang}/shop/ carries the tile template for groups added after the build`, () => {
       const html = readFileSync(join(dist, lang, 'shop', 'index.html'), 'utf8');
+      expect(html).toMatch(/<template data-group-tile-template[^>]*>[\s\S]*data-group-tile[\s\S]*<\/template>/);
+    });
+
+    it(`Artikelgruppen: the live route ${groupLivePath(lang, 'x').split('?')[0]} is noindex, loads the live script, names the built groups`, () => {
+      const html = readFileSync(join(dist, lang, 'shop', lang === 'de' ? 'gruppe' : 'group', 'index.html'), 'utf8');
+      expect(html).toContain('<meta name="robots" content="noindex">');
+      expect(html).not.toContain('rel="canonical"');
+      expect(html).toContain('data-group-live');
+      expect(loadsLiveCatalog(html)).toBe(true);
+      const built = /<script type="application\/json" data-built-groups>([^<]*)<\/script>/.exec(html);
+      expect(JSON.parse(built?.[1] ?? 'null')).toEqual(groups.map((g) => g.slug));
       expect(html).toMatch(/<template data-product-card-template[^>]*>[\s\S]*data-product-card[\s\S]*<\/template>/);
     });
   }
@@ -160,8 +174,9 @@ describe('build output', () => {
     });
 
     it('E04: builds the catalogue and one page per listed product and language', () => {
-      // Catalogue, product pages, detail route (Story 2.5), checkout, confirmation, terms.
-      expect(shopPages).toHaveLength(2 * (1 + listedProducts().length + 4));
+      // Shop start, product pages, group pages and the group live route (Artikelgruppen), detail route (Story 2.5),
+      // checkout, confirmation, terms.
+      expect(shopPages).toHaveLength(2 * (1 + listedProducts().length + groups.length + 5));
     });
 
     it('E04-REQ-53: the Twint QR is a PNG on the own domain under a fixed path', () => {
@@ -191,25 +206,56 @@ describe('build output', () => {
       // decides which ones are hidden.
       const shown = (fragment: string, attr: string) => new RegExp(`<[a-z]+\\b[^>]*${attr}(?![^>]*hidden)[^>]*>`).test(fragment);
 
-      it(`E04-REQ-01/39/43/46, Story 2.4: ${shopPath(lang)} lists the products of the build catalogue in its language`, () => {
-        const html = main(read(shopPath(lang)));
-        const cards = [...html.matchAll(/<a\b([^>]*data-product-card="([^"]+)"[^>]*)>([\s\S]*?)<\/a>/g)];
-        expect(cards.map((c) => c[2])).toEqual(listedProducts().map((p) => p.slug));
-        cards.forEach((card, i) => {
-          const product = listedProducts()[i];
+      it(`E04-REQ-01, Artikelgruppen: ${shopPath(lang)} shows only the tiles of the groups of the build catalogue in its language`, () => {
+        const html = main(read(shopPath(lang)).replace(/<template\b[\s\S]*?<\/template>/g, ''));
+        const tiles = [...html.matchAll(/<a\b([^>]*data-group-tile="([^"]+)"[^>]*)>([\s\S]*?)<\/a>/g)];
+        expect(tiles.map((t) => t[2])).toEqual(groups.map((g) => g.slug));
+        tiles.forEach((tile, i) => {
+          const group = groups[i];
+          expect(tile[1]).toContain(`href="${shopPath(lang, group.slug)}"`);
+          expect(tile[3]).toContain(group.name[lang]);
+          expect(tile[3]).toContain(group.short[lang]);
+          expect(tile[3]).toContain(t.viewGroup);
+        });
+        // No product list on the start page any more.
+        expect(html).not.toContain('data-product-card');
+        expect(shown(html, 'data-shop-empty')).toBe(groups.length === 0);
+        expect(loadsLiveCatalog(read(shopPath(lang)))).toBe(true);
+        expect(html.match(/class="grad"/g)).toHaveLength(1);
+        expect(html.includes('data-shop-absence')).toBe(shopSettings.absence[lang].trim() !== '');
+      });
+
+      for (const group of groups) {
+        it(`Artikelgruppen: ${shopPath(lang, group.slug)} has breadcrumb, texts and the cards of its products`, () => {
+          const page = read(shopPath(lang, group.slug));
+          const html = main(page.replace(/<template\b[\s\S]*?<\/template>/g, ''));
+          expect(page).toContain(`<title>${groupMeta(group, lang).title} – Digital Universe</title>`);
+          expect(page).toContain(`<link rel="canonical" href="https://www.digitaluniverse.ch${shopPath(lang, group.slug)}">`);
+          expect(page).not.toContain('name="robots"');
+          expect(html).toMatch(new RegExp(`<nav class="crumbs"[^>]*>[\\s\\S]*?href="${shopPath(lang)}"[\\s\\S]*?aria-current="page"`));
+          expect(html).toContain(group.name[lang]);
+          const cards = [...html.matchAll(/<a\b([^>]*data-product-card="([^"]+)"[^>]*)>([\s\S]*?)<\/a>/g)];
+          expect(cards.map((c) => c[2])).toEqual(groupProducts(group.slug).map((p) => p.slug));
+          expect(shown(html, 'data-shop-empty')).toBe(groupProducts(group.slug).length === 0);
+          expect(loadsLiveCatalog(page)).toBe(true);
+          // The other language links the same group page (same slug, INV-8).
+          expect(page).toContain(`href="/${lang === 'de' ? 'en' : 'de'}/shop/${group.slug}/"`);
+        });
+      }
+
+      it(`Story 2.4: the product cards of the group pages (${lang}) carry name, short text, image, price and status`, () => {
+        const listed = listedProducts().filter((p) => groups.some((g) => p.groups.includes(g.slug)));
+        for (const product of listed) {
+          const group = groups.find((g) => product.groups.includes(g.slug))!;
+          const html = main(read(shopPath(lang, group.slug)).replace(/<template\b[\s\S]*?<\/template>/g, ''));
+          const card = [...html.matchAll(/<a\b([^>]*data-product-card="([^"]+)"[^>]*)>([\s\S]*?)<\/a>/g)].find((c) => c[2] === product.slug)!;
           expect(card[1]).toContain(`href="${shopPath(lang, product.slug)}"`);
           expect(card[3]).toContain(product.name[lang]);
           expect(card[3]).toContain(product.short[lang]);
           expect(card[3]).toMatch(/<img\b[^>]*src="\/data\/shop\/img\/[^"]+"[^>]*alt="[^"]+"/);
           expectPrice(card[3], product.price, product.shipping, product.slug);
           expect(shown(card[3], 'data-sold-out')).toBe(product.status === 'sold-out');
-        });
-        // Story 2.4: the empty note is there for the live catalogue, shown only without a listed product.
-        expect(shown(html, 'data-shop-empty')).toBe(listedProducts().length === 0);
-        // E04-REQ-66: the page really loads the live catalogue overlay (built even when the shop is empty).
-        expect(loadsLiveCatalog(read(shopPath(lang)))).toBe(true);
-        expect(html.match(/class="grad"/g)).toHaveLength(1);
-        expect(html.includes('data-shop-absence')).toBe(shopSettings.absence[lang].trim() !== '');
+        }
       });
 
       for (const product of listedProducts()) {

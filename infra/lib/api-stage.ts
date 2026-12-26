@@ -44,10 +44,15 @@ export const OPERATOR_EMAIL = 'info@digitaluniverse.ch';
 export const PUBLIC_KEY_PREFIXES = ['IDEMP#*', 'COUNTER#*', 'ORDER#*'];
 /** Key prefix orders-admin may read and update (dynamodb:LeadingKeys, AD-17). */
 export const ADMIN_KEY_PREFIXES = ['ORDER#*'];
-/** Key prefixes products-admin may touch (AD-39): products, their log, the catalogue revision; never ORDER#. */
-export const PRODUCTS_KEY_PREFIXES = ['PRODUCT', 'PRODUCTLOG#*', 'CATALOG'];
-/** Key prefixes of the seed (AD-39, AD-40): as products-admin plus the marker SEED/products. */
-export const SEED_KEY_PREFIXES = ['PRODUCT', 'PRODUCTLOG#*', 'CATALOG', 'SEED'];
+/**
+ * Key prefixes products-admin may touch (AD-39): products, their log, the catalogue revision, and (Artikelgruppen)
+ * the groups GROUP/<slug> with their log GROUPLOG#…; never ORDER#.
+ */
+export const PRODUCTS_KEY_PREFIXES = ['PRODUCT', 'PRODUCTLOG#*', 'CATALOG', 'GROUP', 'GROUPLOG#*'];
+/** Key prefixes of the seed (AD-39, AD-40): as products-admin plus the markers SEED/products and SEED/groups. */
+export const SEED_KEY_PREFIXES = ['PRODUCT', 'PRODUCTLOG#*', 'CATALOG', 'GROUP', 'GROUPLOG#*', 'SEED'];
+/** Partitions the seed may query (Artikelgruppen: publishing reads the groups too). */
+export const SEED_QUERY_PREFIXES = ['PRODUCT', 'GROUP'];
 /** orders-public reads products only (AD-37). */
 export const PUBLIC_PRODUCT_PREFIXES = ['PRODUCT'];
 /** Version of the seed data (custom resource property); a higher one seeds again, without overwriting (AD-40). */
@@ -55,9 +60,10 @@ export const SEED_RESOURCE_VERSION = 1;
 /**
  * Data migrations of the seed custom resource (Story 2.6, AD-40 extended). A new name changes the property
  * `migrations` and so triggers one Update of ProductsSeed, which runs every migration (each idempotent):
- * shipping-default-500 sets 500 Rappen shipping on every product record without shipping.
+ * shipping-default-500 sets 500 Rappen shipping on every product record without shipping; groups-outdoor-initial
+ * (Artikelgruppen) puts every product record without groups into the group outdoor, once.
  */
-export const SEED_MIGRATIONS = ['shipping-default-500'] as const;
+export const SEED_MIGRATIONS = ['shipping-default-500', 'groups-outdoor-initial'] as const;
 /** Routes of products-admin (contract.yaml, Stories 2.4 and 2.5), each behind the JWT authorizer. */
 export const PRODUCT_ROUTES: ReadonlyArray<{ path: string; method: apigwv2.HttpMethod }> = [
   { path: '/api/admin/products', method: apigwv2.HttpMethod.GET },
@@ -67,6 +73,14 @@ export const PRODUCT_ROUTES: ReadonlyArray<{ path: string; method: apigwv2.HttpM
   { path: '/api/admin/products/{slug}', method: apigwv2.HttpMethod.PUT },
   { path: '/api/admin/products/{slug}', method: apigwv2.HttpMethod.DELETE },
   { path: '/api/admin/products/{slug}/history', method: apigwv2.HttpMethod.GET },
+  // Artikelgruppen: groups and the group image, same Lambda and authorizer.
+  { path: '/api/admin/groups', method: apigwv2.HttpMethod.GET },
+  { path: '/api/admin/groups', method: apigwv2.HttpMethod.POST },
+  { path: '/api/admin/groups/{slug}', method: apigwv2.HttpMethod.GET },
+  { path: '/api/admin/groups/{slug}', method: apigwv2.HttpMethod.PUT },
+  { path: '/api/admin/groups/{slug}', method: apigwv2.HttpMethod.DELETE },
+  { path: '/api/admin/groups/{slug}/history', method: apigwv2.HttpMethod.GET },
+  { path: '/api/admin/groups/{slug}/image', method: apigwv2.HttpMethod.POST },
   { path: '/api/admin/catalog/order', method: apigwv2.HttpMethod.PUT },
   { path: '/api/admin/catalog/publish', method: apigwv2.HttpMethod.POST },
 ];
@@ -396,7 +410,7 @@ export class ApiStage {
         sid: 'SeedListProducts',
         actions: ['dynamodb:Query'],
         resources: [this.table.tableArn],
-        conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': PUBLIC_PRODUCT_PREFIXES } },
+        conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': SEED_QUERY_PREFIXES } },
       }),
     );
     this.productsSeed.addToRolePolicy(

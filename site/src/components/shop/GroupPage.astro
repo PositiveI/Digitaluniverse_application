@@ -1,0 +1,209 @@
+---
+// Artikelgruppen: group page /{de,en}/shop/<slug>/: breadcrumb «Shop › <Gruppe>», group image (when set), name,
+// description, then the cards of the listed products of the group (the same ProductCard as before in the catalogue);
+// an empty group shows a friendly note instead of an empty list. Title and meta description: the SEO texts of the
+// group, else name and short text; canonical on the public origin. The live catalogue (scripts/catalog-live.ts)
+// overlays texts, image and cards (cards of products made after the build come from the template).
+// Without `group` the same page is the live route /de/shop/gruppe/?id=<slug> (/en/shop/group/, noindex) of a group
+// without a static page: empty and hidden until the live catalogue fills it, with the notes «gibt es nicht mehr»
+// and «lässt sich gerade nicht laden», a <noscript> link to the shop and the group slugs built as static pages
+// (data-built-groups: the live route sends those on with location.replace).
+import Base from '../../layouts/Base.astro';
+import ProductCard from './ProductCard.astro';
+import AbsenceNote from './AbsenceNote.astro';
+import CartLink from './CartLink.astro';
+import { groupMeta, groupProducts, imageSrcset, shopPath, shopUi, type Group, type Product, type ShopSettings } from '../../shop';
+import type { Lang } from '../../i18n';
+
+interface Props {
+  lang: Lang;
+  /** Missing on the live route. */
+  group?: Group;
+  /** Products of the build (the group's are picked here). */
+  products: readonly Product[];
+  settings: ShopSettings;
+  /** Live route: slugs of the groups with a static page. */
+  builtGroups?: readonly string[];
+}
+
+const { lang, group, products, settings, builtGroups = [] } = Astro.props;
+const live = group === undefined;
+const t = shopUi[lang];
+const meta = group ? groupMeta(group, lang) : { title: t.title, description: t.description };
+const members = group ? groupProducts(group.slug, products) : [];
+const image = group?.image ?? undefined;
+---
+
+<Base lang={lang} title={meta.title} description={meta.description} canonical={group ? shopPath(lang, group.slug) : undefined} noindex={live} terms>
+  <CartLink slot="header-extra" lang={lang} />
+  <div class="wrap page" data-group-page={group?.slug ?? ''} data-group-live={live ? '' : undefined}>
+    <nav class="crumbs" aria-label={t.breadcrumb}>
+      <ol>
+        <li><a href={shopPath(lang)}>{t.shopCrumb}</a></li>
+        <li aria-current="page" data-live-group-name>{group?.name[lang]}</li>
+      </ol>
+    </nav>
+    <AbsenceNote lang={lang} settings={settings} />
+    <p class="note" role="status" data-group-gone hidden>
+      {t.groupNotFound} <a href={shopPath(lang)}>{t.toAllGroups}</a>
+    </p>
+    {
+      live && (
+        <>
+          <p class="note" role="status" data-load-error hidden>
+            {t.groupLoadError} <a href={shopPath(lang)}>{t.toAllGroups}</a>
+          </p>
+          <noscript>
+            <p class="note">
+              {t.noJsGroup} <a href={shopPath(lang)}>{t.toAllGroups}</a>
+            </p>
+          </noscript>
+          <script is:inline type="application/json" data-built-groups set:html={JSON.stringify(builtGroups)} />
+        </>
+      )
+    }
+    <div class="group-body" data-group-body hidden={live}>
+      <section class="group-head">
+        <div class="text">
+          <span class="pill">{t.groupPill}</span>
+          <h1 data-live-group-name>{group?.name[lang]}</h1>
+          <div class="description" data-live-group-description>
+            {group?.description[lang].map((paragraph) => <p>{paragraph}</p>)}
+          </div>
+        </div>
+        <img
+          class="photo"
+          data-live-group-image
+          src={image?.src}
+          srcset={image ? imageSrcset(image) : undefined}
+          sizes="(min-width: 900px) 45vw, 90vw"
+          width={image?.width}
+          height={image?.height}
+          alt={image?.alt[lang] ?? ''}
+          decoding="async"
+          hidden={!image}
+        />
+      </section>
+      <section class="products" aria-label={t.productsLabel} data-product-list data-group-products={group?.slug ?? ''}>
+        {members.map((product) => <ProductCard product={product} lang={lang} vatNote={settings.vatNote[lang]} />)}
+        <p class="empty" data-shop-empty hidden={members.length > 0}>{t.groupEmpty}</p>
+      </section>
+    </div>
+  </div>
+  {/* Model of a card for a product without a static page or not in the group at build time (catalog-live.ts). */}
+  <template data-product-card-template>
+    <ProductCard lang={lang} vatNote={settings.vatNote[lang]} />
+  </template>
+</Base>
+
+<script>
+  // Artikelgruppen: live texts, image and product cards of the group; on the live route the group of ?id=.
+  import { initCatalogLive } from '../../scripts/catalog-live';
+  initCatalogLive();
+</script>
+
+<style>
+  [hidden] {
+    display: none !important;
+  }
+  .page {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-6);
+    padding-top: var(--space-8);
+    padding-bottom: var(--section-gap);
+  }
+  .crumbs ol {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: var(--text-small);
+    color: var(--ink-muted);
+  }
+  .crumbs li + li::before {
+    content: '›';
+    margin-right: var(--space-2);
+    color: var(--ink-muted);
+  }
+  .crumbs a {
+    color: var(--ink-muted);
+    text-decoration: none;
+  }
+  .crumbs a:hover {
+    color: var(--ink);
+  }
+  .crumbs [aria-current] {
+    color: var(--ink);
+  }
+  .note {
+    margin: 0;
+    padding: var(--space-4);
+    border: 1px solid var(--outline);
+    border-radius: var(--rounded-md);
+  }
+  .group-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-8);
+  }
+  .group-head {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--space-8);
+    align-items: center;
+  }
+  .text {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    max-width: var(--measure);
+  }
+  .pill {
+    align-self: flex-start;
+  }
+  h1 {
+    margin: 0;
+  }
+  .description :global(p) {
+    color: var(--ink-muted);
+  }
+  .photo {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 3 / 2;
+    object-fit: cover;
+    border-radius: var(--rounded-lg);
+    border: 1px solid var(--line);
+  }
+  .products {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+  .empty {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding: var(--space-6);
+    text-align: center;
+    color: var(--ink-muted);
+    border: 1px solid var(--line);
+    border-radius: var(--rounded-lg);
+  }
+  @media (min-width: 900px) {
+    .group-head:has(> .photo:not([hidden])) {
+      grid-template-columns: 1fr 1fr;
+    }
+    .products {
+      grid-template-columns: repeat(2, 1fr);
+    }
+  }
+  @media (min-width: 1100px) {
+    .products {
+      grid-template-columns: repeat(4, 1fr);
+    }
+  }
+</style>

@@ -1,0 +1,13 @@
+{
+  "slug": "camping",
+  "order": 10,
+  "status": "visible",
+  "name": {
+    "de": "Camping",
+    "en": "Camping"
+  },
+  "short": {
+    "de": "Teile für Zelt, Kocher und Lager.",
+    "en": "Parts for tent, stove and camp."
+  }
+}

@@ -20,6 +20,7 @@ var SLUGS = {
     confirmation: 'bestaetigung',
     terms: 'agb',
     item: 'artikel',
+    group: 'gruppe',
   },
   en: {
     impressum: 'imprint',
@@ -29,6 +30,7 @@ var SLUGS = {
     bestaetigung: 'confirmation',
     agb: 'terms',
     artikel: 'item',
+    gruppe: 'group',
   },
 };
 

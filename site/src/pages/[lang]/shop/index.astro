@@ -1,7 +1,8 @@
 ---
-// Shop catalogue /de/shop/ and /en/shop/ (E04-REQ-01). Built on every stage (Story 2.3 go-live).
+// Shop start /de/shop/ and /en/shop/ (E04-REQ-01): since Artikelgruppen only the group tiles. Built on every
+// stage (Story 2.3 go-live).
 import ShopCatalog from '../../../components/shop/ShopCatalog.astro';
-import { catalogPaths, products, shopSettings } from '../../../shop';
+import { catalogPaths, groups, shopSettings } from '../../../shop';
 import type { Lang } from '../../../i18n';
 
 export function getStaticPaths() {
@@ -11,4 +12,4 @@ export function getStaticPaths() {
 const lang = Astro.params.lang as Lang;
 ---
 
-<ShopCatalog lang={lang} products={products} settings={shopSettings} />
+<ShopCatalog lang={lang} groups={groups} settings={shopSettings} />

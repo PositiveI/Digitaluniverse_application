@@ -9,6 +9,12 @@ import {
   detailPath,
   detailState,
   fetchLiveCatalog,
+  groupHref,
+  groupLivePath,
+  groupMembers,
+  groupRouteState,
+  groupTitle,
+  missingTiles,
   liveOrder,
   missingCards,
   notFoundSlug,
@@ -166,5 +172,77 @@ describe('Story 2.6: live shipping note (E04-REQ-108)', () => {
     expect(old.shipping).toBe(500);
     expect(shippingNote('de', old.price ?? 3900, old.shipping)).toBe('zzgl. Versand CHF 5.00');
     expect(live(600).shipping).toBe(600);
+  });
+});
+
+describe('Artikelgruppen: live groups', () => {
+  const group = (slug: string, order: number) => ({
+    slug,
+    order,
+    name: { de: `Gruppe ${slug}`, en: `Group ${slug}` },
+    short: { de: 'Kurz', en: 'Short' },
+    description: { de: [], en: [] },
+    seoTitle: { de: '', en: '' },
+    seoDescription: { de: '', en: '' },
+    image: null,
+  });
+  const [a, b, c] = fixtureCatalog.products;
+  const catalog = parsePublicCatalog({
+    ...fixtureCatalog,
+    groups: [group('camping', 10), group('neu-gruppe', 20), group('outdoor', 30)],
+    products: [
+      { ...a, groups: ['outdoor', 'camping'] },
+      { ...b, groups: ['outdoor'] },
+      { ...c, groups: ['gone'] },
+    ],
+  })!;
+
+  it('parses groups; a product keeps only known groups', () => {
+    expect(catalog.groups!.map((g) => g.slug)).toEqual(['camping', 'neu-gruppe', 'outdoor']);
+    expect(catalog.products[2].groups).toEqual([]);
+    // Without groups in the file (published before them): every product counts in outdoor.
+    const old = parsePublicCatalog({ ...fixtureCatalog, products: fixtureCatalog.products.map(({ groups: _g, ...p }) => p) })!;
+    expect(old.groups).toBeUndefined();
+    expect(old.products.every((p) => p.groups.join() === 'outdoor')).toBe(true);
+    // A broken group invalidates the file (the page keeps its built state).
+    expect(parsePublicCatalog({ ...fixtureCatalog, groups: [{ slug: 'X' }] })).toBeUndefined();
+  });
+
+  it('groupMembers: the products of a group in catalogue order (a product in several groups counts in each)', () => {
+    expect(groupMembers(catalog, 'outdoor').map((p) => p.slug)).toEqual([a.slug, b.slug]);
+    expect(groupMembers(catalog, 'camping').map((p) => p.slug)).toEqual([a.slug]);
+    expect(groupMembers(catalog, 'neu-gruppe')).toEqual([]);
+  });
+
+  it('links: static page for a built group, live route (noindex, ?id=) for a new one; missing tiles in group order', () => {
+    expect(groupHref('de', 'outdoor', ['outdoor'])).toBe('/de/shop/outdoor/');
+    expect(groupHref('de', 'neu-gruppe', ['outdoor'])).toBe('/de/shop/gruppe/?id=neu-gruppe');
+    expect(groupLivePath('en', 'neu-gruppe')).toBe('/en/shop/group/?id=neu-gruppe');
+    expect(missingTiles(catalog.groups!, ['outdoor']).map((g) => g.slug)).toEqual(['camping', 'neu-gruppe']);
+  });
+
+  it('groupRouteState: gone without or with a bad id, redirect for a built group, error without catalogue, show or gone', () => {
+    expect(groupRouteState('de', null, [], catalog)).toEqual({ kind: 'gone' });
+    expect(groupRouteState('de', 'kasse', [], catalog)).toEqual({ kind: 'gone' });
+    expect(groupRouteState('de', 'outdoor', ['outdoor'], 'pending')).toEqual({ kind: 'redirect', to: '/de/shop/outdoor/' });
+    expect(groupRouteState('de', 'neu-gruppe', ['outdoor'], 'pending')).toBeUndefined();
+    expect(groupRouteState('de', 'neu-gruppe', ['outdoor'], undefined)).toEqual({ kind: 'error', slug: 'neu-gruppe' });
+    const shown = groupRouteState('en', 'camping', [], catalog);
+    expect(shown).toMatchObject({ kind: 'show', group: { slug: 'camping' } });
+    expect(shown?.kind === 'show' && shown.products.map((p) => p.slug)).toEqual([a.slug]);
+    expect(groupRouteState('de', 'unbekannt', [], catalog)).toEqual({ kind: 'gone' });
+  });
+
+  it('the 404 page sends /<lang>/shop/<slug>/ of a live group to its live route', () => {
+    expect(notFoundTarget('/de/shop/neu-gruppe/', catalog)).toBe('/de/shop/gruppe/?id=neu-gruppe');
+    expect(notFoundTarget('/en/shop/neu-gruppe/', catalog)).toBe('/en/shop/group/?id=neu-gruppe');
+    expect(notFoundTarget('/de/shop/unbekannt/', catalog)).toBeUndefined();
+    expect(notFoundTarget('/de/shop/gruppe/', catalog)).toBeUndefined();
+  });
+
+  it('page title of a group: SEO title when set, else the name', () => {
+    expect(groupTitle(catalog.groups![0], 'de')).toBe('Gruppe camping');
+    expect(groupTitle({ ...catalog.groups![0], seoTitle: { de: 'Camping-Teile', en: ' ' } }, 'de')).toBe('Camping-Teile');
+    expect(groupTitle({ ...catalog.groups![0], seoTitle: { de: 'Camping-Teile', en: ' ' } }, 'en')).toBe('Group camping');
   });
 });

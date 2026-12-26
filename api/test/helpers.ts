@@ -1,8 +1,9 @@
 // Test doubles for the order core: an in-memory OrderStore with the transaction semantics of the table,
 // a recording mailer and the real mail templates from content/mail.
 import { readdirSync, readFileSync } from 'node:fs';
+import type { StoredGroup } from '../../shared/src/groups.ts';
 import type { StoredProduct } from '../../shared/src/products.ts';
-import type { DeletedProduct, ProductLogEntry, ProductStore, ShopBucket } from '../src/products-admin.ts';
+import type { DeletedGroup, DeletedProduct, GroupLogEntry, ProductLogEntry, ProductStore, ShopBucket } from '../src/products-admin.ts';
 import type { SeedBucket, SeedStore } from '../src/products-seed.ts';
 import { validateTemplates, type MailTemplates } from '../src/mail-render.ts';
 import type { IdempotencyRecord, MailLogEntry, Mailer, OrderProduct, OrderRecord, OrderStore, OutgoingMail } from '../src/orders.ts';
@@ -125,14 +126,86 @@ export function storedProduct(over: Partial<StoredProduct> = {}): StoredProduct 
   };
 }
 
-export function memoryProductStore(initial: StoredProduct[] = []) {
+/** Artikelgruppen: a group record with texts in both languages, no image. */
+export function storedGroup(over: Partial<StoredGroup> = {}): StoredGroup {
+  return {
+    slug: 'outdoor',
+    order: 30,
+    status: 'visible',
+    name: { de: 'Outdoor', en: 'Outdoor' },
+    short: { de: 'Teile für draussen.', en: 'Parts for outdoors.' },
+    description: { de: [], en: [] },
+    seoTitle: { de: '', en: '' },
+    seoDescription: { de: '', en: '' },
+    image: null,
+    version: 1,
+    createdAt: '2026-12-01T08:00:00.000Z',
+    updatedAt: '2026-12-01T08:00:00.000Z',
+    updatedBy: 'seed',
+    ...over,
+  };
+}
+
+export function memoryProductStore(initial: StoredProduct[] = [], initialGroups: StoredGroup[] = []) {
   const products = new Map(initial.map((p) => [p.slug, p]));
+  const groups = new Map(initialGroups.map((g) => [g.slug, g]));
   const logs = new Map<string, ProductLogEntry[]>();
+  const groupLogs = new Map<string, GroupLogEntry[]>();
   const deleted: DeletedProduct[] = [];
+  const deletedGroups: DeletedGroup[] = [];
   const meta = { revision: 0, publishedRevision: 0, publishedAt: '' };
   let marker: { seedVersion: number; at: string; slugs: string[] } | undefined;
+  let groupMarker: { seedVersion: number; at: string; slugs: string[] } | undefined;
   const append = (partition: string, entry: ProductLogEntry) => logs.set(partition, [...(logs.get(partition) ?? []), entry]);
+  const appendGroup = (slug: string, entry: GroupLogEntry) => groupLogs.set(slug, [...(groupLogs.get(slug) ?? []), entry]);
   const store: ProductStore & SeedStore = {
+    async listGroups() {
+      return [...groups.values()];
+    },
+    async getGroup(slug) {
+      return groups.get(slug);
+    },
+    async createGroup(group, entry) {
+      if (groups.has(group.slug)) return 'exists';
+      groups.set(group.slug, group);
+      appendGroup(group.slug, entry);
+      meta.revision++;
+      return 'ok';
+    },
+    async updateGroup(next, expected, entry) {
+      if (groups.get(next.slug)?.version !== expected) return 'conflict';
+      groups.set(next.slug, next);
+      appendGroup(next.slug, entry);
+      meta.revision++;
+      return 'ok';
+    },
+    async deleteGroup(slug, expected, entry) {
+      if (groups.get(slug)?.version !== expected) return 'conflict';
+      groups.delete(slug);
+      appendGroup(slug, entry);
+      deletedGroups.unshift({ slug, by: entry.by, at: entry.at });
+      meta.revision++;
+      return 'ok';
+    },
+    async groupHistory(slug, limit) {
+      return [...(groupLogs.get(slug) ?? [])].reverse().slice(0, limit);
+    },
+    async deletedGroups() {
+      return [...deletedGroups];
+    },
+    async getGroupMarker() {
+      return groupMarker?.seedVersion;
+    },
+    async putGroupIfAbsent(group, entry) {
+      if (groups.has(group.slug)) return 'exists';
+      groups.set(group.slug, group);
+      appendGroup(group.slug, entry);
+      meta.revision++;
+      return 'ok';
+    },
+    async putGroupMarker(seedVersion, at, slugs) {
+      groupMarker = { seedVersion, at, slugs: [...slugs] };
+    },
     async getMeta() {
       return { revision: meta.revision, publishedRevision: meta.publishedRevision };
     },
@@ -194,7 +267,7 @@ export function memoryProductStore(initial: StoredProduct[] = []) {
       marker = { seedVersion, at, slugs: [...slugs] };
     },
   };
-  return { store, products, entries: logs, deleted, meta, marker: () => marker };
+  return { store, products, groups, entries: logs, groupEntries: groupLogs, deleted, deletedGroups, meta, marker: () => marker, groupMarker: () => groupMarker };
 }
 
 export interface MemoryObject {

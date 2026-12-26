@@ -1,0 +1,13 @@
+{
+  "slug": "outdoor",
+  "order": 30,
+  "status": "visible",
+  "name": {
+    "de": "Outdoor",
+    "en": "Outdoor"
+  },
+  "short": {
+    "de": "Teile für Velo, Brett und Kamera, draussen getestet.",
+    "en": "Parts for bike, board and camera, tested outdoors."
+  }
+}

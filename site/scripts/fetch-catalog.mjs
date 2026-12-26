@@ -4,12 +4,14 @@
 // - DU_CATALOG_URL unset (local, tests) or 404 (first deploy): content/products/ mapped like the seed
 //   (shared/src/seed.ts, www rules when DU_STAGE=prod), with a warning.
 // - Any other answer (5xx, network error, invalid JSON or schema): exit 1, the build stops.
+// Artikelgruppen: a published catalogue without groups (published before them) gets the groups of content/groups/
+// (seed rules), with a warning; its products count in the group outdoor, like the migration groups-outdoor-initial.
 // Usage: node scripts/fetch-catalog.mjs (run by "npm run build" before astro build).
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parsePublicCatalog } from '../../shared/src/products.ts';
-import { fallbackCatalog } from '../../shared/src/seed.ts';
+import { fallbackCatalog, withSeedGroups } from '../../shared/src/seed.ts';
 
 export const CATALOG_FILE = fileURLToPath(new URL('../.build/catalog.json', import.meta.url));
 const CONTENT_DIR = fileURLToPath(new URL('../../content', import.meta.url));
@@ -47,6 +49,13 @@ export async function loadCatalog({ url = process.env.DU_CATALOG_URL, stage = pr
   }
   const catalog = parsePublicCatalog(json);
   if (!catalog) throw new Error(`fetch-catalog: ${url} is not a product catalogue (schema 1)`);
+  if (!catalog.groups) {
+    return {
+      catalog: withSeedGroups(catalog, contentDir, { wwwRules: wwwRules(stage), now }),
+      source: 'url',
+      warning: `fetch-catalog: ${url} has no groups yet; building with the groups of content/groups/ (every product in outdoor).`,
+    };
+  }
   return { catalog, source: 'url', warning: undefined };
 }
 
@@ -60,7 +69,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     const { catalog, source, warning } = await loadCatalog();
     if (warning) console.warn(warning);
     writeCatalog(catalog);
-    console.log(`fetch-catalog: ${catalog.products.length} listed product(s) from ${source === 'url' ? process.env.DU_CATALOG_URL : 'content/products/'} -> site/.build/catalog.json`);
+    console.log(`fetch-catalog: ${catalog.products.length} listed product(s), ${catalog.groups?.length ?? 0} group(s) from ${source === 'url' ? process.env.DU_CATALOG_URL : 'content/products/'} -> site/.build/catalog.json`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);
