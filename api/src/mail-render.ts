@@ -180,7 +180,7 @@ const STATUS_VARIABLES = [
 ];
 
 /** Placeholders of the mail «storniert»: the status ones plus reason block, preheader and the note of the operator. */
-const CANCELLED_VARIABLES = [...STATUS_VARIABLES, 'cancelPreheader', 'cancelReasonText', 'cancelReasonHtml', 'cancelNoteText', 'cancelNoteHtml'];
+const CANCELLED_VARIABLES = [...STATUS_VARIABLES, 'cancelPreheader', 'cancelReasonText', 'cancelReasonHtml', 'cancelNoteText', 'cancelNoteHtml', 'cancelShopText', 'cancelShopHtml'];
 
 /** Tracking page of Swiss Post for a parcel number. */
 export function trackingUrl(trackingNumber: string): string {
@@ -246,16 +246,29 @@ const cancelWords: Readonly<
 
 const PARAGRAPH = '<p style="margin:0 0 14px;">';
 
+const shopWords = {
+  de: { question: 'Möchtest du die Teile trotzdem?', link: 'Zum Shop' },
+  en: { question: 'Do you still want the parts?', link: 'To the shop' },
+} as const;
+
 /**
  * Reason block and note of the mail «storniert» (Storno-Grund): the paragraphs of the reason (an order cancelled
  * before the reason existed counts as «unpaid»), then the free text of the operator as a paragraph of its own,
  * HTML-escaped with line breaks as <br> and unchanged in the text part; without a note no paragraph at all.
  */
-function cancelBlocks(order: OrderRecord, lang: Lang, orderDate: string) {
-  const w = cancelWords[lang][cancelReasonOf(order)];
+function cancelBlocks(order: OrderRecord, lang: Lang, orderDate: string, shopUrl: string) {
+  const reason = cancelReasonOf(order);
+  const w = cancelWords[lang][reason];
   const paragraphs = w.paragraphs(order.customer.name, order.orderNumber, orderDate);
   const note = order.cancelNote?.replace(/\r\n?/g, '\n').trim();
+  const shop = shopWords[lang];
+  // «Still want the parts?» only for an unpaid order: the buyer who asked to cancel does not get it.
+  const withShop = reason === 'unpaid';
   return {
+    cancelShopText: withShop ? `\n\n${shop.question} ${shop.link}: ${shopUrl}` : '',
+    cancelShopHtml: withShop
+      ? `<p style="margin:0;">${escapeHtml(shop.question)} <a href="${escapeHtml(shopUrl)}" style="color:#7A1FD6;">${escapeHtml(shop.link)}</a></p>`
+      : '',
     cancelPreheader: w.preheader,
     cancelReasonText: paragraphs.join('\n\n'),
     cancelReasonHtml: paragraphs.map((p) => `${PARAGRAPH}${escapeHtml(p)}</p>`).join(''),
@@ -274,7 +287,7 @@ function dateWithoutWeekday(date: Date, lang: Lang): string {
  * Mail of a status change to the buyer in the language of the order (E04-REQ-29, -40, -47, INV-3):
  * paid (shipping date = payment + 7 calendar days in Zurich), production, shipped (tracking number
  * and link, or «1 bis 3 Werktage»), cancelled (reason of the order, optional note of the operator,
- * «Schon bezahlt? Antworte …», link to the shop).
+ * «Schon bezahlt? Antworte …», link to the shop only when unpaid).
  */
 export function statusMail(order: OrderRecord, template: StatusTemplate, templates: MailTemplates, siteUrl: string): RenderedMail {
   const lang = order.lang;
@@ -294,7 +307,7 @@ export function statusMail(order: OrderRecord, template: StatusTemplate, templat
     trackingText: tracking.text,
     trackingHtml: tracking.html,
     ...pages(siteUrl, lang),
-    ...(template === 'cancelled' ? cancelBlocks(order, lang, orderDate) : {}),
+    ...(template === 'cancelled' ? cancelBlocks(order, lang, orderDate, pages(siteUrl, lang).shopUrl) : {}),
   });
 }
 

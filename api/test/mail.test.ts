@@ -208,6 +208,17 @@ describe('status mails (E04-REQ-29, -40, -47, INV-3, mails.html)', () => {
       expect(preheader(mail.html)).toBe(pre);
       expect(mail.html).toContain(escapeHtml(reason));
       expect(mail.html).toContain(`<p style="margin:0 0 14px;">${escapeHtml(paid)}</p>`);
+      // No «Still want the parts? To the shop» when the buyer asked to cancel.
+      expect(mail.text).not.toMatch(/trotzdem|still want|\/shop\//);
+      expect(mail.html).not.toMatch(/trotzdem|still want|\/shop\//);
+    });
+
+    it.each(['de', 'en'] as const)('unpaid in %s keeps «still want the parts?» with the link to the shop', (lang) => {
+      const mail = statusMail(cancelled({ lang, cancelReason: 'unpaid' }), 'cancelled', realTemplates(), site);
+      const shop = `${site}/${lang}/shop/`;
+      const words = lang === 'de' ? ['Möchtest du die Teile trotzdem?', 'Zum Shop'] : ['Do you still want the parts?', 'To the shop'];
+      expect(mail.text).toContain(`${words[0]} ${words[1]}: ${shop}\n\n--`);
+      expect(mail.html).toContain(`<p style="margin:0;">${words[0]} <a href="${shop}" style="color:#7A1FD6;">${words[1]}</a></p>`);
     });
 
     it('the note is a paragraph of its own after the reason: escaped, line breaks as <br> in html, unchanged in text', () => {
