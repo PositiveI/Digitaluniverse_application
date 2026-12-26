@@ -1,5 +1,5 @@
 // E06-REQ-01 to E06-REQ-09: one call of windsports-ingest against fake DynamoDB and S3 clients.
-import { PutItemCommand } from '@aws-sdk/client-dynamodb';
+import { ConditionalCheckFailedException, PutItemCommand } from '@aws-sdk/client-dynamodb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WINDSPORTS_CSV_HEADER, WINDSPORTS_EVENT_FIELDS } from '../../shared/src/windsports-events.ts';
 import { configFromEnv, handler, ingest, type IngestConfig } from '../src/handler.ts';
@@ -128,6 +128,26 @@ describe('duplicate (E06-REQ-03, E06-REQ-04, E06-REQ-07)', () => {
     expect(response).toEqual(RESPONSE_OK);
     expect(dynamo.items.get('fx-sess-7a1c')).toEqual({ id: { S: 'fx-sess-7a1c' } });
     expect(s3.calls).toHaveLength(0);
+    expectNoSecrets(lines, response);
+  });
+
+  it('real SDK exception class (first attempt): treated as duplicate, no S3 call', async () => {
+    const error = new ConditionalCheckFailedException({ message: 'The conditional request failed', $metadata: { httpStatusCode: 400, attempts: 1 } });
+    const { s3, lines, call } = setup(CSV_ON, { dynamo: { error: () => error } });
+    expect(await call(post(PAYLOAD))).toStrictEqual(RESPONSE_OK);
+    expect(s3.calls).toHaveLength(0);
+    expect(lines).toEqual([JSON.stringify({ msg: 'duplicate' })]);
+  });
+
+  it('condition fails only on an SDK retry (first attempt wrote, answer lost): 200 and the CSV row is appended', async () => {
+    // The SDK's retry middleware sets $metadata.attempts on the error it finally throws.
+    const error = new ConditionalCheckFailedException({ message: 'The conditional request failed', $metadata: { httpStatusCode: 400, attempts: 2 } });
+    const { s3, lines, call } = setup(CSV_ON, { dynamo: { error: () => error } });
+    const response = await call(post(PAYLOAD));
+    expect(response).toStrictEqual(RESPONSE_OK);
+    expect(s3.calls.map((c) => c.constructor.name)).toEqual(['GetObjectCommand', 'PutObjectCommand']);
+    expect(s3.object!.content.trim().split('\n').at(-1)!.startsWith('fx-sess-7a1c,')).toBe(true);
+    expect(lines).toEqual([JSON.stringify({ msg: 'put retried, condition failed' }), JSON.stringify({ msg: 'recorded', csv: true, attempts: 1 })]);
     expectNoSecrets(lines, response);
   });
 

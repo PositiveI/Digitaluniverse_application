@@ -185,11 +185,17 @@ Meldet das Skript «Achtung: die Integration zeigt schon auf windsports-ingest, 
 ausgerollt», ist die API halb umgeschaltet: denselben Befehl noch einmal starten (er rollt dann nur die Stage
 aus und prüft) oder den Rückweg nehmen.
 
-Kontrolle der Logs (keine Feldwerte, nur `recorded`, `duplicate` oder Fehlernamen):
+**Sofort danach, vor dem Import:** Starten Sie auf der Uhr eine Aktivität mit der App und sehen Sie ins Log
+(keine Feldwerte, nur `recorded`, `duplicate` oder Fehlernamen):
 
 ```sh
-aws logs tail /aws/lambda/windsports-ingest --since 30m --profile du
+aws logs tail /aws/lambda/windsports-ingest --since 10m --profile du
 ```
+
+**Erwartung:** die App zeigt keine Fehlermeldung, und zur Zeit des Starts steht eine Zeile
+`"msg":"recorded","csv":true`. Ein leeres Log heisst nicht «alles gut»: Fehlt z. B. die Aufrufberechtigung,
+antwortet API Gateway mit 500, ohne die Lambda aufzurufen, und diese Aufrufe landen weder in der Tabelle noch
+in `daten.csv`. Erscheint keine Zeile oder zeigt die App einen Fehler: sofort den Rückweg nehmen.
 
 **Rückweg:**
 
@@ -521,6 +527,11 @@ Tabelle, App, Kennzahlen-Job und Microseite bleiben unberührt.
   die App dieselbe `id` noch einmal, schreibt `windsports-ingest` keine CSV-Zeile nach (Duplikat, E06-REQ-07).
   Die CSV kann dann eine Zeile weniger haben als die Tabelle; die Anzahl solcher Fälle zeigt die Log-Suche aus
   Schritt 6.
+- Scheitert der erste Schreibversuch nur scheinbar (Timeout oder 500, nachdem DynamoDB den Eintrag schon
+  geschrieben hat), wiederholt das AWS SDK ihn und bekommt «Eintrag existiert». `windsports-ingest` erkennt das
+  an der Zahl der SDK-Versuche, schreibt `"msg":"put retried, condition failed"` ins Log und hängt die CSV-Zeile
+  trotzdem an. Hat die App dieselbe `id` genau in diesem Moment ein zweites Mal geschickt, steht die `id` dann
+  zweimal in der CSV; das ändert keine Zahl, weil nur die erste Zeile einer `id` zählt.
 - In den wenigen Sekunden des Umschaltens können beide Lambdas `daten.csv` schreiben; `windsports-data`
   schreibt ohne Bedingung und kann dabei eine Zeile von `windsports-ingest` überschreiben. Der Eintrag in der
   Tabelle bleibt in jedem Fall.

@@ -11,6 +11,7 @@ import {
   parseBody,
   RESPONSE_FAILED,
   RESPONSE_OK,
+  sdkAttempts,
   toEvent,
   type ProxyEvent,
   type ProxyResponse,
@@ -61,8 +62,14 @@ export function configFromEnv(env: Record<string, string | undefined>): IngestCo
 
 const line = (fields: Record<string, string | number | boolean>) => JSON.stringify(fields);
 
-/** Writes the item; true when new, false when an item with this id already exists (E06-REQ-03). */
-async function putEvent(dynamo: DynamoLike, tableName: string, event: WindsportsEvent): Promise<boolean> {
+/**
+ * Outcome of the conditional PutItem: `created` (new item), `duplicate` (an item with this id existed
+ * before, E06-REQ-03) or `retried`: the condition failed on a retry of the SDK, so the first attempt of
+ * this call most likely wrote the item and only its answer got lost (timeout or 500 after the write).
+ */
+type PutOutcome = 'created' | 'duplicate' | 'retried';
+
+async function putEvent(dynamo: DynamoLike, tableName: string, event: WindsportsEvent): Promise<PutOutcome> {
   try {
     await dynamo.send(
       new PutItemCommand({
@@ -71,9 +78,9 @@ async function putEvent(dynamo: DynamoLike, tableName: string, event: Windsports
         ConditionExpression: 'attribute_not_exists(id)',
       }),
     );
-    return true;
+    return 'created';
   } catch (err) {
-    if (errorName(err) === 'ConditionalCheckFailedException') return false;
+    if (errorName(err) === 'ConditionalCheckFailedException') return (sdkAttempts(err) ?? 1) > 1 ? 'retried' : 'duplicate';
     throw err;
   }
 }
@@ -88,19 +95,23 @@ export async function ingest(event: ProxyEvent | null | undefined, context: Lamb
   }
   const item = toEvent(parsed.body, context.awsRequestId);
 
-  let created: boolean;
+  let outcome: PutOutcome;
   try {
-    created = await putEvent(deps.dynamo, deps.config.tableName, item);
+    outcome = await putEvent(deps.dynamo, deps.config.tableName, item);
   } catch (err) {
     // E06-REQ-06: no item, no CSV row; only the error name is logged.
     logger.error(line({ msg: 'put failed', error: errorName(err) }));
     return RESPONSE_FAILED;
   }
-  if (!created) {
+  if (outcome === 'duplicate') {
     // E06-REQ-03/04/07: the existing item stays, no CSV row, the app gets the usual success.
     logger.log(line({ msg: 'duplicate' }));
     return RESPONSE_OK;
   }
+  // `retried`: the item is in the table, most likely from the first attempt of this very call; the CSV row is
+  // appended as for a new item. A missing row would change the CSV figures (E06-REQ-32); a second row of the
+  // same id (only if the app really sent the id twice within the retry) changes none, the first row counts.
+  if (outcome === 'retried') logger.log(line({ msg: 'put retried, condition failed' }));
 
   if (deps.config.csv) {
     try {

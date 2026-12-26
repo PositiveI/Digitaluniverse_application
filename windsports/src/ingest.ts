@@ -78,6 +78,12 @@ export function errorName(err: unknown): string {
   return typeof name === 'string' && /^[A-Za-z0-9_]{1,64}$/.test(name) ? name : 'Error';
 }
 
+/** Number of attempts the AWS SDK made before it threw this error (set by its retry middleware), if known. */
+export function sdkAttempts(err: unknown): number | undefined {
+  const meta = typeof err === 'object' && err !== null ? (err as { $metadata?: { attempts?: unknown } }).$metadata : undefined;
+  return typeof meta?.attempts === 'number' ? meta.attempts : undefined;
+}
+
 /** HTTP status of an AWS SDK error, if any. */
 export function httpStatus(err: unknown): number | undefined {
   const meta = typeof err === 'object' && err !== null ? (err as { $metadata?: { httpStatusCode?: unknown } }).$metadata : undefined;

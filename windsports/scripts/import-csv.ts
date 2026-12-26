@@ -11,6 +11,7 @@
 // never a field value. Exit codes: 0 done, 1 AWS error or failed writes, 2 usage or CSV format error
 // (unknown column, no id column), checked before anything is written.
 import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DynamoDBClient, PutItemCommand } from '@aws-sdk/client-dynamodb';
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
@@ -72,7 +73,9 @@ export function parseOptions(argv: readonly string[]): Options {
   if (!table) throw new UsageError(`--table is empty\n${USAGE}`);
   // A blank --file must not fall back to the production object in S3.
   if (values.file !== undefined && values.file.trim() === '') throw new UsageError(`--file is empty\n${USAGE}`);
-  return { file: values.file?.trim() || undefined, profile: values.profile, dryRun: values['dry-run'] ?? false, table };
+  // npm run -w windsports runs in windsports/: a relative --file is meant from the directory npm was started in.
+  const file = values.file?.trim() ? resolve(process.env.INIT_CWD ?? process.cwd(), values.file.trim()) : undefined;
+  return { file, profile: values.profile, dryRun: values['dry-run'] ?? false, table };
 }
 
 export interface Plan {

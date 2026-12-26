@@ -1,10 +1,12 @@
 // E06-REQ-17 to E06-REQ-20: import of daten.csv into windsports-events (fixture with the live header,
 // a repeated id and empty ids; fake DynamoDB and S3).
 import { GetObjectCommand } from '@aws-sdk/client-s3';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { WINDSPORTS_RAW } from '../../infra/lib/windsports-raw.ts';
 import { WINDSPORTS_CSV_HEADER } from '../../shared/src/windsports-events.ts';
-import { CONCURRENCY, planImport, run, writeItems } from '../scripts/import-csv.ts';
+import { CONCURRENCY, parseOptions, planImport, run, writeItems } from '../scripts/import-csv.ts';
 import { awsError, fakeDynamo, fakeS3, fixturePath, fixtureText } from './helpers.ts';
 
 /** Field values of the fixture that must never be printed. */
@@ -178,5 +180,20 @@ describe('blank --file', () => {
     expect(await run(['--file', ' '], output, () => ({ s3: s3 as never, dynamo: fakeDynamo() as never }))).toBe(2);
     expect(err[0]).toMatch(/^--file is empty/);
     expect(s3.calls).toHaveLength(0);
+  });
+});
+
+describe('--file path', () => {
+  it('a relative --file resolves against INIT_CWD (where npm was started, not windsports/), an absolute one stays', () => {
+    const saved = process.env.INIT_CWD;
+    const operatorDir = join(tmpdir(), 'fx-operator');
+    process.env.INIT_CWD = operatorDir;
+    try {
+      expect(parseOptions(['--file', 'daten.csv']).file).toBe(join(operatorDir, 'daten.csv'));
+      expect(parseOptions(['--file', fixturePath('daten.csv')]).file).toBe(fixturePath('daten.csv'));
+    } finally {
+      if (saved === undefined) delete process.env.INIT_CWD;
+      else process.env.INIT_CWD = saved;
+    }
   });
 });
