@@ -3,6 +3,8 @@
 // these values with textContent only. Rules for deadlines and metrics come from shared/src/metrics.ts.
 // Story 2.6: orders show subtotal, shipping (amount, or «inbegriffen» for orders stored before 2.6) and the total
 // incl. shipping; products get the field «Versand» next to the price (Rappen, default CHF 5.00).
+// Story 6.3: the page «Windsports» (/admin/windsports/) with counts per month, breakdowns and the world map
+// from the report of GET /api/admin/windsports (windsportsView below); numbers and keys only, never an id.
 import { addZurichDays, formatDateTime, formatDayMonth, formatWeekdayDayMonth, PAYMENT_DAYS, SHIPPING_DAYS, zurichDate } from '../../shared/src/dates.ts';
 import { computeMetrics, dueLine, formatRate, monthName, OKR2_TARGETS, waitingDays, type DueLine, type Metrics } from '../../shared/src/metrics.ts';
 import { cancelReasonOf, cancelReasons, isCancelReason, MAX_CANCEL_NOTE_LENGTH, normalizeCancelNote, type CancelReason, type OrderStatus } from '../../shared/src/order-status.ts';
@@ -34,6 +36,9 @@ import {
   type StoredProduct,
   type UploadType,
 } from '../../shared/src/products.ts';
+import type { Breakdown, WindsportsReport } from '../../shared/src/windsports-report.ts';
+import { watchModelLabel } from '../../shared/src/garmin-devices.ts';
+import { MAP_HEIGHT, MAP_NORTH, MAP_SOUTH, MAP_WIDTH, projectLonLat } from './map-projection';
 
 /** Order as GET /api/admin/orders returns it (contract.yaml OrderAdminView). */
 export interface AdminOrder {
@@ -69,6 +74,8 @@ export const orderPath = (orderNumber: string) => `/admin/orders/${orderNumber}`
 export const GROUPS_PATH = '/admin/gruppen';
 export const groupPath = (slug: string) => `${GROUPS_PATH}/${slug}`;
 export const NEW_GROUP_PATH = groupPath(NEW_PRODUCT_SLUG);
+/** Page «Windsports» (Story 6.3, E06-REQ-43). */
+export const WINDSPORTS_PATH = '/admin/windsports/';
 
 export const adminText = {
   title: 'Verwaltung',
@@ -77,6 +84,7 @@ export const adminText = {
   navProducts: 'Artikel',
   navGroups: 'Gruppen',
   navMetrics: 'Kennzahlen',
+  navWindsports: 'Windsports',
   logout: 'Abmelden',
   loginLabel: 'Digital Universe · Verwaltung',
   loginTitle: 'Anmelden',
@@ -222,12 +230,14 @@ export type Route =
   | { view: 'groups' }
   | { view: 'group'; slug: string }
   | { view: 'group-new' }
+  | { view: 'windsports' }
   | { view: 'notfound' };
 
 export function parseRoute(pathname: string): Route {
   const path = pathname.replace(/\/+$/, '');
   if (path === '/admin' || path === '') return { view: 'list' };
   if (path === '/admin/kennzahlen') return { view: 'metrics' };
+  if (path === '/admin/windsports') return { view: 'windsports' };
   if (path === PRODUCTS_PATH) return { view: 'products' };
   if (path === NEW_PRODUCT_PATH) return { view: 'product-new' };
   const product = /^\/admin\/artikel\/([^/]+)$/.exec(path);
@@ -1629,7 +1639,9 @@ export function leaveText(path: string): string {
           ? adminText.navProducts
           : route.view === 'groups' || route.view === 'group' || route.view === 'group-new'
             ? adminText.navGroups
-            : '';
+            : route.view === 'windsports'
+              ? adminText.navWindsports
+              : '';
   return target ? `Wenn du jetzt zu «${target}» wechselst, gehen sie verloren.` : 'Wenn du jetzt wechselst, gehen sie verloren.';
 }
 
@@ -1676,4 +1688,291 @@ export function logLine(entry: ProductLogEntry, me: AdminUser): LogLine {
   else if (entry.toVersion !== undefined) parts.push(`Version ${entry.toVersion}`);
   else if (entry.fromVersion !== undefined) parts.push(`Version ${entry.fromVersion}`);
   return { when: formatDateTime(entry.at), who: actorName(entry.by, me), what: parts.join(' · ') };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Windsports (Story 6.3, AD-43, AD-45, E06-REQ-43 to E06-REQ-47): counts per month as bar charts and a table,
+// breakdowns per month (top 10 plus «Übrige»), and the map points on the world map /admin/windsports-world.svg.
+// Everything comes from the report of GET /api/admin/windsports: sums and rounded points, never an id.
+
+export const windsportsText = {
+  title: 'Windsports',
+  lead: 'Aufrufe der Windsports-App aus der Tabelle windsports-events, serverseitig gezählt nach den Regeln der Kennzahlen der Microseite. Nur Summen, keine einzelnen Einträge. Monat = Monat des Aktivitätsstarts.',
+  loadError: 'Die Auswertung liess sich nicht laden.',
+  loadErrorText: 'Versuch es in einer Minute nochmals.',
+  tableMissing: 'Tabelle fehlt noch',
+  tableMissingText:
+    'Die Tabelle windsports-events gibt es noch nicht. Sie entsteht mit dem Stack windsports-backend (Runbook Schritt 3); danach erscheinen hier die Zahlen.',
+  empty: 'Noch keine Daten',
+  emptyText: 'Die Tabelle enthält noch keine gültige Session. Sobald die App Aufrufe schreibt, erscheinen hier Diagramme und Karte.',
+  tileSessions: 'Sessions',
+  tileWatches: 'Uhren',
+  tileCountries: 'Länder',
+  tileLastMonth: 'Neuester Monat',
+  watchesSub: 'verschiedene Uhren',
+  countriesSub: 'mit mindestens einer Session',
+  noMonth: 'kein Monat mit Datum',
+  chartSessions: 'Sessions pro Monat',
+  chartWatches: 'Uhren pro Monat',
+  monthColumns: ['Monat', 'Sessions', 'Uhren'],
+  breakdownTitle: 'Aufschlüsselung',
+  monthSelect: 'Monat',
+  allMonths: 'Alle Monate',
+  breakdownColumns: ['Sessions', 'Anteil'],
+  activities: 'Aktivität',
+  appVersions: 'App-Version',
+  watchModels: 'Uhrenmodell',
+  countries: 'Land',
+  unknown: 'unbekannt',
+  others: 'Übrige',
+  noSessions: 'Keine Sessions in diesem Monat.',
+  mapTitle: 'Karte der Spots',
+  mapLead:
+    'Koordinaten auf 3 Nachkommastellen gerundet (etwa 100 m), ohne Uhren-ID. Kreisgrösse nach Anzahl Sessions. Zoomen mit Mausrad oder + und −, verschieben durch Ziehen.',
+  mapControls: 'Kartenansicht',
+  viewWorld: 'Welt',
+  viewEurope: 'Europa',
+  zoomIn: 'Vergrössern',
+  zoomOut: 'Verkleinern',
+  mapSource: 'Kartendaten: Natural Earth',
+  mapLabel: 'Weltkarte mit den Spots der Windsports-Sessions',
+  noPoints: 'Keine Session mit gültiger Koordinate.',
+} as const;
+
+/** Path of the world map (static file of the build, own domain). */
+export const WORLD_MAP_PATH = '/admin/windsports-world.svg';
+/** Viewbox of the world map and the points: Equal Earth (site/src/map-projection.ts), the same formula as the map file. */
+export const WORLD_VIEWBOX = { width: MAP_WIDTH, height: MAP_HEIGHT } as const;
+/** Radius of a map point in the whole-map view (viewBox units), by the square root of its share of the largest point. */
+export const POINT_RADIUS = { min: 2, max: 11 } as const;
+/** Zoom of the map: largest factor, step of «+» / «−» and the mouse wheel. */
+export const MAP_ZOOM = { max: 24, step: 1.6 } as const;
+/** Viewbox of the bar charts. */
+export const CHART_VIEWBOX = { width: 600, height: 160 } as const;
+/** Rows of a breakdown before «Übrige». */
+export const BREAKDOWN_TOP = 10;
+
+/** Visible part of the map (an SVG viewBox), always with the aspect ratio of the whole map. */
+export interface MapBox {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Keeps a box inside the map: at most the whole map, at least 1/MAP_ZOOM.max of it, never beyond an edge. */
+export function clampMapBox(box: MapBox): MapBox {
+  const width = Math.min(WORLD_VIEWBOX.width, Math.max(WORLD_VIEWBOX.width / MAP_ZOOM.max, box.width));
+  const height = (width * WORLD_VIEWBOX.height) / WORLD_VIEWBOX.width;
+  const x = Math.min(WORLD_VIEWBOX.width - width, Math.max(0, box.x + (box.width - width) / 2));
+  const y = Math.min(WORLD_VIEWBOX.height - height, Math.max(0, box.y + (box.height - height) / 2));
+  return { x: round2(x), y: round2(y), width: round2(width), height: round2(height) };
+}
+
+/** Zooms by `factor` (> 1 = closer) around the point fx, fy (0..1 of the box, default the middle). */
+export function zoomMapBox(box: MapBox, factor: number, fx = 0.5, fy = 0.5): MapBox {
+  const width = box.width / factor;
+  const height = box.height / factor;
+  const px = box.x + fx * box.width;
+  const py = box.y + fy * box.height;
+  return clampMapBox({ x: px - fx * width, y: py - fy * height, width, height });
+}
+
+/** Moves the box by dx, dy (viewBox units), kept inside the map. */
+export function panMapBox(box: MapBox, dx: number, dy: number): MapBox {
+  return clampMapBox({ ...box, x: box.x + dx, y: box.y + dy });
+}
+
+/** Zoom factor of a box (1 = whole map). */
+export function mapZoom(box: MapBox): number {
+  return WORLD_VIEWBOX.width / box.width;
+}
+
+/** Radius of a point at a zoom: shrinks with the zoom, slower than the map grows, so spots separate. */
+export function pointRadiusAt(r: number, zoom: number): number {
+  return round2(r / Math.pow(zoom, 0.75));
+}
+
+/** «33'214»: thousands with an apostrophe (de-CH). */
+export function formatCount(n: number): string {
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, "'");
+}
+
+/** «1 Session», «12 Sessions». */
+export function sessionsText(n: number): string {
+  return n === 1 ? '1 Session' : `${formatCount(n)} Sessions`;
+}
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/** German name of a country code (Intl.DisplayNames), the code when unknown, «unbekannt» for "". */
+export function countryName(code: string): string {
+  if (code === '') return windsportsText.unknown;
+  try {
+    const name = new Intl.DisplayNames(['de-CH', 'de'], { type: 'region' }).of(code);
+    return name && name !== code ? name.replace(/ß/g, 'ss') : code;
+  } catch {
+    return code;
+  }
+}
+
+export interface BarView {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  /** Tooltip (<title>): «November 2026: 12 Sessions». */
+  readonly title: string;
+}
+
+export interface ChartView {
+  readonly title: string;
+  readonly max: number;
+  readonly bars: BarView[];
+  /** Axis: first and last month, maximum. */
+  readonly first: string;
+  readonly last: string;
+}
+
+export interface BreakdownRow {
+  readonly label: string;
+  readonly sessions: number;
+  /** «42 %» of the sessions of the selection. */
+  readonly share: string;
+  /** 0..1 of the largest row, for the bar. */
+  readonly ratio: number;
+}
+
+export interface BreakdownSection {
+  readonly title: string;
+  readonly rows: BreakdownRow[];
+}
+
+export interface MapPointView {
+  readonly cx: number;
+  readonly cy: number;
+  readonly r: number;
+  readonly title: string;
+}
+
+export interface WindsportsView {
+  readonly tiles: Tile[];
+  readonly sessionsChart: ChartView;
+  readonly watchesChart: ChartView;
+  /** Month table: month, sessions, watches. */
+  readonly rows: string[][];
+  /** Options of the month selection: «Alle Monate» (value "") first, then the months newest first. */
+  readonly options: Array<{ value: string; label: string }>;
+  /** Breakdowns per option value ("" = all months). */
+  readonly breakdowns: ReadonlyMap<string, BreakdownSection[]>;
+  readonly points: MapPointView[];
+  /** Note on sessions without date, "" when there are none. */
+  readonly undatedNote: string;
+  readonly generatedAt: string;
+}
+
+/** Bars of one series, heights relative to the maximum of the series. */
+function chart(title: string, report: WindsportsReport, value: (m: WindsportsReport['months'][number]) => number, unit: (n: number) => string): ChartView {
+  const months = report.months;
+  const max = Math.max(0, ...months.map(value));
+  const slot = months.length > 0 ? CHART_VIEWBOX.width / months.length : CHART_VIEWBOX.width;
+  const width = round2(slot * 0.7);
+  const bars = months.map((m, i) => {
+    const height = max > 0 ? round2((value(m) / max) * CHART_VIEWBOX.height) : 0;
+    return { x: round2(i * slot + (slot - width) / 2), y: round2(CHART_VIEWBOX.height - height), width, height, title: `${monthName(m.month)}: ${unit(value(m))}` };
+  });
+  return {
+    title,
+    max,
+    bars,
+    first: months.length > 0 ? monthName(months[0].month) : '',
+    last: months.length > 0 ? monthName(months[months.length - 1].month) : '',
+  };
+}
+
+function breakdownRows(breakdown: Breakdown, label: (key: string) => string): BreakdownRow[] {
+  const total = breakdown.reduce((sum, b) => sum + b.sessions, 0);
+  const top = breakdown.slice(0, BREAKDOWN_TOP).map((b) => ({ label: label(b.key), sessions: b.sessions }));
+  const rest = breakdown.slice(BREAKDOWN_TOP).reduce((sum, b) => sum + b.sessions, 0);
+  if (rest > 0) top.push({ label: windsportsText.others, sessions: rest });
+  const largest = Math.max(0, ...top.map((r) => r.sessions));
+  return top.map((r) => ({
+    ...r,
+    share: total > 0 ? `${Math.round((r.sessions / total) * 100)} %` : '–',
+    ratio: largest > 0 ? round2(r.sessions / largest) : 0,
+  }));
+}
+
+const plainKey = (key: string) => (key === '' ? windsportsText.unknown : key);
+
+/**
+ * Watch models by Garmin device name (shared/src/garmin-devices.ts): part numbers with the same name are
+ * summed into one row; an unknown part number keeps its raw value, "" stays «unbekannt». Sorted as the
+ * report (sessions descending, then name).
+ */
+export function watchModelBreakdown(breakdown: Breakdown): Breakdown {
+  const sums = new Map<string, number>();
+  for (const b of breakdown) {
+    const key = b.key === '' ? '' : watchModelLabel(b.key);
+    sums.set(key, (sums.get(key) ?? 0) + b.sessions);
+  }
+  return [...sums]
+    .map(([key, sessions]) => ({ key, sessions }))
+    .sort((a, b) => b.sessions - a.sessions || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
+
+function sections(b: WindsportsReport['overall']): BreakdownSection[] {
+  return [
+    { title: windsportsText.activities, rows: breakdownRows(b.activities, plainKey) },
+    { title: windsportsText.appVersions, rows: breakdownRows(b.appVersions, plainKey) },
+    { title: windsportsText.watchModels, rows: breakdownRows(watchModelBreakdown(b.watchModels), plainKey) },
+    { title: windsportsText.countries, rows: breakdownRows(b.countries, countryName) },
+  ];
+}
+
+/** Pure view of the report: tiles, two bar charts, month table, breakdowns per month, map points. */
+export function windsportsView(report: WindsportsReport): WindsportsView {
+  const months = report.months;
+  const last = months[months.length - 1];
+  const tiles: Tile[] = [
+    { label: windsportsText.tileSessions, value: formatCount(report.totals.sessions), sub: months.length > 0 ? `seit ${monthName(months[0].month)}` : windsportsText.noMonth },
+    { label: windsportsText.tileWatches, value: formatCount(report.totals.watches), sub: windsportsText.watchesSub },
+    { label: windsportsText.tileCountries, value: formatCount(report.totals.countries), sub: windsportsText.countriesSub },
+    {
+      label: windsportsText.tileLastMonth,
+      value: last ? formatCount(last.sessions) : '–',
+      sub: last ? `${monthName(last.month)}, ${last.watches === 1 ? '1 Uhr' : `${formatCount(last.watches)} Uhren`}` : windsportsText.noMonth,
+    },
+  ];
+  const breakdowns = new Map<string, BreakdownSection[]>([['', sections(report.overall)]]);
+  for (const m of months) breakdowns.set(m.month, sections(m));
+  const maxPoint = report.points.reduce((max, p) => Math.max(max, p.sessions), 0);
+  const points = report.points
+    .filter((p) => p.lat >= MAP_SOUTH && p.lat <= MAP_NORTH)
+    .map((p) => {
+      const [x, y] = projectLonLat(p.lon, p.lat);
+      return {
+        cx: round2(x),
+        cy: round2(y),
+        r: round2(POINT_RADIUS.min + (POINT_RADIUS.max - POINT_RADIUS.min) * Math.sqrt(maxPoint > 0 ? p.sessions / maxPoint : 0)),
+        title: sessionsText(p.sessions),
+      };
+    });
+  const undated = report.totals.undatedSessions;
+  return {
+    tiles,
+    sessionsChart: chart(windsportsText.chartSessions, report, (m) => m.sessions, sessionsText),
+    watchesChart: chart(windsportsText.chartWatches, report, (m) => m.watches, (n) => (n === 1 ? '1 Uhr' : `${formatCount(n)} Uhren`)),
+    rows: months.map((m) => [monthName(m.month), formatCount(m.sessions), formatCount(m.watches)]),
+    options: [{ value: '', label: windsportsText.allMonths }, ...[...months].reverse().map((m) => ({ value: m.month, label: monthName(m.month) }))],
+    breakdowns,
+    points,
+    undatedNote:
+      undated === 0
+        ? ''
+        : `${undated === 1 ? '1 Session hat' : `${formatCount(undated)} Sessions haben`} kein gültiges Datum: in den Summen, in «Alle Monate» und auf der Karte, aber in keinem Monat.`,
+    generatedAt: `Stand ${formatDateTime(report.generatedAt)}`,
+  };
 }

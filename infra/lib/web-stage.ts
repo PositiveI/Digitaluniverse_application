@@ -6,7 +6,7 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import { fileURLToPath } from 'node:url';
 import type { AdminConfig, ShopBucketRef } from './api-stage.ts';
-import { WindsportsStatsJob, type WindsportsRawSource } from './windsports-stats.ts';
+import { WindsportsStatsJob, type WindsportsStatsSource } from './windsports-stats.ts';
 
 export const LANG_REDIRECT_FUNCTION_FILE = fileURLToPath(new URL('../functions/lang-redirect.js', import.meta.url));
 
@@ -44,8 +44,8 @@ export interface WebStageProps {
    * from there with OAC. Its bucket policy lives in the API stack, so this stack only imports name and domain.
    */
   readonly shopBucket?: ShopBucketRef;
-  /** Raw data of the Windsports app, read by the usage-figures job only (AD-24). */
-  readonly windsportsRaw: WindsportsRawSource;
+  /** Raw data of the Windsports app, read by the usage-figures job only: daten.csv (AD-24) or windsports-events (AD-44). */
+  readonly windsportsSource: WindsportsStatsSource;
   /** Address of the alarm e-mails of the usage-figures job (AD-30). */
   readonly alarmEmail: string;
 }
@@ -63,7 +63,7 @@ export class WebStage {
   readonly statsJob: WindsportsStatsJob;
 
   constructor(app: App, props: WebStageProps) {
-    const { stage, domainName, certificateDomainName, env, tags, siteDir, windsportsRaw, alarmEmail } = props;
+    const { stage, domainName, certificateDomainName, env, tags, siteDir, windsportsSource, alarmEmail } = props;
 
     const certStackName = `du-${stage}-cert`;
     this.certStack = new Stack(app, certStackName, {
@@ -231,7 +231,7 @@ export class WebStage {
     this.statsJob = new WindsportsStatsJob(this.webStack, 'WindsportsStats', {
       stage,
       dataBucket: this.dataBucket,
-      raw: windsportsRaw,
+      source: windsportsSource,
       alarmEmail,
     });
 

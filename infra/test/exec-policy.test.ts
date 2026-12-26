@@ -1,4 +1,6 @@
 // E04-REQ-38: the CloudFormation execution role of the bootstrap template is limited to what the du-* stacks need.
+// E06-REQ-16 (Story 6.1): plus the stack windsports-backend, i.e. names windsports-* in the CloudFormation, Lambda,
+// Logs, DynamoDB and IAM role statements, without any new action or service.
 import { App } from 'aws-cdk-lib';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -133,13 +135,15 @@ describe('CloudFormation execution policy (E04-REQ-38)', () => {
     expect(new Set(statements.map((s) => s.Sid)).size).toBe(statements.length);
   });
 
-  it('limits IAM to role/du-*, policy/du-* and the GitHub OIDC provider, with single actions', () => {
+  it('limits IAM to role/du-*, role/windsports-*, policy/du-* and the GitHub OIDC provider, with single actions', () => {
     const iam = statements.filter((s) => actions(s).some((a) => a.startsWith('iam:')));
     for (const s of iam) {
       for (const a of actions(s)) expect(a).toMatch(/^iam:[A-Za-z]+$/);
-      expect(resources(s)).toMatch(
-        /^\[\{"Fn::Sub":"arn:\$\{AWS::Partition\}:iam::\$\{AWS::AccountId\}:(role\/du-\*|policy\/du-\*|oidc-provider\/token\.actions\.githubusercontent\.com)"\}\]$/,
-      );
+      for (const r of [s.Resource].flat()) {
+        expect(JSON.stringify(r)).toMatch(
+          /^\{"Fn::Sub":"arn:\$\{AWS::Partition\}:iam::\$\{AWS::AccountId\}:(role\/du-\*|role\/windsports-\*|policy\/du-\*|oidc-provider\/token\.actions\.githubusercontent\.com)"\}$/,
+        );
+      }
     }
     expect(allActions).toContain('iam:PassRole');
   });
@@ -160,10 +164,42 @@ describe('CloudFormation execution policy (E04-REQ-38)', () => {
     }
   });
 
-  it('limits Lambda to function:du-* and DynamoDB to table/du-*', () => {
+  it('limits Lambda to function:du-* and function:windsports-*, DynamoDB to table/du-* and table/windsports-*', () => {
+    const sub = (suffix: string) => ({ 'Fn::Sub': 'arn:${AWS::Partition}:' + suffix });
     for (const s of statements) {
-      if (actions(s).some((a) => a.startsWith('lambda:'))) expect(resources(s)).toMatch(/:function:du-\*"\}\]$/);
-      if (actions(s).some((a) => a.startsWith('dynamodb:'))) expect(resources(s)).toMatch(/:table\/du-\*"\}\]$/);
+      if (actions(s).some((a) => a.startsWith('lambda:'))) {
+        expect(s.Resource).toEqual([
+          sub('lambda:${AWS::Region}:${AWS::AccountId}:function:du-*'),
+          sub('lambda:${AWS::Region}:${AWS::AccountId}:function:windsports-*'),
+        ]);
+      }
+      if (actions(s).some((a) => a.startsWith('dynamodb:'))) {
+        expect(s.Resource).toEqual([
+          sub('dynamodb:${AWS::Region}:${AWS::AccountId}:table/du-*'),
+          sub('dynamodb:${AWS::Region}:${AWS::AccountId}:table/windsports-*'),
+        ]);
+      }
+    }
+  });
+
+  it('E06-REQ-16: windsports-* only next to du-* in the CloudFormation, Lambda, Logs, DynamoDB and IAM role statements', () => {
+    const withWindsports = statements.filter((s) => resources(s).includes('windsports'));
+    expect(withWindsports.map((s) => s.Sid).sort()).toEqual(
+      ['CloudFormationOutputs', 'DynamoDbTables', 'IamManagedPolicyAttachments', 'IamRoles', 'LambdaFunctions', 'LogGroups'].sort(),
+    );
+    for (const s of withWindsports) {
+      const list = [s.Resource].flat().map((r) => JSON.stringify(r));
+      // Every windsports-* resource is the twin of a du-* resource of the same statement, nothing broader.
+      for (const r of list.filter((x) => x.includes('windsports'))) {
+        expect(r).toMatch(/[/:]windsports-\*(\/\*)?"\}$/);
+        expect(list).toContain(r.replace('windsports-*', 'du-*'));
+      }
+    }
+    // No statement allows a name wildcard across projects (e.g. function:* or role/*).
+    for (const s of statements) {
+      for (const r of [s.Resource].flat()) {
+        expect(JSON.stringify(r)).not.toMatch(/(function:|table\/|role\/|stack\/|log-group:\/aws\/lambda\/)\*/);
+      }
     }
   });
 

@@ -37,9 +37,18 @@ beforeAll(() => {
 });
 
 describe('stack layout (AD-1, AD-11)', () => {
-  it('only du-* stacks, in eu-central-1 except the certificate', () => {
+  it('only du-* stacks and windsports-backend (E06, AD-42), in eu-central-1 except the certificate', () => {
     const all = app.node.findAll().filter((c): c is Stack => Stack.isStack(c));
-    expect(all.map((s) => s.stackName).sort()).toEqual(['du-prod-api', 'du-prod-cert', 'du-prod-web', 'du-shared', 'du-test-api', 'du-test-cert', 'du-test-web']);
+    expect(all.map((s) => s.stackName).sort()).toEqual([
+      'du-prod-api',
+      'du-prod-cert',
+      'du-prod-web',
+      'du-shared',
+      'du-test-api',
+      'du-test-cert',
+      'du-test-web',
+      'windsports-backend',
+    ]);
     for (const s of all) {
       expect(s.account).toBe('386691060292');
       expect(s.region).toBe(s.stackName.endsWith('-cert') ? 'us-east-1' : 'eu-central-1');
@@ -303,13 +312,18 @@ describe('bootstrap template (E01-REQ-17)', () => {
   );
   const statements: Array<{ Sid?: string; Action: string | string[]; Resource: unknown }> =
     template.Resources.DeploymentActionRole.Properties.Policies[0].PolicyDocument.Statement;
-  const duStacks = [{ 'Fn::Sub': 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/du-*/*' }];
+  // E06-REQ-16: du-* and the stack windsports-backend of the Windsports app (windsports-*), nothing else.
+  const duStacks = [
+    { 'Fn::Sub': 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/du-*/*' },
+    { 'Fn::Sub': 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/windsports-*/*' },
+  ];
 
-  it('defaults to qualifier du', () => {
+  it('defaults to qualifier du; the variant stays (the CLI refuses an update of another variant)', () => {
     expect(template.Parameters.Qualifier.Default).toBe('du');
+    expect(template.Parameters.BootstrapVariant.Default).toBe('digitaluniverse: CDK default resources, deploy role limited to du-* stacks');
   });
 
-  it('limits every CloudFormation write action of the deploy role to du-* stacks', () => {
+  it('limits every CloudFormation write action of the deploy role to du-* and windsports-* stacks', () => {
     const cfn = statements.filter((s) => [s.Action].flat().some((a) => a.startsWith('cloudformation:')));
     expect(cfn.map((s) => s.Sid).sort()).toEqual(['CliPermissions', 'DeployPermissions']);
     for (const s of cfn) expect(s.Resource).toEqual(duStacks);

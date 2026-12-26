@@ -1,4 +1,4 @@
-import { Duration, RemovalPolicy, TimeZone } from 'aws-cdk-lib';
+import { Duration, RemovalPolicy, Stack, TimeZone } from 'aws-cdk-lib';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -33,12 +33,24 @@ export interface WindsportsRawSource {
   readonly key: string;
 }
 
+/**
+ * Raw-data source of the usage-figures job (Story 6.2). The source decides the configuration and the
+ * rights together, so the role never holds rights on both sources:
+ * - csv: daten.csv with s3:GetObject on that one object (AD-24, Story 3.2);
+ * - table: the table windsports-events of the stack windsports-backend, referenced by name only
+ *   (no import, no export, E06-REQ-33), with dynamodb:Scan and dynamodb:Query only (AD-44).
+ */
+export type WindsportsStatsSource =
+  | { readonly kind: 'csv'; readonly raw: WindsportsRawSource }
+  | { readonly kind: 'table'; readonly tableName: string };
+
 export interface WindsportsStatsJobProps {
   /** Stage name, e.g. "test"; names are du-<stage>-…. */
   readonly stage: string;
   /** Bucket for /data/* (AD-25); the job reads and writes only STATS_KEY in it. */
   readonly dataBucket: s3.IBucket;
-  readonly raw: WindsportsRawSource;
+  /** Raw data to count: daten.csv or the table windsports-events (switch in du-app.ts). */
+  readonly source: WindsportsStatsSource;
   /** Address of the alarm e-mails (AD-30: same as the budget mail). */
   readonly alarmEmail: string;
 }
@@ -62,7 +74,7 @@ export class WindsportsStatsJob extends Construct {
 
   constructor(scope: Construct, id: string, props: WindsportsStatsJobProps) {
     super(scope, id);
-    const { stage, dataBucket, raw, alarmEmail } = props;
+    const { stage, dataBucket, source, alarmEmail } = props;
     const functionName = `du-${stage}-windsports-stats`;
 
     const logGroup = new logs.LogGroup(this, 'LogGroup', {
@@ -73,7 +85,7 @@ export class WindsportsStatsJob extends Construct {
 
     this.function = new nodejs.NodejsFunction(this, 'Function', {
       functionName,
-      description: `digitaluniverse ${stage}: daily Windsports usage figures (E02, AD-24 to AD-30)`,
+      description: `digitaluniverse ${stage}: daily Windsports usage figures (E02, AD-25 to AD-30, AD-44)`,
       entry: STATS_HANDLER_FILE,
       handler: 'handler',
       projectRoot: REPO_ROOT,
@@ -89,8 +101,8 @@ export class WindsportsStatsJob extends Construct {
       logGroup,
       environment: {
         STAGE: stage,
-        RAW_BUCKET: raw.bucketName,
-        RAW_KEY: raw.key,
+        RAW_SOURCE: source.kind,
+        ...(source.kind === 'csv' ? { RAW_BUCKET: source.raw.bucketName, RAW_KEY: source.raw.key } : { RAW_TABLE: source.tableName }),
         DATA_BUCKET: dataBucket.bucketName,
         DATA_KEY: STATS_KEY,
         MIN_WATCHES_PER_COUNTRY: String(MIN_WATCHES_PER_COUNTRY),
@@ -105,14 +117,27 @@ export class WindsportsStatsJob extends Construct {
       },
     });
 
-    // AD-24: on the Windsports app exactly one object, read only. Nothing else of the app is touched.
-    this.function.addToRolePolicy(
-      new iam.PolicyStatement({
-        sid: 'ReadWindsportsRawData',
-        actions: ['s3:GetObject'],
-        resources: [`arn:aws:s3:::${raw.bucketName}/${raw.key}`],
-      }),
-    );
+    if (source.kind === 'csv') {
+      // AD-24: on the Windsports app exactly one object, read only. Nothing else of the app is touched.
+      this.function.addToRolePolicy(
+        new iam.PolicyStatement({
+          sid: 'ReadWindsportsRawData',
+          actions: ['s3:GetObject'],
+          resources: [`arn:aws:s3:::${source.raw.bucketName}/${source.raw.key}`],
+        }),
+      );
+    } else {
+      // AD-44, E06-REQ-27/28: on the table only Scan and Query, no right on daten.csv. The table belongs
+      // to the stack windsports-backend; it is referenced by its ARN from the name, never imported.
+      const { account, region } = Stack.of(this);
+      this.function.addToRolePolicy(
+        new iam.PolicyStatement({
+          sid: 'ReadWindsportsEvents',
+          actions: ['dynamodb:Scan', 'dynamodb:Query'],
+          resources: [`arn:aws:dynamodb:${region}:${account}:table/${source.tableName}`],
+        }),
+      );
+    }
     // AD-25: only the one file in the own DataBucket. ListBucket on the bucket (it holds only this
     // file) so a missing file answers NoSuchKey (first run) instead of AccessDenied; S3's implicit
     // list check for a missing key carries no s3:prefix, so the statement has no condition.

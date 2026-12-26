@@ -13,6 +13,8 @@ import {
   runStatsJob,
   type JobConfig,
 } from '../src/handler.ts';
+import { planImport } from '../../windsports/scripts/import-csv.ts';
+import { dynamoError, fakeDynamo, item } from './dynamo-fake.ts';
 import { body, csv, fixture, personalValues, watchesAt } from './helpers.ts';
 
 const config: JobConfig = {
@@ -263,5 +265,156 @@ describe('configuration', () => {
       if (saved !== undefined) process.env.RAW_BUCKET = saved;
       vi.restoreAllMocks();
     }
+  });
+});
+
+describe('table source (Story 6.2; E06-REQ-24, E06-REQ-25, E06-REQ-30, E06-REQ-31)', () => {
+  const tableConfig: JobConfig = {
+    stage: 'test',
+    rawSource: 'table',
+    rawTable: 'windsports-events',
+    dataBucket: 'fx-data-bucket',
+    dataKey: 'data/windsports-stats.json',
+    minWatchesPerCountry: 1,
+  };
+  const liveCsv = fixture('sessions-live.csv');
+  const items = () => planImport(liveCsv.toString('utf8')).items.map((event) => item(event));
+  const liveSecrets = () =>
+    [...new Set(planImport(liveCsv.toString('utf8')).items.flatMap((e) => [e.id, e.watch_id, e.latitude, e.longitude].map((v) => v.trim())))].filter(
+      (v) => v.length >= 4 && v !== 'undefined',
+    );
+
+  it('scans all pages, reads no raw object from S3 and writes the same file as the CSV run', async () => {
+    const { dynamo, scans } = fakeDynamo(items(), { pageSize: 5 });
+    const { s3, calls, puts } = fakeS3({ raw: awsError('AccessDenied', 403) });
+    const summary = await runStatsJob({ s3, dynamo, config: tableConfig, now, logger: recorder().logger });
+
+    expect(scans).toHaveLength(3);
+    expect(scans.every((s) => s.TableName === 'windsports-events')).toBe(true);
+    // Only the stats file: GetObject of the last file and the conditional PutObject, nothing on raw data.
+    expect(calls.map((c) => [c.type, c.input.Bucket, c.input.Key])).toEqual([
+      ['get', config.dataBucket, config.dataKey],
+      ['put', config.dataBucket, config.dataKey],
+    ]);
+
+    const fromCsv = fakeS3({ raw: liveCsv });
+    await runStatsJob({ s3: fromCsv.s3, config: { ...config, minWatchesPerCountry: 1 }, now, logger: recorder().logger });
+    expect(puts[0].Body).toBe(fromCsv.puts[0].Body);
+    expect(JSON.parse(puts[0].Body as string)).toMatchObject({ sessions: 10, watches: 8, countryCount: 5, since: '2025-08' });
+    expect(summary).toMatchObject({ sessions: 10, watches: 8, firstFile: true });
+  });
+
+  it('AD-28 unchanged: sessions below 90 % of the last file: no PutObject', async () => {
+    const { dynamo } = fakeDynamo(items());
+    const { s3, calls } = fakeS3({ previous: { content: JSON.stringify({ sessions: 12 }), etag: '"abc"' } });
+    const err = await runStatsJob({ s3, dynamo, config: tableConfig, now, logger: recorder().logger }).catch((e: unknown) => e);
+    expect((err as StatsJobError).code).toBe('INVALID_RESULT(sessions<90%)');
+    expect(calls.some((c) => c.type === 'put')).toBe(false);
+  });
+
+  it.each([
+    ['table missing', dynamoError('ResourceNotFoundException'), 0, 'RAW_TABLE_NOT_FOUND'],
+    ['access denied', dynamoError('AccessDeniedException'), 0, 'RAW_ACCESS_DENIED'],
+    ['other error on page 2', dynamoError('ThrottlingException'), 1, 'RAW_SCAN_ThrottlingException'],
+  ])('%s: no PutObject, the run throws, the log holds only the code', async (_, error, failOnPage, code) => {
+    const { dynamo } = fakeDynamo(items(), { pageSize: 4, error, failOnPage });
+    const { s3, calls } = fakeS3({ previous: { content: JSON.stringify({ sessions: 1 }), etag: '"abc"' } });
+    const { logger, lines } = recorder();
+    const err = (await runStatsJob({ s3, dynamo, config: tableConfig, now, logger }).catch((e: unknown) => e)) as StatsJobError;
+    expect(err).toBeInstanceOf(StatsJobError);
+    expect(err.code).toBe(code);
+    expect(calls.some((c) => c.type === 'put')).toBe(false);
+    expect(lines.map((l) => JSON.parse(l))).toEqual([{ msg: 'stats job failed', code }]);
+    const text = [err.message, err.stack, ...lines].join('\n');
+    expect(text).not.toContain('windsports-events');
+    for (const secret of liveSecrets()) expect(text).not.toContain(secret);
+  });
+
+  it.each([
+    ['no item carries watch_id', [item({ id: 'fx-t-1', app_name: 'Windsports', ActivityStart: '1.6.2026  10:00' })]],
+    ['no item at all', []],
+  ])('%s: MISSING_FIELD_WATCH_ID, no PutObject', async (_, list) => {
+    const { dynamo } = fakeDynamo(list);
+    const { s3, calls } = fakeS3({});
+    const err = (await runStatsJob({ s3, dynamo, config: tableConfig, now, logger: recorder().logger }).catch((e: unknown) => e)) as StatsJobError;
+    expect(err.code).toBe('MISSING_FIELD_WATCH_ID');
+    expect(calls.some((c) => c.type === 'put')).toBe(false);
+  });
+
+  it('operator failure test: event rawTable "falsch" scans that name, fails, the file stays', async () => {
+    const { dynamo, scans } = fakeDynamo(items(), { error: dynamoError('AccessDeniedException') });
+    const { s3, calls } = fakeS3({ previous: { content: JSON.stringify({ sessions: 1 }), etag: '"abc"' } });
+    const err = (await runStatsJob({ s3, dynamo, config: tableConfig, now, logger: recorder().logger }, { rawTable: 'falsch' }).catch(
+      (e: unknown) => e,
+    )) as StatsJobError;
+    expect(scans[0].TableName).toBe('falsch');
+    expect(err.code).toBe('RAW_ACCESS_DENIED');
+    expect(calls.some((c) => c.type === 'put')).toBe(false);
+  });
+
+  it('rawKey of the CSV failure test does not change the table, rawTable does not touch the CSV run', async () => {
+    const { dynamo, scans } = fakeDynamo(items());
+    await runStatsJob({ s3: fakeS3({}).s3, dynamo, config: tableConfig, now, logger: recorder().logger }, { rawKey: 'missing.csv' });
+    expect(scans[0].TableName).toBe('windsports-events');
+    const { s3, calls } = fakeS3({ raw: liveCsv });
+    await runStatsJob({ s3, config: { ...config, minWatchesPerCountry: 1 }, now, logger: recorder().logger }, { rawTable: 'falsch' });
+    expect(calls.find((c) => c.input.Bucket === config.rawBucket)?.input.Key).toBe('daten.csv');
+  });
+
+  it('table source without a DynamoDB client fails with a code', async () => {
+    const { s3, calls } = fakeS3({});
+    const err = (await runStatsJob({ s3, config: tableConfig, now, logger: recorder().logger }).catch((e: unknown) => e)) as StatsJobError;
+    expect(err.code).toBe('CONFIG_DYNAMO_CLIENT');
+    expect(calls.some((c) => c.type === 'put')).toBe(false);
+  });
+
+  it('E06-REQ-31: no fixture value in file or console (default logger), also with a failing scan', async () => {
+    const output: string[] = [];
+    for (const method of ['log', 'info', 'warn', 'error', 'debug'] as const) {
+      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+        output.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
+      });
+    }
+    try {
+      const { s3, puts } = fakeS3({});
+      await runStatsJob({ s3, dynamo: fakeDynamo(items(), { pageSize: 4 }).dynamo, config: tableConfig, now });
+      const failing = fakeDynamo(items(), { pageSize: 4, error: dynamoError('InternalServerError'), failOnPage: 2 }).dynamo;
+      const err = (await runStatsJob({ s3: fakeS3({}).s3, dynamo: failing, config: tableConfig, now }).catch((e: unknown) => e)) as Error;
+      expect(puts).toHaveLength(1);
+      expect(output.length).toBeGreaterThan(1);
+      const text = [puts[0].Body as string, ...output, err.message, err.stack].join('\n');
+      expect(liveSecrets().length).toBeGreaterThan(20);
+      for (const secret of liveSecrets()) expect(text).not.toContain(secret);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});
+
+describe('configuration of the source (Story 6.2)', () => {
+  const base = { STAGE: 'test', DATA_BUCKET: 'fx-data-bucket', DATA_KEY: 'data/windsports-stats.json', MIN_WATCHES_PER_COUNTRY: '10' };
+
+  it('RAW_SOURCE=table reads RAW_TABLE and ignores bucket and key', () => {
+    expect(configFromEnv({ ...base, RAW_SOURCE: 'table', RAW_TABLE: 'windsports-events', RAW_BUCKET: 'x', RAW_KEY: 'y' })).toEqual({
+      stage: 'test',
+      rawSource: 'table',
+      rawTable: 'windsports-events',
+      dataBucket: 'fx-data-bucket',
+      dataKey: 'data/windsports-stats.json',
+      minWatchesPerCountry: 10,
+    });
+  });
+
+  it('RAW_SOURCE=table without RAW_TABLE fails and names only the variable', () => {
+    expect(() => configFromEnv({ ...base, RAW_SOURCE: 'table' })).toThrow(new StatsJobError('CONFIG_RAW_TABLE'));
+  });
+
+  it('RAW_SOURCE=csv needs bucket and key as in 3.2', () => {
+    expect(configFromEnv({ ...base, RAW_SOURCE: 'csv', RAW_BUCKET: 'fx-raw-bucket', RAW_KEY: 'daten.csv' })).toEqual({ ...config, rawSource: 'csv' });
+    expect(() => configFromEnv({ ...base, RAW_SOURCE: 'csv', RAW_KEY: 'daten.csv' })).toThrow(new StatsJobError('CONFIG_RAW_BUCKET'));
+  });
+
+  it('unknown RAW_SOURCE fails', () => {
+    expect(() => configFromEnv({ ...base, RAW_SOURCE: 'excel', RAW_TABLE: 't' })).toThrow(new StatsJobError('CONFIG_RAW_SOURCE'));
   });
 });

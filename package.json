@@ -7,7 +7,8 @@
     "api",
     "site",
     "infra",
-    "stats"
+    "stats",
+    "windsports"
   ],
   "engines": {
     "node": ">=26"

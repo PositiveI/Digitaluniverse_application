@@ -1,13 +1,17 @@
-// Counting of the Windsports raw data (arch-epic E02 «Rohdatenformat»; AD-26, AD-27, E02-REQ-28,
-// E02-REQ-32). Streams daten.csv once and keeps watch_id, id and coordinates only in the sets and
-// maps of this call (AD-26): nothing of a data row leaves this function, not even in errors.
-// Country from the coordinate offline with the border data bundled in country-coder (AD-27).
+// Counting of the Windsports raw data from daten.csv (arch-epic E02 «Rohdatenformat»; AD-26, AD-27,
+// E02-REQ-28, E02-REQ-32). Streams the CSV once and hands every data row to the shared
+// WindsportsCounter (shared/src/windsports-rules.ts), the same rules the table reader uses (E06-REQ-29).
+// watch_id, id and coordinates stay in the counter's sets of this call (AD-26): nothing of a data row
+// leaves this function, not even in errors.
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { iso1A2Code } from '@rapideditor/country-coder';
 import { CsvError, parse } from 'csv-parse';
-import { SCHEMA_VERSION, type CountryStats, type WindsportsStats } from './contract.ts';
+import { WindsportsCounter, type WindsportsCounts } from '../../shared/src/windsports-rules.ts';
+import { SCHEMA_VERSION, type WindsportsStats } from './contract.ts';
 import { StatsJobError } from './errors.ts';
+
+// The rules live in the shared building block; re-exported for the existing callers and tests.
+export { activityMonth, countryOf, parseCoordinate } from '../../shared/src/windsports-rules.ts';
 
 export interface AggregateOptions {
   /** Countries below this number of watches are counted in countryCount but not listed (AD-27). */
@@ -16,8 +20,6 @@ export interface AggregateOptions {
   readonly now: Date;
 }
 
-/** Only rows of this app count; an empty app_name counts too (arch-epic «Gültige Session»). */
-const APP_NAME = 'windsports';
 const DELIMITERS = [',', ';', '\t'] as const;
 /** The header must show up within this many bytes. */
 const MAX_HEADER_BYTES = 64 * 1024;
@@ -50,44 +52,25 @@ const columnName = (raw: string) => {
   return COLUMN_ALIASES[name] ?? name;
 };
 
-/** Decimal degrees; accepts a decimal comma. Empty or not a number gives null. */
-export function parseCoordinate(raw: string | undefined): number | null {
-  const value = (raw ?? '').trim().replace(',', '.');
-  if (!/^[+-]?\d+(\.\d+)?$/.test(value)) return null;
-  return Number(value);
-}
-
-/** ISO country of a session coordinate, or null for empty, 0,0, out-of-range or open-sea points. */
-export function countryOf(latitude: number | null, longitude: number | null): string | null {
-  if (latitude === null || longitude === null) return null;
-  if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return null;
-  if (latitude === 0 && longitude === 0) return null;
-  const code = iso1A2Code([longitude, latitude]);
-  return code && /^[A-Z]{2}$/.test(code) ? code : null;
-}
-
-/**
- * Month index (year * 12 + month - 1) of ActivityStart, or null when the value is no plausible date.
- * The app writes local watch time as «d.m.yyyy  HH:MM»; ISO dates are accepted too.
- */
-export function activityMonth(raw: string | undefined, now: Date): number | null {
-  const value = (raw ?? '').trim();
-  const m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})(?:\s|$)/.exec(value) ?? /^(\d{4})-(\d{2})-(\d{2})(?:[T\s]|$)/.exec(value);
-  if (!m) return null;
-  const [year, month, day] = m[1].length === 4 ? [+m[1], +m[2], +m[3]] : [+m[3], +m[2], +m[1]];
-  const time = Date.UTC(year, month - 1, day);
-  const date = new Date(time);
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
-  // Not before the app existed in this form, not later than tomorrow (local time of the watch).
-  if (year < 2000 || time > now.getTime() + 2 * 24 * 60 * 60 * 1000) return null;
-  return year * 12 + month - 1;
-}
-
-const monthText = (index: number) => `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`;
-
 /** Byte chunks of the source as Buffers (the S3 body yields Uint8Array). */
 async function* chunks(source: AsyncIterable<Uint8Array | string>): AsyncGenerator<Buffer> {
   for await (const chunk of source) yield typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk);
+}
+
+/** The contract file (field order of the contract) from the sums of a counter. */
+export function statsFromCounter(counter: WindsportsCounter, options: AggregateOptions): WindsportsStats {
+  const counts: WindsportsCounts = counter.result(options.minWatchesPerCountry);
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    generatedAt: options.now.toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    // No valid date at all: empty, so the contract check fails instead of inventing a month.
+    since: counts.since,
+    watches: counts.watches,
+    sessions: counts.sessions,
+    countryCount: counts.countryCount,
+    minWatchesPerCountry: options.minWatchesPerCountry,
+    countries: counts.countries.map(({ code, watches }) => ({ code, watches })),
+  };
 }
 
 /**
@@ -95,12 +78,7 @@ async function* chunks(source: AsyncIterable<Uint8Array | string>): AsyncGenerat
  * contract order. Throws StatsJobError with code (and line for CSV errors) and nothing else.
  */
 export async function aggregate(source: AsyncIterable<Uint8Array | string>, options: AggregateOptions): Promise<WindsportsStats> {
-  const sessionIds = new Set<string>();
-  /** Every non-empty id seen, valid or not: only the first row per id counts (duplicates dropped). */
-  const seenIds = new Set<string>();
-  const watchIds = new Set<string>();
-  const watchesByCountry = new Map<string, Set<string>>();
-  let earliest: number | null = null;
+  const counter = new WindsportsCounter(options.now);
 
   try {
     // Read until the end of the header line to pick the delimiter, then stream everything.
@@ -152,26 +130,16 @@ export async function aggregate(source: AsyncIterable<Uint8Array | string>, opti
           };
           continue;
         }
-        const field = (index: number) => (index >= 0 ? (record[index] ?? '').trim() : '');
-
-        const id = field(columns.id);
-        const watch = field(columns.watch_id);
-        const app = field(columns.app_name).toLowerCase();
-        if (id === '' || seenIds.has(id)) continue; // first row per session id decides
-        seenIds.add(id);
-        if (watch === '' || (app !== '' && app !== APP_NAME)) continue;
-        sessionIds.add(id);
-        watchIds.add(watch);
-
-        const country = countryOf(parseCoordinate(record[columns.latitude]), parseCoordinate(record[columns.longitude]));
-        if (country !== null) {
-          let set = watchesByCountry.get(country);
-          if (!set) watchesByCountry.set(country, (set = new Set()));
-          set.add(watch);
-        }
-
-        const month = activityMonth(field(columns.activitystart), options.now);
-        if (month !== null && (earliest === null || month < earliest)) earliest = month;
+        // A missing column or cell is "" (the counter trims every value itself).
+        const field = (index: number) => (index >= 0 ? (record[index] ?? '') : '');
+        counter.add({
+          id: field(columns.id),
+          watch_id: field(columns.watch_id),
+          latitude: field(columns.latitude),
+          longitude: field(columns.longitude),
+          ActivityStart: field(columns.activitystart),
+          app_name: field(columns.app_name),
+        });
       }
     });
     if (columns === null) throw new StatsJobError('EMPTY_CSV');
@@ -179,26 +147,11 @@ export async function aggregate(source: AsyncIterable<Uint8Array | string>, opti
     throw toJobError(err);
   }
 
-  const countries: CountryStats[] = [...watchesByCountry]
-    .map(([code, set]) => ({ code, watches: set.size }))
-    .filter((c) => c.watches >= options.minWatchesPerCountry)
-    .sort((a, b) => b.watches - a.watches || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
-
-  return {
-    schemaVersion: SCHEMA_VERSION,
-    generatedAt: options.now.toISOString().replace(/\.\d{3}Z$/, 'Z'),
-    // No valid date at all: empty, so the contract check fails instead of inventing a month.
-    since: earliest === null ? '' : monthText(earliest),
-    watches: watchIds.size,
-    sessions: sessionIds.size,
-    countryCount: watchesByCountry.size,
-    minWatchesPerCountry: options.minWatchesPerCountry,
-    countries,
-  };
+  return statsFromCounter(counter, options);
 }
 
 /** csv-parse errors carry field values (message, raw, field): keep only code and line (AD-26). */
-function toJobError(err: unknown): StatsJobError {
+export function toJobError(err: unknown): StatsJobError {
   if (err instanceof StatsJobError) return err;
   if (err instanceof CsvError) {
     const raw = typeof err.code === 'string' && /^[A-Z_]{1,64}$/.test(err.code) ? err.code : 'ERROR';

@@ -4,11 +4,15 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "update-garmin-devices": "node scripts/update-garmin-devices.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@rapideditor/country-coder": "^6.0.0"
   }
 }

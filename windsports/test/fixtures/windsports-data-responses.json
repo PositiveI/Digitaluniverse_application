@@ -1,0 +1,15 @@
+{
+  "_source": "Responses of the Lambda windsports-data (index.mjs, read in the console 2026-12-26), copied as it returns them.",
+  "ok": { "statusCode": 200, "body": "{\"message\":\"Statistical data successfully recorded.\"}" },
+  "invalidJson": {
+    "statusCode": 400,
+    "headers": { "Content-Type": "application/json" },
+    "body": "{\"error\":\"Invalid JSON in request body\"}"
+  },
+  "bodyRequired": {
+    "statusCode": 400,
+    "headers": { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+    "body": "{\"error\":\"Request body is required\",\"message\":\"Please provide a valid JSON body in your POST request\"}"
+  },
+  "failed": { "statusCode": 500, "body": "{\"error\":\"Statistical data report not successfull!\"}" }
+}

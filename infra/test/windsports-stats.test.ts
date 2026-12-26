@@ -1,28 +1,45 @@
-// CDK assertions for the usage-figures job of the microsite Windsports (E02, Story 3.2):
-// AD-24 (read only one object of the app), AD-25 (DataBucket and /data/*), AD-29 (schedule),
-// AD-30 (alarms) in du-test-web and du-prod-web.
-import { App, type CfnElement, type Stack } from 'aws-cdk-lib';
+// CDK assertions for the usage-figures job of the microsite Windsports (E02, Story 3.2; E06, Story 6.2):
+// AD-24 (source csv: read only one object of the app), AD-44 (source table: only Scan and Query on
+// windsports-events, E06-REQ-27/28/33), AD-25 (DataBucket and /data/*), AD-29 (schedule), AD-30 (alarms)
+// in du-test-web and du-prod-web, for both values of the switch WINDSPORTS_STATS_SOURCE.
+import { App, Stack, type CfnElement } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { buildDuApp, OPERATOR_EMAIL, WINDSPORTS_RAW } from '../lib/du-app.ts';
+import { WINDSPORTS_EVENTS_TABLE } from '../../shared/src/windsports-events.ts';
+import { ACCOUNT, buildDuApp, OPERATOR_EMAIL, REGION, WINDSPORTS_RAW, WINDSPORTS_STATS_SOURCE } from '../lib/du-app.ts';
 import type { WebStage } from '../lib/web-stage.ts';
 import { MIN_WATCHES_PER_COUNTRY, STATS_KEY, STATS_METRIC_NAME, STATS_METRIC_NAMESPACE } from '../lib/windsports-stats.ts';
 
 /** Managed cache policy CachingOptimized. */
 const CACHING_OPTIMIZED_ID = '658327ea-f89d-4fab-a63d-7e88639e58f6';
 const RAW_OBJECT_ARN = `arn:aws:s3:::${WINDSPORTS_RAW.bucketName}/${WINDSPORTS_RAW.key}`;
+const TABLE_ARN = 'arn:aws:dynamodb:eu-central-1:386691060292:table/windsports-events';
 
-let stacks: ReturnType<typeof buildDuApp>;
+type Mode = 'csv' | 'table';
+interface Built {
+  readonly app: App;
+  readonly stacks: ReturnType<typeof buildDuApp>;
+}
+/** The app as deployed (switch at its constant) and the app with the other switch value. */
+const built: Partial<Record<Mode | 'default', Built>> = {};
 
 beforeAll(() => {
   const siteDir = mkdtempSync(join(tmpdir(), 'du-site-'));
   writeFileSync(join(siteDir, '404.html'), '<!doctype html>');
   const cdkJson = JSON.parse(readFileSync(fileURLToPath(new URL('../cdk.json', import.meta.url)), 'utf8'));
-  stacks = buildDuApp(new App({ context: cdkJson.context }), { siteDir });
+  const build = (mode?: Mode): Built => {
+    const app = new App({ context: cdkJson.context });
+    return { app, stacks: buildDuApp(app, { siteDir, ...(mode ? { windsportsStatsSource: mode } : {}) }) };
+  };
+  // Two syntheses instead of three: the mode of the constant is the default app itself.
+  built.default = build();
+  built[WINDSPORTS_STATS_SOURCE] = built.default;
+  const other: Mode = WINDSPORTS_STATS_SOURCE === 'csv' ? 'table' : 'csv';
+  built[other] = build(other);
 });
 
 /** All string leaves of a value with their path. */
@@ -36,7 +53,12 @@ function strings(value: unknown, path = ''): Array<{ path: string; value: string
 const logicalId = (stack: Stack, construct: { node: { defaultChild?: unknown } }) =>
   stack.getLogicalId(construct.node.defaultChild as CfnElement);
 
-describe.each(['test', 'prod'] as const)('du-%s-web: usage-figures job', (stage) => {
+describe.each([
+  ['csv', 'test'],
+  ['csv', 'prod'],
+  ['table', 'test'],
+  ['table', 'prod'],
+] as const)('source %s, du-%s-web: usage-figures job', (mode, stage) => {
   let web: WebStage;
   let template: Template;
   let resources: Record<string, { Type: string; Properties?: Record<string, unknown>; DeletionPolicy?: string }>;
@@ -46,7 +68,7 @@ describe.each(['test', 'prod'] as const)('du-%s-web: usage-figures job', (stage)
   let topicId: string;
 
   beforeAll(() => {
-    web = stacks[stage];
+    web = built[mode]!.stacks[stage];
     template = Template.fromStack(web.webStack);
     resources = template.toJSON().Resources;
     fnId = logicalId(web.webStack, web.statsJob.function);
@@ -71,17 +93,19 @@ describe.each(['test', 'prod'] as const)('du-%s-web: usage-figures job', (stage)
       MemorySize: 512,
       Timeout: 60,
       Handler: 'index.handler',
-      Environment: {
-        Variables: {
-          STAGE: stage,
-          RAW_BUCKET: WINDSPORTS_RAW.bucketName,
-          RAW_KEY: 'daten.csv',
-          DATA_BUCKET: { Ref: dataBucketId },
-          DATA_KEY: 'data/windsports-stats.json',
-          MIN_WATCHES_PER_COUNTRY: '10',
-        },
-      },
       LoggingConfig: Match.objectLike({ LogGroup: Match.anyValue() }),
+    });
+    // csv: the variables of 3.2 plus RAW_SOURCE; table (E06-REQ-24): RAW_TABLE, no RAW_BUCKET or RAW_KEY.
+    expect(resources[fnId].Properties?.Environment).toEqual({
+      Variables: {
+        STAGE: stage,
+        ...(mode === 'csv'
+          ? { RAW_SOURCE: 'csv', RAW_BUCKET: WINDSPORTS_RAW.bucketName, RAW_KEY: 'daten.csv' }
+          : { RAW_SOURCE: 'table', RAW_TABLE: 'windsports-events' }),
+        DATA_BUCKET: { Ref: dataBucketId },
+        DATA_KEY: 'data/windsports-stats.json',
+        MIN_WATCHES_PER_COUNTRY: '10',
+      },
     });
     expect(STATS_KEY).toBe('data/windsports-stats.json');
     expect(MIN_WATCHES_PER_COUNTRY).toBe(10);
@@ -99,15 +123,36 @@ describe.each(['test', 'prod'] as const)('du-%s-web: usage-figures job', (stage)
     });
   });
 
-  it('E02-REQ-08/AD-24: the job role has exactly one statement on the app bucket: s3:GetObject on daten.csv', () => {
+  it.runIf(mode === 'csv')('E02-REQ-08/AD-24: the job role has exactly one statement on the app bucket: s3:GetObject on daten.csv', () => {
     const statements = jobStatements();
     const onRaw = statements.filter((s) => strings(s).some((l) => l.value.includes(`:::${WINDSPORTS_RAW.bucketName}`)));
     expect(onRaw).toEqual([{ Sid: 'ReadWindsportsRawData', Action: 's3:GetObject', Effect: 'Allow', Resource: RAW_OBJECT_ARN }]);
+    expect(JSON.stringify(statements)).not.toContain('dynamodb:');
+  });
+
+  it.runIf(mode === 'table')('E06-REQ-27/28, AD-44: on windsports-events only Scan and Query; no right on daten.csv or the app bucket', () => {
+    const statements = jobStatements();
+    const onTable = statements.filter((s) => JSON.stringify(s).includes('dynamodb'));
+    expect(onTable).toEqual([{ Sid: 'ReadWindsportsEvents', Action: ['dynamodb:Query', 'dynamodb:Scan'], Effect: 'Allow', Resource: TABLE_ARN }]);
+    expect(TABLE_ARN).toBe(`arn:aws:dynamodb:${REGION}:${ACCOUNT}:table/${WINDSPORTS_EVENTS_TABLE}`);
+    for (const s of statements) {
+      for (const leaf of strings(s)) {
+        expect(leaf.value).not.toContain(`:::${WINDSPORTS_RAW.bucketName}`);
+        expect(leaf.value).not.toContain(WINDSPORTS_RAW.key);
+      }
+    }
+    // Nowhere in the stack: neither the app bucket nor daten.csv.
+    for (const leaf of strings(resources)) {
+      expect(leaf.value).not.toBe(WINDSPORTS_RAW.bucketName);
+      expect(leaf.value).not.toContain(`:::${WINDSPORTS_RAW.bucketName}`);
+      expect(leaf.value).not.toContain(WINDSPORTS_RAW.key);
+    }
   });
 
   it('AD-25: the job role may read and write only the stats file and list only its key', () => {
     const statements = jobStatements();
-    expect(statements.map((s) => s.Sid).sort()).toEqual(['ListStatsFile', 'ReadWindsportsRawData', 'ReadWriteStatsFile']);
+    const rawSid = mode === 'csv' ? 'ReadWindsportsRawData' : 'ReadWindsportsEvents';
+    expect(statements.map((s) => s.Sid).sort()).toEqual(['ListStatsFile', rawSid, 'ReadWriteStatsFile'].sort());
     expect(statements.find((s) => s.Sid === 'ReadWriteStatsFile')).toEqual({
       Sid: 'ReadWriteStatsFile',
       Action: ['s3:GetObject', 's3:PutObject'],
@@ -128,8 +173,16 @@ describe.each(['test', 'prod'] as const)('du-%s-web: usage-figures job', (stage)
     for (const [id, resource] of Object.entries(resources)) {
       for (const leaf of strings(resource.Properties ?? {})) {
         if (leaf.value === bucket) {
-          // Only as configuration of the job.
+          // Only as configuration of the job (source csv).
+          expect(mode).toBe('csv');
           expect(`${id}${leaf.path}`).toBe(`${fnId}.Environment.Variables.RAW_BUCKET`);
+        }
+        if (leaf.value.includes(WINDSPORTS_EVENTS_TABLE)) {
+          // E06-REQ-33: the table only by name, in the job's configuration and its one statement.
+          expect(mode).toBe('table');
+          expect([`${fnId}.Environment.Variables.RAW_TABLE`, expect.stringMatching(/\.PolicyDocument\.Statement\[\d+\]\.Resource$/)]).toContainEqual(
+            `${id}${leaf.path}`,
+          );
         }
         if (leaf.value.includes(`:::${bucket}`)) expect(leaf.value).toBe(RAW_OBJECT_ARN);
       }
@@ -268,4 +321,41 @@ describe.each(['test', 'prod'] as const)('du-%s-web: usage-figures job', (stage)
       }
     }
   });
+});
+
+describe('switch WINDSPORTS_STATS_SOURCE (Story 6.2)', () => {
+  it('the default app uses the constant for du-test-web and du-prod-web', () => {
+    expect(['csv', 'table']).toContain(WINDSPORTS_STATS_SOURCE);
+    for (const stage of ['test', 'prod'] as const) {
+      const web = built.default!.stacks[stage];
+      const fn = Template.fromStack(web.webStack).toJSON().Resources[logicalId(web.webStack, web.statsJob.function)];
+      expect(fn.Properties.Environment.Variables.RAW_SOURCE).toBe(WINDSPORTS_STATS_SOURCE);
+    }
+  });
+
+  it.each(['csv', 'table'] as const)(
+    'E06-REQ-33 (source %s): no du- stack holds the table windsports-events, an import or an export of windsports-backend',
+    (mode) => {
+      const { app } = built[mode]!;
+      const stacks = app.node.findAll().filter((c): c is Stack => Stack.isStack(c));
+      const du = stacks.filter((s) => s.stackName.startsWith('du-'));
+      expect(du.length).toBeGreaterThanOrEqual(6);
+      for (const stack of du) {
+        const json = Template.fromStack(stack).toJSON();
+        for (const resource of Object.values(json.Resources ?? {}) as Array<{ Type: string; Properties?: Record<string, unknown> }>) {
+          if (resource.Type === 'AWS::DynamoDB::Table' || resource.Type === 'AWS::DynamoDB::GlobalTable') {
+            expect(resource.Properties?.TableName, stack.stackName).not.toBe(WINDSPORTS_EVENTS_TABLE);
+          }
+        }
+        const text = JSON.stringify(json);
+        expect(text, stack.stackName).not.toContain('Fn::ImportValue');
+        expect(text, stack.stackName).not.toContain('windsports-backend');
+      }
+      // The stack windsports-backend exports nothing a du- stack could import.
+      const backend = stacks.find((s) => s.stackName === 'windsports-backend');
+      expect(backend).toBeDefined();
+      const outputs = (Template.fromStack(backend!).toJSON().Outputs ?? {}) as Record<string, { Export?: unknown }>;
+      for (const output of Object.values(outputs)) expect(output.Export).toBeUndefined();
+    },
+  );
 });

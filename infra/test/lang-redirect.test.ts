@@ -120,7 +120,7 @@ describe('lang-redirect CloudFront Function', () => {
       expectRedirect(run('/admin', { query: { code: 'x', state: 'y' } }), 301, '/admin/?code=x&state=y');
     });
 
-    it.each(['/admin/', '/admin/orders/DU-2027-0001', '/admin/orders/DU-2027-0001/', '/admin/kennzahlen'])(
+    it.each(['/admin/', '/admin/orders/DU-2027-0001', '/admin/orders/DU-2027-0001/', '/admin/kennzahlen', '/admin/windsports/', '/admin/windsports'])(
       '%s is served as /admin/index.html without redirect, whatever the language',
       (uri) => {
         expectPassThrough(run(uri, { acceptLanguage: 'en-US', lang: 'en' }), '/admin/index.html');
@@ -137,6 +137,10 @@ describe('lang-redirect CloudFront Function', () => {
     it('/admin/index.html and /admin/config.json go to S3 unchanged', () => {
       expectPassThrough(run('/admin/index.html'), '/admin/index.html');
       expectPassThrough(run('/admin/config.json'), '/admin/config.json');
+    });
+
+    it('Story 6.3: the world map /admin/windsports-world.svg goes to S3 unchanged', () => {
+      expectPassThrough(run('/admin/windsports-world.svg', { acceptLanguage: 'en-US', lang: 'en' }), '/admin/windsports-world.svg');
     });
 
     it('a path that only starts with admin is not the admin', () => {
