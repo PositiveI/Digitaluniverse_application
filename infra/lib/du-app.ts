@@ -28,7 +28,7 @@ export const WINDSPORTS_TAGS = { project: 'windsports' };
  * Stays «csv» until windsports-backend is deployed, daten.csv imported and the comparison shows
  * deviation 0 (docs/windsports-umstellung.md, Schritt 7). Way back: set it to «csv» again.
  */
-export const WINDSPORTS_STATS_SOURCE: 'csv' | 'table' = 'csv';
+export const WINDSPORTS_STATS_SOURCE: 'csv' | 'table' = 'table';
 
 /** Source of the job for a switch value; the table name comes only from shared/src/windsports-events.ts. */
 export function windsportsStatsSource(kind: 'csv' | 'table'): WindsportsStatsSource {
