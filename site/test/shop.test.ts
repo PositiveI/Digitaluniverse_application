@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ProductTeaser from '../src/components/shop/ProductTeaser.astro';
 import ShopCatalog from '../src/components/shop/ShopCatalog.astro';
 import ProductPage from '../src/components/shop/ProductPage.astro';
+import GroupPage from '../src/components/shop/GroupPage.astro';
 import AbsenceNote from '../src/components/shop/AbsenceNote.astro';
 import {
   buildCatalog,
@@ -33,6 +34,7 @@ import {
   validateLaunchDate,
   teaserProduct,
   validateSettings,
+  type Group,
   type Product,
   type ShopSettings,
 } from '../src/shop';
@@ -50,6 +52,35 @@ const visible: Product = { ...base, slug: 'test-visible', order: 1, price: 3900 
 const soldOut: Product = { ...base, slug: 'test-sold-out', order: 2, status: 'sold-out', price: 4500 };
 const hidden: Product = { ...base, slug: 'test-hidden', order: 3, status: 'hidden', price: 5000 };
 const testProducts = [hidden, soldOut, visible];
+
+/** Artikelgruppen: Camping with image, Outdoor without (tile fallback), both with texts in both languages. */
+const testGroups: Group[] = [
+  {
+    slug: 'camping',
+    order: 10,
+    name: { de: 'Camping', en: 'Camping' },
+    short: { de: 'Zelt und Lager.', en: 'Tent and camp.' },
+    description: { de: [], en: [] },
+    seoTitle: { de: '', en: '' },
+    seoDescription: { de: '', en: '' },
+    image: {
+      ...base.images[0],
+      src: '/data/shop/img/camping/01JABCDEFGHJKMNPQRSTVWXYZ0-l.png',
+      srcSmall: '/data/shop/img/camping/01JABCDEFGHJKMNPQRSTVWXYZ0-s.png',
+      alt: { de: 'Zelte am See', en: 'Tents by the lake' },
+    },
+  },
+  {
+    slug: 'outdoor',
+    order: 30,
+    name: { de: 'Outdoor', en: 'Outdoor' },
+    short: { de: 'Teile für draussen.', en: 'Parts for outdoors.' },
+    description: { de: ['Alles für draussen.'], en: ['Everything for outdoors.'] },
+    seoTitle: { de: '', en: '' },
+    seoDescription: { de: '', en: '' },
+    image: null,
+  },
+];
 
 const settings: ShopSettings = { vatNote: { de: 'MWST-Test', en: 'VAT test' }, absence: { de: '', en: '' } };
 const away: ShopSettings = { ...settings, absence: { de: 'Ferien bis 5. Januar.', en: 'On holiday until 5 January.' } };
@@ -296,88 +327,162 @@ describe('components', () => {
     });
   });
 
-  describe('ShopCatalog', () => {
-    // Story 2.5: the card template for products added after the build is not a built card.
-    const withoutTemplate = (html: string) => html.replace(/<template data-product-card-template[^>]*>[\s\S]*?<\/template>/, '');
-    const render = async (lang: 'de' | 'en', s: ShopSettings = settings) =>
+  describe('ShopCatalog (shop start, Artikelgruppen: only group tiles)', () => {
+    const withoutTemplate = (html: string) => html.replace(/<template data-group-tile-template[^>]*>[\s\S]*?<\/template>/, '');
+    const render = async (lang: 'de' | 'en', s: ShopSettings = settings, groups: readonly Group[] = testGroups) =>
       withoutTemplate(
         await (await container()).renderToString(ShopCatalog, {
-          props: { lang, products: testProducts, settings: s },
+          props: { lang, groups, settings: s },
           request: new Request(`https://test.digitaluniverse.ch/${lang}/shop/`),
         }),
       );
 
-    it('Story 2.5: carries one empty card template (no slug, empty image) for the live catalogue', async () => {
-      const html = await (await container()).renderToString(ShopCatalog, {
-        props: { lang: 'de', products: [hidden], settings },
-        request: new Request('https://test.digitaluniverse.ch/de/shop/'),
-      });
-      const template = /<template data-product-card-template[^>]*>([\s\S]*?)<\/template>/.exec(html)?.[1] ?? '';
-      expect(template).toContain('data-product-card');
-      expect(template).toContain('data-live-image');
-      expect(template).not.toMatch(/data-product-card="[^"]+"/);
-      expect(template).not.toContain('test-hidden');
-    });
-
-    it('E04-REQ-01/05/06: lists visible and sold-out cards, marks sold out, hides hidden', async () => {
+    it('shows only the group tiles (image or fallback, name, short text, link), no product card', async () => {
       const html = await render('de');
-      expect([...html.matchAll(/data-product-card="([^"]+)"/g)].map((m) => m[1])).toEqual(['test-visible', 'test-sold-out']);
-      expect(html).not.toContain('test-hidden');
-      expect(html).toContain('data-product-status="sold-out"');
-      // Story 2.4: the label is rendered on every card and hidden unless sold out (live catalogue).
-      expect(html.match(/<span[^>]*data-sold-out(?![^>]*hidden)[^>]*>Ausverkauft/g)).toHaveLength(1);
-      expect(html).toContain('data-product-list');
-      expect(html.match(/data-price(?!-)/g)).toHaveLength(2);
-      expect(html).toContain('<html lang="de"');
+      expect([...html.matchAll(/data-group-tile="([^"]+)"/g)].map((m) => m[1])).toEqual(['camping', 'outdoor']);
+      expect(html).toContain('href="/de/shop/camping/"');
+      expect(html).toContain('href="/de/shop/outdoor/"');
+      expect(html).toContain('Zelt und Lager.');
+      expect(html).toContain(shopUi.de.viewGroup);
+      expect(html).not.toContain('data-product-card');
+      expect(html).not.toContain('data-product-list');
+      // Camping has an image, Outdoor the designed fallback (image hidden, symbol tile shown).
+      const tiles = html.split('data-group-tile="').slice(1);
+      expect(tiles[0]).toMatch(/<img\b[^>]*src="\/data\/shop\/img\/camping\/[^"]+-l\.png"[^>]*alt="Zelte am See"/);
+      expect(tiles[0]).toMatch(/data-group-fallback aria-hidden="true" hidden/);
+      expect(tiles[1]).toMatch(/<img\b[^>]*hidden/);
+      expect(tiles[1]).not.toMatch(/data-group-fallback aria-hidden="true" hidden/);
     });
 
-    it.each(['de', 'en'] as const)('shows a notice when no product is listed (%s)', async (lang) => {
-      const html = withoutTemplate(
-        await (await container()).renderToString(ShopCatalog, {
-          props: { lang, products: [hidden], settings },
-          request: new Request(`https://test.digitaluniverse.ch/${lang}/shop/`),
-        }),
-      );
-      expect(html).toContain('data-shop-empty');
-      expect(html).toContain(shopUi[lang].empty);
-      expect(html).not.toContain('data-product-card');
-      // With products the note is there but hidden (the live catalogue may empty the list).
+    it('English tiles link the English group pages and texts', async () => {
+      const html = await render('en');
+      expect(html).toContain('href="/en/shop/camping/"');
+      expect(html).toContain('Tent and camp.');
+      expect(html).toContain(shopUi.en.viewGroup);
+      expect(html).not.toContain('Zelt und Lager.');
+    });
+
+    it.each(['de', 'en'] as const)('without groups a friendly note instead of an empty list (%s)', async (lang) => {
+      const html = await render(lang, settings, []);
+      expect(html).toContain(shopUi[lang].groupsEmpty);
+      expect(html).not.toContain('data-group-tile="');
       expect(await render(lang)).toMatch(/data-shop-empty[^>]*hidden|hidden[^>]*data-shop-empty/);
     });
 
-    it('renders a card for a product without images', async () => {
-      const html = withoutTemplate(
-        await (await container()).renderToString(ShopCatalog, {
-          props: { lang: 'de', products: [{ ...visible, images: [] }], settings },
-          request: new Request('https://test.digitaluniverse.ch/de/shop/'),
-        }),
-      );
-      expect(html).toContain('data-product-card="test-visible"');
-      expect(html).not.toMatch(/<img\b[^>]*class="[^"]*photo/);
+    it('carries one empty tile template (no slug) for groups added after the build, and the live script', async () => {
+      const html = await (await container()).renderToString(ShopCatalog, { props: { lang: 'de', groups: [], settings }, request: new Request('https://test.digitaluniverse.ch/de/shop/') });
+      const template = /<template data-group-tile-template[^>]*>([\s\S]*?)<\/template>/.exec(html)?.[1] ?? '';
+      expect(template).toContain('data-group-tile');
+      expect(template).not.toMatch(/data-group-tile="[^"]+"/);
+      expect(template).toContain('data-live-group-name');
+      expect(html).toMatch(/<script\b[^>]*type="module"/);
     });
 
-    it('E04-REQ-05: shows «Sold out» in English', async () => {
-      const html = await render('en');
-      expect(html).toContain('Sold out');
-      expect(html).not.toContain('Ausverkauft');
-    });
-
-    it('Story 2.4, E04-REQ-66: loads the live catalogue script', async () => {
-      expect(await render('de')).toMatch(/<script\b[^>]*type="module"/);
-    });
-
-    it('E04-REQ-46: shows the absence text in the page language when set', async () => {
-      const de = await render('de', away);
-      expect(de).toContain('data-shop-absence');
-      expect(de).toContain('Ferien bis 5. Januar.');
-      const en = await render('en', away);
-      expect(en).toContain('On holiday until 5 January.');
-      expect(en).not.toContain('Ferien');
-    });
-
-    it('E04-REQ-46: no absence element when the text is empty or blank', async () => {
+    it('E04-REQ-46: shows the absence text in the page language when set, none when blank', async () => {
+      expect(await render('de', away)).toContain('Ferien bis 5. Januar.');
+      expect(await render('en', away)).not.toContain('Ferien');
       expect(await render('de')).not.toContain('data-shop-absence');
       expect(await render('de', { ...settings, absence: { de: '  ', en: ' ' } })).not.toContain('data-shop-absence');
+    });
+
+    it('texts are escaped, never HTML', async () => {
+      const evil = { ...testGroups[1], name: { de: '<b>X</b>', en: 'X' }, short: { de: '<img src=x onerror=alert(1)>', en: 'y' } };
+      const html = await render('de', settings, [evil]);
+      expect(html).not.toContain('<b>X</b>');
+      expect(html).not.toContain('<img src=x');
+      expect(html).toContain('&lt;b&gt;X&lt;/b&gt;');
+    });
+  });
+
+  describe('GroupPage (Artikelgruppen)', () => {
+    const inGroup = testProducts.map((p) => ({ ...p, groups: ['outdoor'] }));
+    const withoutTemplate = (html: string) => html.replace(/<template data-product-card-template[^>]*>[\s\S]*?<\/template>/, '');
+    const render = async (lang: 'de' | 'en', group: Group | undefined = testGroups[1], list: readonly Product[] = inGroup, s: ShopSettings = settings) =>
+      withoutTemplate(
+        await (await container()).renderToString(GroupPage, {
+          props: { lang, group, products: list, settings: s, builtGroups: ['camping', 'outdoor'] },
+          request: new Request(`https://test.digitaluniverse.ch/${lang}/shop/${group?.slug ?? 'gruppe'}/`),
+        }),
+      );
+
+    it('breadcrumb Shop › group, name, description, canonical, and the cards of the group (visible and sold out, not hidden)', async () => {
+      const html = await render('de');
+      expect(html).toMatch(/<nav class="crumbs"[^>]*aria-label="Pfad"[\s\S]*?href="\/de\/shop\/"[^>]*>Shop<\/a>[\s\S]*?aria-current="page"[^>]*>Outdoor</);
+      expect(html).toMatch(/<p[^>]*>Alles für draussen\.<\/p>/);
+      expect(html).toContain('<link rel="canonical" href="https://www.digitaluniverse.ch/de/shop/outdoor/">');
+      expect(html).not.toContain('name="robots"');
+      expect([...html.matchAll(/data-product-card="([^"]+)"/g)].map((m) => m[1])).toEqual(['test-visible', 'test-sold-out']);
+      expect(html).not.toContain('test-hidden');
+      expect(html.match(/<span[^>]*data-sold-out(?![^>]*hidden)[^>]*>Ausverkauft/g)).toHaveLength(1);
+      expect(html).toMatch(/data-shop-empty[^>]*hidden|hidden[^>]*data-shop-empty/);
+      expect(html).toMatch(/<script\b[^>]*type="module"/);
+    });
+
+    it('a product in several groups shows on each page; another group\'s product does not', async () => {
+      const list = [{ ...inGroup[2], groups: ['outdoor', 'camping'] }, { ...inGroup[1], groups: ['camping'] }];
+      const camping = await render('de', testGroups[0], list);
+      expect([...camping.matchAll(/data-product-card="([^"]+)"/g)].map((m) => m[1])).toEqual(['test-visible', 'test-sold-out']);
+      const outdoor = await render('de', testGroups[1], list);
+      expect([...outdoor.matchAll(/data-product-card="([^"]+)"/g)].map((m) => m[1])).toEqual(['test-visible']);
+    });
+
+    it.each(['de', 'en'] as const)('an empty group shows a friendly note (%s)', async (lang) => {
+      const html = await render(lang, testGroups[0], []);
+      expect(html).toContain(shopUi[lang].groupEmpty);
+      expect(html).toMatch(/<p class="empty"[^>]*data-shop-empty(?![^>]*hidden)/);
+      expect(html).not.toContain('data-product-card="');
+    });
+
+    it('title and meta description: SEO texts when set, else name and short text; English page in English', async () => {
+      const plain = await render('en');
+      expect(plain).toContain('<title>Outdoor – Digital Universe</title>');
+      expect(plain).toContain('<meta name="description" content="Parts for outdoors.">');
+      const seo = await render('de', { ...testGroups[1], seoTitle: { de: 'Outdoor-Teile aus dem 3D-Drucker', en: '' }, seoDescription: { de: 'Teile für draussen, getestet.', en: '' } });
+      expect(seo).toContain('<title>Outdoor-Teile aus dem 3D-Drucker – Digital Universe</title>');
+      expect(seo).toContain('<meta name="description" content="Teile für draussen, getestet.">');
+      expect(plain).toContain('href="/de/shop/outdoor/"');
+    });
+
+    it('the group image is shown with its alt text; without image it stays hidden', async () => {
+      expect(await render('de', testGroups[0], [])).toMatch(/<img\b[^>]*data-live-group-image[^>]*alt="Zelte am See"/);
+      expect(await render('de')).toMatch(/<img\b(?=[^>]*data-live-group-image)(?=[^>]*hidden)[^>]*>/);
+    });
+
+    it('E04-REQ-46: the absence notice; a card renders without images; «Sold out» in English', async () => {
+      expect(await render('de', testGroups[1], inGroup, away)).toContain('Ferien bis 5. Januar.');
+      const noImage = await render('de', testGroups[1], [{ ...inGroup[2], images: [] }]);
+      expect(noImage).toContain('data-product-card="test-visible"');
+      expect(await render('en')).toContain('Sold out');
+    });
+
+    it('the live route: noindex, no canonical, hidden body, notes, built group slugs and the card template', async () => {
+      const html = await (await container()).renderToString(GroupPage, {
+        props: { lang: 'de', products: inGroup, settings, builtGroups: ['camping', 'outdoor'] },
+        request: new Request('https://test.digitaluniverse.ch/de/shop/gruppe/?id=neu-gruppe'),
+      });
+      expect(html).toContain('<meta name="robots" content="noindex">');
+      expect(html).not.toContain('rel="canonical"');
+      expect(html).toMatch(/data-group-page data-group-live/);
+      expect(html).toMatch(/<div class="group-body"[^>]*data-group-body[^>]*hidden/);
+      expect(html).toContain(shopUi.de.groupLoadError);
+      expect(html).toContain(shopUi.de.noJsGroup);
+      expect(html).toContain('data-built-groups>["camping","outdoor"]</script>');
+      expect(html).toContain('data-product-card-template');
+      expect(html).not.toContain('data-product-card="');
+    });
+  });
+
+  describe('ProductPage group links (Artikelgruppen)', () => {
+    const render = async (lang: 'de' | 'en', product: Product) =>
+      (await container()).renderToString(ProductPage, {
+        props: { lang, product, settings, groups: testGroups },
+        request: new Request(`https://test.digitaluniverse.ch/${lang}/shop/${product.slug}/`),
+      });
+
+    it('links the groups of the product small under the label, in group order; hidden without groups', async () => {
+      const html = await render('de', { ...visible, groups: ['outdoor', 'camping'] });
+      expect(html).toMatch(/data-live-groups[\s\S]*?Gruppen:[\s\S]*?<a href="\/de\/shop\/camping\/"[^>]*>Camping<\/a>, <a href="\/de\/shop\/outdoor\/"[^>]*>Outdoor<\/a>/);
+      expect(await render('en', { ...visible, groups: [] })).toMatch(/<p class="group-links[^"]*"[^>]*hidden/);
     });
   });
 

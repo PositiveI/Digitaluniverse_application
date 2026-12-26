@@ -1,23 +1,24 @@
 ---
-// Shop catalogue /{de,en}/shop/ (E04-REQ-01): stage with pill, title with one gradient highlight
-// and intro, the absence notice if set (E04-REQ-46), then a card per listed product.
-// Hidden products never appear (E04-REQ-06). Products and settings come in as props (tests).
+// Shop start page /{de,en}/shop/ (E04-REQ-01, Artikelgruppen): stage with pill, title with one gradient highlight
+// and intro, the absence notice if set (E04-REQ-46), then ONLY the tiles of the visible groups (image, name, short
+// text, link to the group page); the products are listed on the group pages. Groups and settings come in as props
+// (tests). The live catalogue (scripts/catalog-live.ts) overlays the tiles and adds tiles of groups made after the
+// build from <template data-group-tile-template> with a link to the live route /<lang>/shop/gruppe|group/?id=.
 import Base from '../../layouts/Base.astro';
-import ProductCard from './ProductCard.astro';
+import GroupTile from './GroupTile.astro';
 import AbsenceNote from './AbsenceNote.astro';
 import CartLink from './CartLink.astro';
-import { listedProducts, shopUi, type Product, type ShopSettings } from '../../shop';
+import { shopUi, type Group, type ShopSettings } from '../../shop';
 import type { Lang } from '../../i18n';
 
 interface Props {
   lang: Lang;
-  products: readonly Product[];
+  groups: readonly Group[];
   settings: ShopSettings;
 }
 
-const { lang, products, settings } = Astro.props;
+const { lang, groups, settings } = Astro.props;
 const t = shopUi[lang];
-const listed = listedProducts(products);
 ---
 
 <Base lang={lang} title={t.title} description={t.description} terms>
@@ -30,19 +31,19 @@ const listed = listedProducts(products);
   <div class="wrap absence-wrap">
     <AbsenceNote lang={lang} settings={settings} />
   </div>
-  <section class="products wrap" aria-label={t.productsLabel} data-product-list>
-    {listed.map((product) => <ProductCard product={product} lang={lang} vatNote={settings.vatNote[lang]} />)}
-    <p class="empty" data-shop-empty hidden={listed.length > 0}>{t.empty}</p>
+  <section class="groups wrap" aria-label={t.groupsLabel} data-group-tiles>
+    {groups.map((group) => <GroupTile group={group} lang={lang} />)}
+    <p class="empty" data-shop-empty hidden={groups.length > 0}>{t.groupsEmpty}</p>
   </section>
-  {/* Story 2.5: model of a card for a live product without a static page (filled by catalog-live.ts). */}
-  <template data-product-card-template>
-    <ProductCard lang={lang} vatNote={settings.vatNote[lang]} />
+  {/* Artikelgruppen: model of a tile for a live group without a static page (filled by catalog-live.ts). */}
+  <template data-group-tile-template>
+    <GroupTile lang={lang} />
   </template>
 </Base>
 
 <script>
-  // Story 2.4, E04-REQ-66: live prices, status, texts and order from /data/shop/products.json; Story 2.5: images
-  // and cards of products without a static page (E04-REQ-82, E04-REQ-85/86).
+  // Artikelgruppen: live names, short texts, images and order of the group tiles from /data/shop/products.json;
+  // tiles of groups made after the build link to the live route.
   import { initCatalogLive } from '../../scripts/catalog-live';
   initCatalogLive();
 </script>
@@ -69,7 +70,7 @@ const listed = listedProducts(products);
   .absence-wrap:has(> [data-shop-absence]) {
     padding-bottom: var(--space-8);
   }
-  .products {
+  .groups {
     display: grid;
     grid-template-columns: 1fr;
     gap: 18px;
@@ -84,14 +85,10 @@ const listed = listedProducts(products);
     text-align: center;
     color: var(--ink-muted);
   }
+  /* DESIGN.md: cards from 900 px in three columns, one below. */
   @media (min-width: 900px) {
-    .products {
-      grid-template-columns: repeat(2, 1fr);
-    }
-  }
-  @media (min-width: 1100px) {
-    .products {
-      grid-template-columns: repeat(4, 1fr);
+    .groups {
+      grid-template-columns: repeat(3, 1fr);
     }
   }
   @media (max-width: 899.98px) {

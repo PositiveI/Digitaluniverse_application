@@ -4,10 +4,13 @@
 // change landed in between, the file is written again (at most 3 rounds), so the last file holds the
 // newest state. A failure here never undoes the change: the answer carries publish.ok = false and the
 // admin offers «Erneut veröffentlichen».
+// Artikelgruppen: the same file carries the visible groups (GROUP/<slug>) and the groups of each product; a group
+// change counts on the same revision, so products and groups are always published together.
+import type { StoredGroup } from '../../shared/src/groups.ts';
 import { toPublicCatalog, type StoredProduct } from '../../shared/src/products.ts';
 
 export interface CatalogMeta {
-  /** +1 with every product change (ADD in the change's transaction). */
+  /** +1 with every product or group change (ADD in the change's transaction). */
   readonly revision: number;
   /** Revision of the last catalogue file written; smaller than revision = the shop shows an older state. */
   readonly publishedRevision: number;
@@ -17,6 +20,8 @@ export interface CatalogSource {
   getMeta(): Promise<CatalogMeta>;
   /** All product records (Query PK = PRODUCT, consistent). */
   listProducts(): Promise<StoredProduct[]>;
+  /** All group records (Query PK = GROUP, consistent). */
+  listGroups(): Promise<StoredGroup[]>;
   /** Sets publishedRevision (only upwards) and publishedAt. */
   setPublished(revision: number, at: string): Promise<void>;
 }
@@ -47,9 +52,9 @@ export async function publishCatalog(deps: PublishDeps): Promise<PublishResult> 
   try {
     revision = (await deps.store.getMeta()).revision;
     for (let round = 0; round < PUBLISH_ROUNDS; round++) {
-      const products = await deps.store.listProducts();
+      const [products, groups] = await Promise.all([deps.store.listProducts(), deps.store.listGroups()]);
       const now = deps.now();
-      await deps.bucket.putCatalog(JSON.stringify(toPublicCatalog(products, revision, now)));
+      await deps.bucket.putCatalog(JSON.stringify(toPublicCatalog(products, revision, now, groups)));
       const after = (await deps.store.getMeta()).revision;
       if (after === revision || round === PUBLISH_ROUNDS - 1) {
         // After the last round a newer change keeps publishedRevision below revision; its own publish follows.

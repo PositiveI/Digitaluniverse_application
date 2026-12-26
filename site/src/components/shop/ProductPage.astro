@@ -10,6 +10,8 @@
 // empty and hidden until the live catalogue fills it (scripts/catalog-live.ts initDetailRoute), with the notes
 // «nicht mehr erhältlich» and «lässt sich gerade nicht laden», a <noscript> link to the catalogue and the
 // slugs built as static pages (data-built-slugs: the detail route sends those on with location.replace).
+// Artikelgruppen: under the label a small line «Gruppen: Outdoor, Camping» links the groups of the product (static
+// group page, or the live route for a group without one); hidden when the product is in no visible group.
 import Base from '../../layouts/Base.astro';
 import Price from './Price.astro';
 import SwissOnly from './SwissOnly.astro';
@@ -17,7 +19,7 @@ import AbsenceNote from './AbsenceNote.astro';
 import AddToCart from './AddToCart.astro';
 import CartLink from './CartLink.astro';
 import { checkoutUi } from '../../checkout';
-import { imageSrcset, isOrderable, shopPath, shopUi, type Product, type ShopSettings } from '../../shop';
+import { imageSrcset, isOrderable, productGroupLinks, shopPath, shopUi, type Group, type Product, type ShopSettings } from '../../shop';
 import type { Lang } from '../../i18n';
 
 interface Props {
@@ -27,9 +29,12 @@ interface Props {
   settings: ShopSettings;
   /** Detail route: slugs with a static product page. */
   builtSlugs?: readonly string[];
+  /** Artikelgruppen: the groups with a page in this build. */
+  groups?: readonly Group[];
 }
 
-const { lang, product, settings, builtSlugs = [] } = Astro.props;
+const { lang, product, settings, builtSlugs = [], groups = [] } = Astro.props;
+const groupLinks = product ? productGroupLinks(product, groups) : [];
 const detail = product === undefined;
 const t = shopUi[lang];
 const soldOut = product?.status === 'sold-out';
@@ -87,6 +92,17 @@ const orderable = product ? isOrderable(product) : false;
       </div>
       <div class="info">
         <span class="label">{t.productLabel}</span>
+        <p class="group-links small" data-live-groups data-built-groups={JSON.stringify(groups.map((g) => g.slug))} hidden={groupLinks.length === 0}>
+          <span>{t.productGroups}:</span>
+          <span data-live-group-links>
+            {groupLinks.map((g, i) => (
+              <>
+                {i > 0 && ', '}
+                <a href={shopPath(lang, g.slug)}>{g.name[lang]}</a>
+              </>
+            ))}
+          </span>
+        </p>
         <h1 data-live-name>{product?.name[lang]}</h1>
         <p class="sold-out label" data-sold-out hidden={!soldOut}>{t.soldOut}</p>
         <Price price={product?.price ?? null} shipping={product?.shipping ?? null} lang={lang} vatNote={settings.vatNote[lang]} large />
@@ -184,6 +200,14 @@ const orderable = product ? isOrderable(product) : false;
   }
   h1 {
     margin: 0;
+  }
+  .group-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin: calc(-1 * var(--space-2)) 0 0;
+    font-size: var(--text-small);
+    color: var(--ink-muted);
   }
   .sold-out {
     align-self: flex-start;

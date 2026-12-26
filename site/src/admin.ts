@@ -10,6 +10,7 @@ import {
   checkProductInput,
   DEFAULT_SHIPPING,
   formatAmount,
+  groupsOf,
   formatChf,
   imageUrl,
   LIMITS,
@@ -64,12 +65,17 @@ export const productPath = (slug: string) => `${PRODUCTS_PATH}/${slug}`;
 /** Editor of a new product (Story 2.5); no product may take the slug «neu». */
 export const NEW_PRODUCT_PATH = productPath(NEW_PRODUCT_SLUG);
 export const orderPath = (orderNumber: string) => `/admin/orders/${orderNumber}`;
+/** Page «Gruppen» (Artikelgruppen); the editor lives at /admin/gruppen/<slug>, a new group at /admin/gruppen/neu. */
+export const GROUPS_PATH = '/admin/gruppen';
+export const groupPath = (slug: string) => `${GROUPS_PATH}/${slug}`;
+export const NEW_GROUP_PATH = groupPath(NEW_PRODUCT_SLUG);
 
 export const adminText = {
   title: 'Verwaltung',
   navLabel: 'Verwaltung',
   navOrders: 'Bestellungen',
   navProducts: 'Artikel',
+  navGroups: 'Gruppen',
   navMetrics: 'Kennzahlen',
   logout: 'Abmelden',
   loginLabel: 'Digital Universe · Verwaltung',
@@ -213,6 +219,9 @@ export type Route =
   | { view: 'products' }
   | { view: 'product'; slug: string }
   | { view: 'product-new' }
+  | { view: 'groups' }
+  | { view: 'group'; slug: string }
+  | { view: 'group-new' }
   | { view: 'notfound' };
 
 export function parseRoute(pathname: string): Route {
@@ -223,6 +232,10 @@ export function parseRoute(pathname: string): Route {
   if (path === NEW_PRODUCT_PATH) return { view: 'product-new' };
   const product = /^\/admin\/artikel\/([^/]+)$/.exec(path);
   if (product) return SLUG.test(product[1]) ? { view: 'product', slug: product[1] } : { view: 'notfound' };
+  if (path === GROUPS_PATH) return { view: 'groups' };
+  if (path === NEW_GROUP_PATH) return { view: 'group-new' };
+  const group = /^\/admin\/gruppen\/([^/]+)$/.exec(path);
+  if (group) return SLUG.test(group[1]) ? { view: 'group', slug: group[1] } : { view: 'notfound' };
   const m = /^\/admin\/orders\/(DU-\d{4}-\d{4,})$/.exec(path);
   if (m) return { view: 'order', orderNumber: m[1] };
   return { view: 'notfound' };
@@ -672,6 +685,8 @@ export interface ProductBody {
   readonly short: Record<Lang, string>;
   readonly description: Record<Lang, string[]>;
   readonly images: StoredImage[];
+  /** Artikelgruppen: the slugs of the groups, sorted; left out = the stored groups stay. */
+  readonly groups?: string[];
 }
 
 export const productText = {
@@ -786,6 +801,13 @@ export const productText = {
   logError: 'Das Protokoll lässt sich gerade nicht laden.',
   seedActor: 'Übernahme',
   view: 'Ansehen ↗',
+  /** Artikelgruppen: checkboxes in the editor. */
+  sectionGroups: 'Gruppen',
+  groupsLead: 'Der Artikel erscheint auf der Seite jeder gewählten Gruppe. Ohne Gruppe steht er auf keiner Gruppenseite.',
+  groupsLoading: 'Gruppen werden geladen …',
+  groupsEmpty: 'Noch keine Gruppen. Leg sie unter «Gruppen» an.',
+  groupsLoadError: 'Die Gruppen lassen sich gerade nicht laden. Die Zuordnung bleibt, wie sie gespeichert ist.',
+  groupHidden: '(verborgen)',
 } as const;
 
 export const productStatusLabel: Readonly<Record<ProductStatus, string>> = {
@@ -1060,6 +1082,8 @@ export interface ProductForm {
   readonly short: Record<Lang, string>;
   readonly description: Record<Lang, string>;
   readonly images: readonly FormImage[];
+  /** Artikelgruppen: slugs of the checked groups, sorted. */
+  readonly groups: readonly string[];
 }
 
 export function storedSlot(image: StoredImage): FormImage {
@@ -1085,6 +1109,7 @@ export function formFromProduct(product: StoredProduct): ProductForm {
     short: { de: product.short.de, en: product.short.en },
     description: { de: paragraphsToText(product.description.de), en: paragraphsToText(product.description.en) },
     images: product.images.map(storedSlot),
+    groups: [...groupsOf(product)].sort(),
   };
 }
 
@@ -1099,6 +1124,7 @@ export function emptyForm(): ProductForm {
     short: { de: '', en: '' },
     description: { de: '', en: '' },
     images: [],
+    groups: [],
   };
 }
 
@@ -1116,6 +1142,7 @@ function normalizedForm(form: ProductForm) {
     short: trimPair(form.short),
     description: { de: textToParagraphs(form.description.de), en: textToParagraphs(form.description.en) },
     images: form.images.map((i) => [i.kind, i.id ?? i.key, trimPair(i.alt), i.rendering]),
+    groups: [...form.groups].sort(),
   };
 }
 
@@ -1139,6 +1166,7 @@ export function formBody(form: ProductForm, product: StoredProduct | undefined, 
     name: trimPair(form.name),
     short: trimPair(form.short),
     description: { de: textToParagraphs(form.description.de), en: textToParagraphs(form.description.en) },
+    groups: [...new Set(form.groups)].sort(),
   };
   if (!product) return { slug: form.slug.trim(), ...common, images: [] };
   return {
@@ -1220,6 +1248,7 @@ export function fieldLabel(path: string): string {
   if (path === 'status') return productText.statusLegend;
   if (path === 'slug') return productText.address;
   if (path === 'order') return 'Position';
+  if (path === 'groups') return productText.sectionGroups;
   return path;
 }
 
@@ -1235,6 +1264,7 @@ export function fieldId(path: string): string {
   if (path === 'shipping') return 'f-shipping';
   if (path === 'status') return 'f-status-visible';
   if (path === 'slug') return 'f-slug';
+  if (path === 'groups') return 'f-groups';
   return 'f-images';
 }
 
@@ -1250,6 +1280,8 @@ export const slugText = {
    * read) a neutral text. A deleted product's address is free again, so this never names a deleted one.
    */
   taken: (name?: string) => (name ? `Diese Adresse hat schon «${name}». Wähl eine andere.` : 'Diese Adresse ist schon vergeben. Wähl eine andere.'),
+  /** Artikelgruppen: product and group pages share /<lang>/shop/<slug>/ (API code slug_taken). */
+  takenByGroup: 'Diese Adresse hat schon eine Gruppe. Wähl eine andere.',
 } as const;
 
 /** Text of a slug the API or the browser refuses (format or reserved). */
@@ -1325,6 +1357,7 @@ export function fieldErrorMessage(path: string, kind: ProductErrorKind, body?: P
   }
   if (path === 'status') return 'Wähl einen Status.';
   if (path === 'order') return 'Diese Position hat schon ein anderer Artikel. Lade die Liste neu.';
+  if (path === 'groups') return 'Eine gewählte Gruppe gibt es nicht mehr. Lade den Artikel neu.';
   return 'Diese Angabe stimmt nicht.';
 }
 
@@ -1533,6 +1566,8 @@ export function parseProductDraft(
   images: readonly StoredImage[],
   /** Story 2.6: shipping of a draft kept before the field existed: the product's, or «5.00» for a new one. */
   shipping: string = DEFAULT_SHIPPING_TEXT,
+  /** Artikelgruppen: groups of a draft kept before the checkboxes existed: the product's. */
+  groups: readonly string[] = [],
 ): ProductForm | undefined {
   if (!text) return undefined;
   try {
@@ -1543,6 +1578,7 @@ export function parseProductDraft(
       typeof v === 'object' && v !== null && typeof (v as Record<string, unknown>).de === 'string' && typeof (v as Record<string, unknown>).en === 'string';
     if (!['visible', 'sold-out', 'hidden'].includes(f.status as string) || typeof f.price !== 'string' || typeof f.slug !== 'string') return undefined;
     if (f.shipping !== undefined && typeof f.shipping !== 'string') return undefined;
+    if (f.groups !== undefined && !(Array.isArray(f.groups) && f.groups.every((g) => typeof g === 'string' && SLUG.test(g)))) return undefined;
     if (!pair(f.name) || !pair(f.short) || !pair(f.description)) return undefined;
     if (!Array.isArray(f.images) || f.images.length > MAX_IMAGES) return undefined;
     const slots: FormImage[] = [];
@@ -1564,6 +1600,7 @@ export function parseProductDraft(
       short: { de: f.short.de, en: f.short.en },
       description: { de: f.description.de, en: f.description.en },
       images: slots,
+      groups: Array.isArray(f.groups) ? [...new Set(f.groups as string[])].sort() : [...groups].sort(),
     };
   } catch {
     return undefined;
@@ -1590,7 +1627,9 @@ export function leaveText(path: string): string {
         ? adminText.navMetrics
         : route.view === 'products' || route.view === 'product' || route.view === 'product-new'
           ? adminText.navProducts
-          : '';
+          : route.view === 'groups' || route.view === 'group' || route.view === 'group-new'
+            ? adminText.navGroups
+            : '';
   return target ? `Wenn du jetzt zu «${target}» wechselst, gehen sie verloren.` : 'Wenn du jetzt wechselst, gehen sie verloren.';
 }
 
@@ -1612,6 +1651,7 @@ export const changedFieldLabel: Readonly<Record<string, string>> = {
   description: 'Beschreibung',
   images: 'Bilder',
   order: 'Reihenfolge',
+  groups: 'Gruppen',
 };
 
 const actionLabel: Readonly<Record<ProductLogEntry['action'], string>> = {

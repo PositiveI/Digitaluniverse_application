@@ -3,14 +3,20 @@
 // site build when no public catalogue is available (fallback, AD-35), so both use the same image URLs.
 // Node only (fs, crypto).
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { imageKey, listingBlockers, toPublicCatalog, validateProductData, type PublicCatalog, type StoredImage, type StoredProduct } from './products.ts';
+import { groupListingBlockers, validateGroupData, type StoredGroup } from './groups.ts';
+import { imageKey, listingBlockers, toPublicCatalog, toPublicGroups, validateProductData, type PublicCatalog, type StoredImage, type StoredProduct } from './products.ts';
 
 /** Who wrote a seeded record (log entry «by», record «updatedBy»); the admin shows «Übernahme». */
 export const SEED_ACTOR = 'seed';
 /** Version of the seed data; the custom resource only seeds again when this grows (AD-40). */
 export const SEED_VERSION = 1;
+/**
+ * Version of the group seed (Artikelgruppen, content/groups/): its own marker SEED/groups, so the groups are
+ * seeded once on stages whose products were seeded long ago.
+ */
+export const GROUP_SEED_VERSION = 1;
 
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
@@ -82,6 +88,7 @@ export function seedProducts(contentDir: string, options: { wwwRules: boolean; n
       short: data.short,
       description: { de: [...data.description.de], en: [...data.description.en] },
       images: stored,
+      groups: [...data.groups].sort(),
       version: 1,
       createdAt: at,
       updatedAt: at,
@@ -93,9 +100,37 @@ export function seedProducts(contentDir: string, options: { wwwRules: boolean; n
 }
 
 /**
+ * Artikelgruppen: the group records of content/groups/*.json, by order: version 1, updatedBy «seed», no image.
+ * A group that may not be visible (www rules: PLATZHALTER) is stored hidden, like a product.
+ */
+export function seedGroups(contentDir: string, options: { wwwRules: boolean; now: Date }): StoredGroup[] {
+  const dir = join(contentDir, 'groups');
+  if (!existsSync(dir)) return [];
+  const at = options.now.toISOString();
+  return readdirSync(dir)
+    .filter((n) => n.endsWith('.json'))
+    .sort()
+    .map((name) => {
+      const data = validateGroupData(name.replace(/.json$/, ''), JSON.parse(readFileSync(join(dir, name), 'utf8')) as unknown);
+      const group: StoredGroup = { ...data, version: 1, createdAt: at, updatedAt: at, updatedBy: SEED_ACTOR };
+      return groupListingBlockers(group, { wwwRules: options.wwwRules }).length > 0 ? { ...group, status: 'hidden' as const } : group;
+    })
+    .sort((a, b) => a.order - b.order || (a.slug < b.slug ? -1 : 1));
+}
+
+/**
  * The public catalogue of the seed mapping (revision 0): what the site builds from when no published
  * catalogue is available (DU_CATALOG_URL unset or 404, AD-35). Today every product is hidden there.
  */
 export function fallbackCatalog(contentDir: string, options: { wwwRules: boolean; now: Date }): PublicCatalog {
-  return toPublicCatalog(seedProducts(contentDir, options).products, 0, options.now);
+  return toPublicCatalog(seedProducts(contentDir, options).products, 0, options.now, seedGroups(contentDir, options));
+}
+
+/**
+ * Artikelgruppen: a published catalogue without groups (published before the groups existed, e.g. the live test
+ * catalogue until the first deploy with groups) gets the groups of content/groups/ with the seed rules; its products
+ * count in INITIAL_GROUP already (parsePublicCatalog). A catalogue with groups stays as it is.
+ */
+export function withSeedGroups(catalog: PublicCatalog, contentDir: string, options: { wwwRules: boolean; now: Date }): PublicCatalog {
+  return catalog.groups ? catalog : { ...catalog, groups: toPublicGroups(seedGroups(contentDir, options)) };
 }

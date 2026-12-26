@@ -1,6 +1,7 @@
 // Product file contract (AD-15): content/products/<slug>.json, checked the same way by the site build
 // (site/src/shop.ts adds the image files) and by the order API (catalogue bundled into the Lambda).
 // No Astro, no Node API: this module also runs in the browser (shop scripts).
+import type { StoredGroup } from './groups.ts';
 
 export const langs = ['de', 'en'] as const;
 export type Lang = (typeof langs)[number];
@@ -30,6 +31,9 @@ export const RESERVED_SLUGS = [
   'enterprise-architecture',
   'artikel',
   'item',
+  // Artikelgruppen: live route of a group without a static page (/de/shop/gruppe/?id=<slug>, /en/shop/group/?id=).
+  'gruppe',
+  'group',
 ] as const;
 
 /** The admin route of a new product (/admin/artikel/neu): no product may take it either (Story 2.5). */
@@ -46,7 +50,7 @@ export function slugProblem(slug: string): 'format' | 'reserved' | undefined {
 
 export const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** Keys of a product file and of an image entry; any other key (typo, unsupported field) fails the build. */
-export const PRODUCT_KEYS = ['slug', 'order', 'status', 'price', 'shipping', 'name', 'short', 'description', 'images'];
+export const PRODUCT_KEYS = ['slug', 'order', 'status', 'price', 'shipping', 'name', 'short', 'description', 'images', 'groups'];
 export const IMAGE_KEYS = ['file', 'alt', 'rendering'];
 /** At most this many images per product (one large, two small on the product page). */
 export const MAX_IMAGES = 3;
@@ -75,6 +79,8 @@ export interface ProductData {
   readonly short: Record<Lang, string>;
   readonly description: Record<Lang, readonly string[]>;
   readonly images: readonly ProductImageData[];
+  /** Artikelgruppen: slugs of the groups the product belongs to (optional in the file, [] when left out). */
+  readonly groups: readonly string[];
 }
 
 /** What the order API and the checkout need of a product. */
@@ -180,6 +186,9 @@ export function validateProductData(fileName: string, data: unknown): ProductDat
     return { file: entry.file, alt: langTexts(file, `images[${i}].alt`, entry.alt), ...(entry.rendering ? { rendering: true as const } : {}) };
   });
 
+  const groups = data.groups ?? [];
+  if (!isGroupList(groups)) productFail(file, `groups must list distinct group slugs (at most ${LIMITS.groups}), or be left out`);
+
   return {
     slug,
     order,
@@ -190,7 +199,23 @@ export function validateProductData(fileName: string, data: unknown): ProductDat
     short,
     description,
     images,
+    groups: [...groups],
   };
+}
+
+/** Artikelgruppen: an array of distinct valid slugs, at most LIMITS.groups (existence is checked by the API). */
+export function isGroupList(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= LIMITS.groups &&
+    value.every((slug) => typeof slug === 'string' && SLUG.test(slug)) &&
+    new Set(value).size === value.length
+  );
+}
+
+/** Group slugs of a product record; a record stored before Artikelgruppen has none until the migration. */
+export function groupsOf(product: { readonly groups?: readonly string[] }): readonly string[] {
+  return product.groups ?? [];
 }
 
 /**
@@ -252,7 +277,15 @@ export const LIMITS = {
   shippingMax: 1_000_000,
   orderMax: 100_000,
   products: 50,
+  /** Artikelgruppen: at most this many groups in the shop (and per product). */
+  groups: 30,
 } as const;
+
+/**
+ * Artikelgruppen: the group every product stored before the groups existed belongs to (migration
+ * groups-outdoor-initial); a published catalogue without groups (published before) counts its products in it.
+ */
+export const INITIAL_GROUP = 'outdoor';
 
 /** Image ids are ULIDs (spine convention «IDs»), Crockford base 32. */
 export const IMAGE_ID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -371,6 +404,11 @@ export interface ProductInput {
   readonly short: Record<Lang, string>;
   readonly description: Record<Lang, readonly string[]>;
   readonly images: readonly StoredImage[];
+  /**
+   * Artikelgruppen: sorted group slugs. Optional in the form (left out: a PUT keeps the stored groups, a create
+   * starts without); a record stored before the groups lacks it until the migration (read it with groupsOf).
+   */
+  readonly groups?: readonly string[];
 }
 
 /** A product record PRODUCT/<slug> (contract ProductAdmin). */
@@ -395,7 +433,7 @@ export type InputCheck =
     }
   | { readonly ok: false; readonly code: 'invalid_request' | 'invalid_product'; readonly fields: string[] };
 
-const INPUT_KEYS = ['slug', 'order', 'status', 'price', 'shipping', 'name', 'short', 'description', 'images'];
+const INPUT_KEYS = ['slug', 'order', 'status', 'price', 'shipping', 'name', 'short', 'description', 'images', 'groups'];
 const STORED_IMAGE_KEYS = ['id', 'ext', 'width', 'height', 'alt', 'rendering'];
 
 function unknownKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
@@ -442,6 +480,8 @@ export function checkProductInput(input: unknown, stored?: StoredProduct): Input
   // Story 2.6: the key is required (a form without it is an old client), null or 0..shippingMax Rappen.
   const shipping = input.shipping;
   if (shipping !== null && !isShippingAmount(shipping)) fields.push('shipping');
+  // Artikelgruppen: optional; distinct slugs (whether the groups exist is the API's check).
+  if (input.groups !== undefined && !isGroupList(input.groups)) fields.push('groups');
 
   const texts = (field: string, value: unknown, max: number): Record<Lang, string> => {
     const out = { de: '', en: '' };
@@ -526,6 +566,7 @@ export function checkProductInput(input: unknown, stored?: StoredProduct): Input
       short,
       description,
       images,
+      ...(input.groups !== undefined ? { groups: [...(input.groups as string[])].sort() } : {}),
     },
     newImageIds,
     removedImages: stored ? stored.images.filter((image) => !kept.has(image.id)) : [],
@@ -618,26 +659,89 @@ export interface PublicProduct {
   readonly short: Record<Lang, string>;
   readonly description: Record<Lang, readonly string[]>;
   readonly images: readonly PublicImage[];
+  /**
+   * Artikelgruppen: slugs of the visible groups of the product, in group order. A catalogue published before the
+   * groups has none: parsePublicCatalog then counts every product in INITIAL_GROUP (like the migration).
+   */
+  readonly groups: readonly string[];
 }
 
-/** /data/shop/products.json. `hidden` lists hidden slugs only (checkout «Nicht mehr im Shop.», deviation 3). */
+/** Artikelgruppen: a visible group of the public catalogue (hidden groups are left out). */
+export interface PublicGroup {
+  readonly slug: string;
+  readonly order: number;
+  readonly name: Record<Lang, string>;
+  /** Text of the tile on /<lang>/shop/. */
+  readonly short: Record<Lang, string>;
+  /** Paragraphs of the group page, none allowed. */
+  readonly description: Record<Lang, readonly string[]>;
+  /** Optional ('' = from the name). */
+  readonly seoTitle: Record<Lang, string>;
+  /** Optional ('' = from the short text). */
+  readonly seoDescription: Record<Lang, string>;
+  readonly image: PublicImage | null;
+}
+
+/**
+ * /data/shop/products.json. `hidden` lists hidden slugs only (checkout «Nicht mehr im Shop.», deviation 3).
+ * Artikelgruppen extend the file without a new schema: `groups` (visible groups by order) and `groups` per
+ * product. Readers before the groups ignore both; a file without `groups` (published before) parses with
+ * groups undefined, and the build then takes the groups of content/groups/.
+ */
 export interface PublicCatalog {
   readonly schema: 1;
   readonly revision: number;
   readonly generatedAt: string;
   readonly products: readonly PublicProduct[];
   readonly hidden: readonly string[];
+  readonly groups?: readonly PublicGroup[];
 }
 
-function byOrder(a: { order: number; slug: string }, b: { order: number; slug: string }): number {
+export function byOrder(a: { order: number; slug: string }, b: { order: number; slug: string }): number {
   return a.order - b.order || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0);
+}
+
+/** The public image of a stored image of a product or group (both live below data/shop/img/<slug>/). */
+function publicImage(slug: string, image: StoredImage): PublicImage {
+  return {
+    src: imageUrl(slug, image, 'l'),
+    srcSmall: imageUrl(slug, image, 's'),
+    width: image.width,
+    height: image.height,
+    alt: { de: image.alt.de, en: image.alt.en },
+  };
+}
+
+/** Artikelgruppen: the visible groups of the records by order, never version, log data or hidden groups. */
+export function toPublicGroups(groups: readonly StoredGroup[]): PublicGroup[] {
+  return groups
+    .filter((g) => g.status === 'visible')
+    .slice()
+    .sort(byOrder)
+    .map((g) => ({
+      slug: g.slug,
+      order: g.order,
+      name: { de: g.name.de, en: g.name.en },
+      short: { de: g.short.de, en: g.short.en },
+      description: { de: [...g.description.de], en: [...g.description.en] },
+      seoTitle: { de: g.seoTitle.de, en: g.seoTitle.en },
+      seoDescription: { de: g.seoDescription.de, en: g.seoDescription.en },
+      image: g.image ? publicImage(g.slug, g.image) : null,
+    }));
 }
 
 /**
  * The public catalogue of all records: only visible and sold-out, by order, image URLs instead of keys,
  * never version, updatedBy, createdAt, rendering or the log; hidden products only as slug.
  */
-export function toPublicCatalog(products: readonly StoredProduct[], revision: number, now: Date): PublicCatalog {
+export function toPublicCatalog(products: readonly StoredProduct[], revision: number, now: Date, groups?: readonly StoredGroup[]): PublicCatalog {
+  const publicGroups = groups ? toPublicGroups(groups) : undefined;
+  // A product names only visible groups, in group order (a hidden or deleted group drops out).
+  const groupRank = new Map((publicGroups ?? []).map((g, i) => [g.slug, i]));
+  const productGroups = (p: StoredProduct) =>
+    groupsOf(p)
+      .filter((slug) => groupRank.has(slug))
+      .sort((a, b) => groupRank.get(a)! - groupRank.get(b)!);
   const listed = products
     .filter((p): p is StoredProduct & { status: 'visible' | 'sold-out' } => p.status !== 'hidden')
     .slice()
@@ -652,26 +756,64 @@ export function toPublicCatalog(products: readonly StoredProduct[], revision: nu
         name: { de: p.name.de, en: p.name.en },
         short: { de: p.short.de, en: p.short.en },
         description: { de: [...p.description.de], en: [...p.description.en] },
-        images: p.images.map((image) => ({
-          src: imageUrl(p.slug, image, 'l'),
-          srcSmall: imageUrl(p.slug, image, 's'),
-          width: image.width,
-          height: image.height,
-          alt: { de: image.alt.de, en: image.alt.en },
-        })),
+        images: p.images.map((image) => publicImage(p.slug, image)),
+        groups: publicGroups ? productGroups(p) : [],
       }),
     );
   const hidden = products
     .filter((p) => p.status === 'hidden')
     .map((p) => p.slug)
     .sort();
-  return { schema: 1, revision, generatedAt: now.toISOString(), products: listed, hidden };
+  return { schema: 1, revision, generatedAt: now.toISOString(), products: listed, hidden, ...(publicGroups ? { groups: publicGroups } : {}) };
 }
 
 const IMAGE_SRC = /^\/data\/shop\/img\/[a-z0-9-]+\/[0-9A-Za-z_-]+\.(?:webp|jpg|png)$/;
 
 function textPair(value: unknown): value is Record<Lang, string> {
   return isRecord(value) && langs.every((lang) => typeof value[lang] === 'string');
+}
+
+function paragraphPair(value: unknown): value is Record<Lang, string[]> {
+  return isRecord(value) && langs.every((lang) => Array.isArray(value[lang]) && (value[lang] as unknown[]).every((x) => typeof x === 'string'));
+}
+
+function parsePublicImage(i: unknown): PublicImage | undefined {
+  if (!isRecord(i) || typeof i.src !== 'string' || typeof i.srcSmall !== 'string') return undefined;
+  if (!IMAGE_SRC.test(i.src) || !IMAGE_SRC.test(i.srcSmall)) return undefined;
+  if (!positiveInt(i.width) || !positiveInt(i.height) || !textPair(i.alt)) return undefined;
+  return { src: i.src, srcSmall: i.srcSmall, width: i.width, height: i.height, alt: { de: i.alt.de, en: i.alt.en } };
+}
+
+/** Artikelgruppen: the groups of a catalogue file; undefined when one of them is not a valid group. */
+export function parsePublicGroups(json: unknown): PublicGroup[] | undefined {
+  if (!Array.isArray(json)) return undefined;
+  const groups: PublicGroup[] = [];
+  for (const g of json as unknown[]) {
+    if (!isRecord(g) || typeof g.slug !== 'string' || !SLUG.test(g.slug)) return undefined;
+    if (typeof g.order !== 'number' || !Number.isInteger(g.order)) return undefined;
+    if (!textPair(g.name) || !textPair(g.short) || !paragraphPair(g.description)) return undefined;
+    const seoTitle = g.seoTitle === undefined ? { de: '', en: '' } : g.seoTitle;
+    const seoDescription = g.seoDescription === undefined ? { de: '', en: '' } : g.seoDescription;
+    if (!textPair(seoTitle) || !textPair(seoDescription)) return undefined;
+    let image: PublicImage | null = null;
+    if (g.image !== undefined && g.image !== null) {
+      const parsed = parsePublicImage(g.image);
+      if (!parsed) return undefined;
+      image = parsed;
+    }
+    groups.push({
+      slug: g.slug,
+      order: g.order,
+      name: { de: g.name.de, en: g.name.en },
+      short: { de: g.short.de, en: g.short.en },
+      description: { de: [...g.description.de], en: [...g.description.en] },
+      seoTitle: { de: seoTitle.de, en: seoTitle.en },
+      seoDescription: { de: seoDescription.de, en: seoDescription.en },
+      image,
+    });
+  }
+  if (new Set(groups.map((g) => g.slug)).size !== groups.length) return undefined;
+  return groups;
 }
 
 /**
@@ -681,6 +823,8 @@ function textPair(value: unknown): value is Record<Lang, string> {
 export function parsePublicCatalog(json: unknown): PublicCatalog | undefined {
   if (!isRecord(json) || json.schema !== 1 || !Number.isInteger(json.revision) || typeof json.generatedAt !== 'string') return undefined;
   if (!Array.isArray(json.products)) return undefined;
+  const groups = json.groups === undefined ? undefined : parsePublicGroups(json.groups);
+  if (json.groups !== undefined && !groups) return undefined;
   const hidden = json.hidden === undefined ? [] : json.hidden;
   if (!Array.isArray(hidden) || hidden.some((s) => typeof s !== 'string' || !SLUG.test(s))) return undefined;
   const products: PublicProduct[] = [];
@@ -699,11 +843,15 @@ export function parsePublicCatalog(json: unknown): PublicCatalog | undefined {
     if (!Array.isArray(p.images) || p.images.length === 0 || p.images.length > MAX_IMAGES) return undefined;
     const images: PublicImage[] = [];
     for (const i of p.images as unknown[]) {
-      if (!isRecord(i) || typeof i.src !== 'string' || typeof i.srcSmall !== 'string') return undefined;
-      if (!IMAGE_SRC.test(i.src) || !IMAGE_SRC.test(i.srcSmall)) return undefined;
-      if (!positiveInt(i.width) || !positiveInt(i.height) || !textPair(i.alt)) return undefined;
-      images.push({ src: i.src, srcSmall: i.srcSmall, width: i.width, height: i.height, alt: { de: i.alt.de, en: i.alt.en } });
+      const image = parsePublicImage(i);
+      if (!image) return undefined;
+      images.push(image);
     }
+    // Artikelgruppen: a file with groups names them per product (unknown slugs drop out); a file published before
+    // the groups counts every product in INITIAL_GROUP, like the migration groups-outdoor-initial.
+    if (p.groups !== undefined && !(Array.isArray(p.groups) && p.groups.every((s) => typeof s === 'string'))) return undefined;
+    const known = groups ? new Set(groups.map((g) => g.slug)) : undefined;
+    const productGroups = known ? ((p.groups ?? []) as string[]).filter((s) => known.has(s)) : ((p.groups as string[] | undefined) ?? [INITIAL_GROUP]);
     products.push({
       slug: p.slug,
       order: p.order,
@@ -714,7 +862,15 @@ export function parsePublicCatalog(json: unknown): PublicCatalog | undefined {
       short: { de: p.short.de, en: p.short.en },
       description: { de: [...(d.de as string[])], en: [...(d.en as string[])] },
       images,
+      groups: [...new Set(productGroups)],
     });
   }
-  return { schema: 1, revision: json.revision as number, generatedAt: json.generatedAt, products, hidden: [...hidden] as string[] };
+  return {
+    schema: 1,
+    revision: json.revision as number,
+    generatedAt: json.generatedAt,
+    products,
+    hidden: [...hidden] as string[],
+    ...(groups ? { groups } : {}),
+  };
 }

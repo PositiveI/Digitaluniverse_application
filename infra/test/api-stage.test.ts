@@ -205,7 +205,7 @@ describe('Story 2.4: shop bucket, products-admin and seed (AD-34, AD-39, AD-40)'
         template.hasResourceProperties('AWS::Logs::LogGroup', { LogGroupName: `/aws/lambda/du-${stage}-${name}`, RetentionInDays: 30 });
       }
       // Story 2.6, E04-REQ-106: the property migrations triggers the one Update that sets shipping 500.
-      template.hasResourceProperties('Custom::ProductsSeed', { seedVersion: 1, migrations: ['shipping-default-500'], ServiceToken: Match.anyValue() });
+      template.hasResourceProperties('Custom::ProductsSeed', { seedVersion: 1, migrations: ['shipping-default-500', 'groups-outdoor-initial'], ServiceToken: Match.anyValue() });
     }
   });
 
@@ -230,7 +230,7 @@ describe('Story 2.4: shop bucket, products-admin and seed (AD-34, AD-39, AD-40)'
     );
     for (const forbidden of ['dynamodb:Scan', 'dynamodb:BatchWriteItem', 'dynamodb:*', 's3:*', 'ses:SendEmail']) expect(actions).not.toContain(forbidden);
     expect(statements.find((s) => s.Sid === 'ProductsTable')!.Condition).toEqual({
-      'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PRODUCT', 'PRODUCTLOG#*', 'CATALOG'] },
+      'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PRODUCT', 'PRODUCTLOG#*', 'CATALOG', 'GROUP', 'GROUPLOG#*'] },
     });
     expect(JSON.stringify(statements)).not.toContain('ORDER#');
     expect(JSON.stringify(statements)).not.toContain('/index/');
@@ -260,9 +260,9 @@ describe('Story 2.4: shop bucket, products-admin and seed (AD-34, AD-39, AD-40)'
     const actions = actionsOf(statements);
     expect(actions).toEqual(['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:Query', 's3:PutObject'].sort());
     expect(statements.find((s) => s.Sid === 'SeedTable')!.Condition).toEqual({
-      'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PRODUCT', 'PRODUCTLOG#*', 'CATALOG', 'SEED'] },
+      'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PRODUCT', 'PRODUCTLOG#*', 'CATALOG', 'GROUP', 'GROUPLOG#*', 'SEED'] },
     });
-    expect(statements.find((s) => s.Sid === 'SeedListProducts')!.Condition).toEqual({ 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PRODUCT'] } });
+    expect(statements.find((s) => s.Sid === 'SeedListProducts')!.Condition).toEqual({ 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PRODUCT', 'GROUP'] } });
   });
 
   it('orders-admin keeps its rights (no products, no bucket)', () => {
@@ -332,7 +332,7 @@ describe('admin user pool (AD-21, E04-REQ-24/58)', () => {
 describe('HTTP API', () => {
   it('POST /api/orders public; admin routes after contract.yaml plus the catch-all, each with the JWT authorizer', () => {
     expect([API_RATE_LIMIT, API_BURST_LIMIT]).toEqual([10, 20]);
-    api.resourceCountIs('AWS::ApiGatewayV2::Route', 15);
+    api.resourceCountIs('AWS::ApiGatewayV2::Route', 22);
     const publicRoute = Object.values(api.findResources('AWS::ApiGatewayV2::Route', { Properties: { RouteKey: 'POST /api/orders' } }))[0];
     expect([undefined, 'NONE']).toContain(publicRoute.Properties.AuthorizationType);
     for (const routeKey of [
@@ -352,6 +352,14 @@ describe('HTTP API', () => {
       // Story 2.5, E04-REQ-83 «Hochladen nur mit Login»: create and image upload behind the authorizer as well.
       'POST /api/admin/products',
       'POST /api/admin/products/{slug}/images',
+      // Artikelgruppen: same function, same authorizer, no new resource type.
+      'GET /api/admin/groups',
+      'POST /api/admin/groups',
+      'GET /api/admin/groups/{slug}',
+      'PUT /api/admin/groups/{slug}',
+      'DELETE /api/admin/groups/{slug}',
+      'GET /api/admin/groups/{slug}/history',
+      'POST /api/admin/groups/{slug}/image',
     ]) {
       api.hasResourceProperties('AWS::ApiGatewayV2::Route', { RouteKey: routeKey, AuthorizationType: 'JWT', AuthorizerId: Match.anyValue() });
     }

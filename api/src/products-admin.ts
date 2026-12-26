@@ -19,9 +19,19 @@
 // - Story 2.6: `price` is Rappen without shipping; new field `shipping` (Rappen 0..1'000'000, null only while
 //   hidden) in ProductInput/ProductAdmin, required key of the form (else invalid_product [shipping]), listed
 //   without it → product_not_listable [shipping]; the log names `shipping` in `changed`.
+// Artikelgruppen (same Lambda, same table and bucket): /api/admin/groups* lists, reads, creates, changes and
+// deletes group records GROUP/<slug> (If-Match, 409 version_conflict, log GROUPLOG#<slug>, revision + 1, publish),
+// hands out presigned POSTs for the one group image (same pipeline and checks as product images, objects below
+// data/shop/img/<slug>/: group and product slugs never collide), and checks the `groups` of a product form against
+// the stored groups. Codes: 400 slug_taken (a group slug equal to a product slug or the other way round),
+// group_exists, groups_full, invalid_group, group_not_listable (PLATZHALTER on www), group_not_empty (delete while
+// products still name the group, with the products in the answer).
 // Logs hold only slug, action, versions and error code, never product texts.
+import { checkGroupInput, groupListingBlockers, type StoredGroup } from '../../shared/src/groups.ts';
 import {
+  byOrder as catalogOrder,
   checkProductInput,
+  groupsOf,
   EXT_TYPES,
   IMAGE_EDGE,
   imageExts,
@@ -70,6 +80,12 @@ export type ProductErrorCode =
   | 'too_many_images'
   | 'invalid_image'
   | 'publish_failed'
+  | 'slug_taken'
+  | 'group_exists'
+  | 'groups_full'
+  | 'invalid_group'
+  | 'group_not_listable'
+  | 'group_not_empty'
   | 'internal';
 
 const MESSAGES: Record<ProductErrorCode, string> = {
@@ -86,6 +102,12 @@ const MESSAGES: Record<ProductErrorCode, string> = {
   too_many_images: 'The product has 3 images already: replace one (replaces) or remove one first.',
   invalid_image: 'An uploaded image is missing, incomplete or not the image type it claims, see fields.',
   publish_failed: 'The public catalogue could not be written, try again.',
+  slug_taken: 'The slug is the address of a product or a group already (/<lang>/shop/<slug>/ is shared).',
+  group_exists: 'A group with this slug exists already (the slug of a deleted group can be used again).',
+  groups_full: `The shop holds at most ${LIMITS.groups} groups.`,
+  invalid_group: 'The group fails the checks, see fields.',
+  group_not_listable: 'The group may not be visible with these texts, see fields.',
+  group_not_empty: 'Products are still assigned to the group: remove it from them first, see products.',
   internal: 'Internal error, try again.',
 };
 
@@ -118,7 +140,36 @@ export interface ReorderItem {
   readonly changed: boolean;
 }
 
-export interface ProductStore extends CatalogSource {
+/** One entry of GROUPLOG#<slug> (Artikelgruppen, like ProductLogEntry). */
+export interface GroupLogEntry {
+  readonly at: string;
+  readonly action: 'create' | 'update' | 'delete' | 'seed';
+  readonly by: string;
+  readonly fromVersion?: number;
+  readonly toVersion?: number;
+  readonly changed?: readonly string[];
+  readonly before?: StoredGroup;
+}
+
+/** A deleted group (GROUPLOG#_deleted). */
+export interface DeletedGroup {
+  readonly slug: string;
+  readonly by: string;
+  readonly at: string;
+}
+
+/** Group records GROUP/<slug> (Artikelgruppen); every write with its log entry and revision + 1. */
+export interface GroupStore {
+  getGroup(slug: string): Promise<StoredGroup | undefined>;
+  createGroup(group: StoredGroup, entry: GroupLogEntry): Promise<CreateResult>;
+  updateGroup(next: StoredGroup, expectedVersion: number, entry: GroupLogEntry): Promise<WriteResult>;
+  deleteGroup(slug: string, expectedVersion: number, entry: GroupLogEntry): Promise<WriteResult>;
+  /** Newest first. */
+  groupHistory(slug: string, limit: number): Promise<GroupLogEntry[]>;
+  deletedGroups(): Promise<DeletedGroup[]>;
+}
+
+export interface ProductStore extends CatalogSource, GroupStore {
   getProduct(slug: string): Promise<StoredProduct | undefined>;
   /** Writes a new product under the condition attribute_not_exists(PK), with the log entry and revision + 1. */
   createProduct(product: StoredProduct, entry: ProductLogEntry): Promise<CreateResult>;
@@ -194,7 +245,8 @@ export function actorOf(event: { readonly requestContext?: { readonly authorizer
   return 'unknown';
 }
 
-const PRODUCT_FIELDS = ['order', 'status', 'price', 'shipping', 'name', 'short', 'description', 'images'] as const;
+const PRODUCT_FIELDS = ['order', 'status', 'price', 'shipping', 'name', 'short', 'description', 'images', 'groups'] as const;
+const GROUP_FIELDS = ['order', 'status', 'name', 'short', 'description', 'seoTitle', 'seoDescription', 'image'] as const;
 
 /** Fields whose value differs between two versions (log «changed»). */
 /** JSON with object keys sorted: maps read back from DynamoDB have no guaranteed key order. */
@@ -207,7 +259,20 @@ function canonical(value: unknown): string {
 }
 
 export function changedFields(before: StoredProduct, after: StoredProduct): string[] {
-  return PRODUCT_FIELDS.filter((field) => canonical(before[field]) !== canonical(after[field]));
+  // A record stored before the groups has no attribute: it counts as [] (groupsOf).
+  const value = (p: StoredProduct, field: (typeof PRODUCT_FIELDS)[number]) => (field === 'groups' ? groupsOf(p) : p[field]);
+  return PRODUCT_FIELDS.filter((field) => canonical(value(before, field)) !== canonical(value(after, field)));
+}
+
+/** Artikelgruppen: fields whose value differs between two versions of a group (log «changed»). */
+export function changedGroupFields(before: StoredGroup, after: StoredGroup): string[] {
+  return GROUP_FIELDS.filter((field) => canonical(before[field] ?? null) !== canonical(after[field] ?? null));
+}
+
+/** The group record without anything the table adds (PK, SK). */
+export function groupView(group: StoredGroup): StoredGroup {
+  const { PK: _pk, SK: _sk, ...rest } = group as StoredGroup & { PK?: unknown; SK?: unknown };
+  return rest;
 }
 
 /** The record without anything the table adds (PK, SK). */
@@ -270,9 +335,11 @@ export function createProductsHandler(deps: ProductsDeps) {
   const publish = async (): Promise<PublishResult> => {
     const result = await publishCatalog({ store: deps.store, bucket: deps.bucket, now: deps.now, log: (e) => log({ ...e }) });
     try {
-      const named = new Set(
-        (await deps.store.listProducts()).flatMap((p) => p.images.flatMap((image) => [imageKey(p.slug, image, 'l'), imageKey(p.slug, image, 's')])),
-      );
+      const [products, groups] = await Promise.all([deps.store.listProducts(), deps.store.listGroups()]);
+      const named = new Set([
+        ...products.flatMap((p) => p.images.flatMap((image) => [imageKey(p.slug, image, 'l'), imageKey(p.slug, image, 's')])),
+        ...groups.flatMap((g) => (g.image ? [imageKey(g.slug, g.image, 'l'), imageKey(g.slug, g.image, 's')] : [])),
+      ]);
       const limit = deps.now().getTime() - ORPHAN_AGE_MS;
       const orphans = (await deps.bucket.listImages())
         .filter((o) => o.key.startsWith(IMAGE_PREFIX) && !named.has(o.key) && o.lastModified.getTime() < limit)
@@ -368,6 +435,8 @@ export function createProductsHandler(deps: ProductsDeps) {
     };
     const blockers = listingBlockers(next, { wwwRules: deps.wwwRules });
     if (blockers.length > 0) return fail(400, 'product_not_listable', { fields: blockers, slug });
+    // Artikelgruppen: only groups that exist (a group of the stored record that was deleted meanwhile drops out).
+    if (checked.value.groups !== undefined && !(await groupsExist(checked.value.groups))) return fail(400, 'invalid_product', { fields: ['groups'], slug });
 
     // New images: the files decide (type, size); a rejected one leaves the product as it is and its objects go.
     if (checked.newImageIds.length > 0) {
@@ -433,15 +502,19 @@ export function createProductsHandler(deps: ProductsDeps) {
     if (fields.length > 0 || !checked.ok || !known) {
       return fail(400, 'invalid_product', { fields: [...new Set(fields)], ...(known ? { slug: known } : {}) });
     }
-    const products = await deps.store.listProducts();
+    const [products, groups] = await Promise.all([deps.store.listProducts(), deps.store.listGroups()]);
     if (products.some((p) => p.slug === known)) return fail(400, 'product_exists', { fields: ['slug'], slug: known });
+    // Artikelgruppen: /<lang>/shop/<slug>/ is the page of a product or of a group, never of both.
+    if (groups.some((g) => g.slug === known)) return fail(400, 'slug_taken', { fields: ['slug'], slug: known });
+    const assigned = checked.value.groups ?? [];
+    if (assigned.some((g) => !groups.some((group) => group.slug === g))) return fail(400, 'invalid_product', { fields: ['groups'], slug: known });
     if (products.length >= LIMITS.products) return fail(400, 'catalog_full', { slug: known });
     const order = checked.value.order ?? products.reduce((max, p) => Math.max(max, p.order), 0) + 10;
     if (order > LIMITS.orderMax || products.some((p) => p.order === order)) return fail(400, 'invalid_product', { fields: ['order'], slug: known });
 
     const at = deps.now().toISOString();
     const { order: _order, ...value } = checked.value;
-    const product: StoredProduct = { ...value, slug: known, order, version: 1, createdAt: at, updatedAt: at, updatedBy: request.actor };
+    const product: StoredProduct = { ...value, groups: [...assigned], slug: known, order, version: 1, createdAt: at, updatedAt: at, updatedBy: request.actor };
     const entry: ProductLogEntry = { at, action: 'create', by: request.actor, toVersion: 1 };
     // A race (two tabs, same slug): the condition attribute_not_exists decides.
     if ((await deps.store.createProduct(product, entry)) === 'exists') return fail(400, 'product_exists', { fields: ['slug'], slug: known });
@@ -566,6 +639,178 @@ export function createProductsHandler(deps: ProductsDeps) {
     return result.ok ? respond(200, { publish: result }) : fail(502, 'publish_failed');
   }
 
+  // --- Artikelgruppen ----------------------------------------------------------------------------------------
+
+  /** True when every slug names a stored group. */
+  async function groupsExist(slugs: readonly string[]): Promise<boolean> {
+    if (slugs.length === 0) return true;
+    const known = new Set((await deps.store.listGroups()).map((g) => g.slug));
+    return slugs.every((s) => known.has(s));
+  }
+
+  const failGroup = (status: number, code: ProductErrorCode, extra: { fields?: string[]; group?: StoredGroup; slug?: string; products?: { slug: string; name: string }[] } = {}) => {
+    log({ level: 'info', event: 'group_rejected', code, status, ...(extra.slug ? { slug: extra.slug } : {}) });
+    const { slug: _slug, ...body } = extra;
+    return respond(status, { error: { code, message: MESSAGES[code], ...body } });
+  };
+
+  async function groupConflict(slug: string): Promise<HttpResponse> {
+    const current = await deps.store.getGroup(slug);
+    return current ? failGroup(409, 'version_conflict', { group: groupView(current), slug }) : failGroup(404, 'not_found', { slug });
+  }
+
+  /** GET /api/admin/groups: every group (incl. hidden) by order with the number of its products, deleted ones. */
+  async function listGroupsRoute(): Promise<HttpResponse> {
+    const [groups, products, meta, deleted] = await Promise.all([deps.store.listGroups(), deps.store.listProducts(), deps.store.getMeta(), deps.store.deletedGroups()]);
+    const live = new Set(groups.map((g) => g.slug));
+    return respond(200, {
+      groups: groups
+        .map(groupView)
+        .sort(catalogOrder)
+        .map((g) => ({ ...g, productCount: products.filter((p) => groupsOf(p).includes(g.slug)).length })),
+      revision: meta.revision,
+      publishedRevision: meta.publishedRevision,
+      deleted: deleted.filter((d) => !live.has(d.slug)),
+    });
+  }
+
+  async function getGroup(slug: string): Promise<HttpResponse> {
+    const group = await deps.store.getGroup(slug);
+    if (!group) return failGroup(404, 'not_found', { slug });
+    return withEtag(respond(200, { group: groupView(group) }), group.version);
+  }
+
+  /** POST /api/admin/groups: any status, without image (an upload needs the group), at the end unless order is given. */
+  async function createGroup(request: ProductsRequest): Promise<HttpResponse> {
+    const parsed = parseObject(request);
+    if (!parsed.ok) return failGroup(400, 'invalid_request');
+    const body = parsed.value;
+    const checked = checkGroupInput(body);
+    if (!checked.ok && checked.code === 'invalid_request') return failGroup(400, 'invalid_request');
+    const slug = typeof body.slug === 'string' ? body.slug : undefined;
+    const fields = checked.ok ? [] : [...checked.fields];
+    if (slug === undefined) fields.push('slug');
+    if (body.image !== undefined && body.image !== null && !fields.includes('image')) fields.push('image');
+    const known = slug && !fields.includes('slug') ? slug : undefined;
+    if (fields.length > 0 || !checked.ok || !known) return failGroup(400, 'invalid_group', { fields: [...new Set(fields)], ...(known ? { slug: known } : {}) });
+    const [groups, products] = await Promise.all([deps.store.listGroups(), deps.store.listProducts()]);
+    if (groups.some((g) => g.slug === known)) return failGroup(400, 'group_exists', { fields: ['slug'], slug: known });
+    if (products.some((p) => p.slug === known)) return failGroup(400, 'slug_taken', { fields: ['slug'], slug: known });
+    if (groups.length >= LIMITS.groups) return failGroup(400, 'groups_full', { slug: known });
+    const order = checked.value.order ?? groups.reduce((max, g) => Math.max(max, g.order), 0) + 10;
+    if (order > LIMITS.orderMax) return failGroup(400, 'invalid_group', { fields: ['order'], slug: known });
+    const at = deps.now().toISOString();
+    const { order: _order, ...value } = checked.value;
+    const group: StoredGroup = { ...value, image: null, slug: known, order, version: 1, createdAt: at, updatedAt: at, updatedBy: request.actor };
+    const blockers = groupListingBlockers(group, { wwwRules: deps.wwwRules });
+    if (blockers.length > 0) return failGroup(400, 'group_not_listable', { fields: blockers, slug: known });
+    const entry: GroupLogEntry = { at, action: 'create', by: request.actor, toVersion: 1 };
+    if ((await deps.store.createGroup(group, entry)) === 'exists') return failGroup(400, 'group_exists', { fields: ['slug'], slug: known });
+    log({ level: 'info', event: 'group_created', slug: known, action: 'create', toVersion: 1 });
+    const result = await publish();
+    return withEtag(respond(201, { group, publish: result }), 1);
+  }
+
+  async function updateGroup(slug: string, request: ProductsRequest): Promise<HttpResponse> {
+    const match = ifMatch(request);
+    if (!match.ok) return failGroup(match.code === 'precondition_required' ? 428 : 400, match.code, { slug });
+    const parsed = parseObject(request);
+    if (!parsed.ok) return failGroup(400, 'invalid_request', { slug });
+    const stored = await deps.store.getGroup(slug);
+    if (!stored) return failGroup(404, 'not_found', { slug });
+    if (stored.version !== match.version) return failGroup(409, 'version_conflict', { group: groupView(stored), slug });
+    const checked = checkGroupInput(parsed.value, stored);
+    if (!checked.ok) return failGroup(400, checked.code, checked.code === 'invalid_group' ? { fields: checked.fields, slug } : { slug });
+    const { order: newOrder, ...value } = checked.value;
+    let next: StoredGroup = {
+      ...groupView(stored),
+      ...value,
+      order: newOrder ?? stored.order,
+      slug,
+      version: stored.version + 1,
+      updatedAt: deps.now().toISOString(),
+      updatedBy: request.actor,
+    };
+    const blockers = groupListingBlockers(next, { wwwRules: deps.wwwRules });
+    if (blockers.length > 0) return failGroup(400, 'group_not_listable', { fields: blockers, slug });
+    // A new image: the files decide (type, size), like a product image; a rejected one goes and the group stays.
+    if (checked.newImageId && next.image) {
+      const size = await checkUploadedImage(slug, next.image);
+      if (!size) {
+        await deleteQuietly(slug, imageObjectKeys(slug, checked.newImageId));
+        return failGroup(400, 'invalid_image', { fields: ['image'], slug });
+      }
+      next = { ...next, image: { ...next.image, width: size.width, height: size.height } };
+    }
+    const entry: GroupLogEntry = {
+      at: next.updatedAt,
+      action: 'update',
+      by: request.actor,
+      fromVersion: stored.version,
+      toVersion: next.version,
+      changed: changedGroupFields(stored, next),
+      before: groupView(stored),
+    };
+    if ((await deps.store.updateGroup(next, stored.version, entry)) === 'conflict') return groupConflict(slug);
+    log({ level: 'info', event: 'group_saved', slug, action: 'update', fromVersion: stored.version, toVersion: next.version });
+    const result = await publish();
+    // The replaced or removed image goes only after the catalogue no longer names it (AD-36, like products).
+    if (result.ok && checked.removedImage) {
+      await deleteQuietly(slug, [imageKey(slug, checked.removedImage, 'l'), imageKey(slug, checked.removedImage, 's')]);
+    }
+    return withEtag(respond(200, { group: next, publish: result }), next.version);
+  }
+
+  /** POST /api/admin/groups/{slug}/image: presigned POSTs for the variants l and s of a new group image. */
+  async function groupImageUpload(slug: string, request: ProductsRequest): Promise<HttpResponse> {
+    const parsed = parseObject(request);
+    if (!parsed.ok) return failGroup(400, 'invalid_request', { slug });
+    const body = parsed.value;
+    if (Object.keys(body).some((k) => !['contentType', 'bytes'].includes(k))) return failGroup(400, 'invalid_request', { slug });
+    const { contentType, bytes } = body;
+    if (typeof bytes !== 'number' || !Number.isInteger(bytes) || bytes < 1) return failGroup(400, 'invalid_request', { slug });
+    if (typeof contentType !== 'string' || !Object.hasOwn(UPLOAD_TYPES, contentType)) return failGroup(400, 'invalid_image_type', { fields: ['contentType'], slug });
+    if (bytes > MAX_UPLOAD_BYTES) return failGroup(400, 'image_too_large', { fields: ['bytes'], slug });
+    if (!(await deps.store.getGroup(slug))) return failGroup(404, 'not_found', { slug });
+    const type = contentType as UploadType;
+    const now = deps.now();
+    const image = { id: ulid(now.getTime()), ext: UPLOAD_TYPES[type] };
+    const uploads = [];
+    for (const variant of ['l', 's'] as const) {
+      const target = await deps.bucket.presignImageUpload(imageKey(slug, image, variant), type);
+      uploads.push({ variant, url: target.url, fields: target.fields });
+    }
+    log({ level: 'info', event: 'image_upload_issued', slug, action: 'group-upload' });
+    return respond(201, {
+      imageId: image.id,
+      ext: image.ext,
+      maxBytes: MAX_VARIANT_BYTES,
+      expiresAt: new Date(now.getTime() + UPLOAD_EXPIRES_SECONDS * 1000).toISOString(),
+      uploads,
+    });
+  }
+
+  /** DELETE /api/admin/groups/{slug}: only while no product names the group (400 group_not_empty). */
+  async function removeGroup(slug: string, request: ProductsRequest): Promise<HttpResponse> {
+    const match = ifMatch(request);
+    if (!match.ok) return failGroup(match.code === 'precondition_required' ? 428 : 400, match.code, { slug });
+    const stored = await deps.store.getGroup(slug);
+    if (!stored) return failGroup(404, 'not_found', { slug });
+    if (stored.version !== match.version) return failGroup(409, 'version_conflict', { group: groupView(stored), slug });
+    const members = (await deps.store.listProducts()).filter((p) => groupsOf(p).includes(slug)).sort(byOrder);
+    if (members.length > 0) return failGroup(400, 'group_not_empty', { slug, products: members.map((p) => ({ slug: p.slug, name: p.name.de })) });
+    const entry: GroupLogEntry = { at: deps.now().toISOString(), action: 'delete', by: request.actor, fromVersion: stored.version, before: groupView(stored) };
+    if ((await deps.store.deleteGroup(slug, stored.version, entry)) === 'conflict') return groupConflict(slug);
+    log({ level: 'info', event: 'group_deleted', slug, action: 'delete', fromVersion: stored.version });
+    const result = await publish();
+    try {
+      await deps.bucket.deleteImages(slug);
+    } catch (error) {
+      log({ level: 'warn', event: 'images_delete_failed', slug, code: error instanceof Error ? error.name : 'Error' });
+    }
+    return respond(200, { publish: result });
+  }
+
   async function handle(request: ProductsRequest): Promise<HttpResponse> {
     try {
       const slug = request.pathParameters?.slug;
@@ -586,6 +831,23 @@ export function createProductsHandler(deps: ProductsDeps) {
           if (request.routeKey.startsWith('GET')) return await get(slug);
           if (request.routeKey.startsWith('PUT')) return await update(slug, request);
           return await remove(slug, request);
+        }
+        case 'GET /api/admin/groups':
+          return await listGroupsRoute();
+        case 'POST /api/admin/groups':
+          return await createGroup(request);
+        case 'POST /api/admin/groups/{slug}/image':
+          if (!slug || !SLUG.test(slug)) return fail(404, 'not_found');
+          return await groupImageUpload(slug, request);
+        case 'GET /api/admin/groups/{slug}':
+        case 'PUT /api/admin/groups/{slug}':
+        case 'DELETE /api/admin/groups/{slug}':
+        case 'GET /api/admin/groups/{slug}/history': {
+          if (!slug || !SLUG.test(slug)) return fail(404, 'not_found');
+          if (request.routeKey.endsWith('/history')) return respond(200, { entries: await deps.store.groupHistory(slug, HISTORY_LIMIT) });
+          if (request.routeKey.startsWith('GET')) return await getGroup(slug);
+          if (request.routeKey.startsWith('PUT')) return await updateGroup(slug, request);
+          return await removeGroup(slug, request);
         }
         case 'PUT /api/admin/catalog/order':
           return await reorder(request);

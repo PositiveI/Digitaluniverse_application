@@ -5,7 +5,9 @@
 // at once (status «Ausgeblendet» is the draft). Every node comes from el(); product texts only ever as text
 // nodes or input values (AD-21).
 import type { ProductStatus, StoredProduct, UploadType } from '../../../../shared/src/products.ts';
-import { LIMITS, MAX_IMAGES, NEW_PRODUCT_SLUG, productStatuses, SLUG_MAX } from '../../../../shared/src/products.ts';
+import { groupsOf, LIMITS, MAX_IMAGES, NEW_PRODUCT_SLUG, productStatuses, SLUG_MAX } from '../../../../shared/src/products.ts';
+import { groupOptionLabel, type AdminGroup } from '../../admin-groups';
+import { listGroups } from './groups-api';
 import {
   catalogStale,
   checkForm,
@@ -439,6 +441,12 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, in
   const slotMessages = new Map<string, string>();
   let imagesAlert = '';
 
+  // Artikelgruppen: checked groups (the state) and the checkboxes of the stored groups (loaded after the form).
+  let groupChoice: string[] = [];
+  let groupOptions: readonly AdminGroup[] | undefined;
+  let groupsFailed = false;
+  const groupsBox = el('fieldset', { id: 'f-groups', class: 'group-choice', tabindex: '-1', 'aria-describedby': 'f-groups-err f-groups-hint' });
+
   // --- Fields ---------------------------------------------------------------------------------------------
   const fields = new Map<string, HTMLElement>();
   const errSpans = new Map<string, HTMLElement>();
@@ -536,6 +544,7 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, in
     short: { de: value('short.de'), en: value('short.en') },
     description: { de: value('description.de'), en: value('description.en') },
     images: [...images],
+    groups: [...groupChoice].sort(),
   });
   const setForm = (form: ProductForm) => {
     priceInput.value = form.price;
@@ -546,7 +555,9 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, in
       for (const lang of ['de', 'en'] as const) texts.get(`${field}.${lang}`)!.value = form[field][lang];
     }
     images = [...form.images];
+    groupChoice = [...form.groups];
     renderSlots();
+    renderGroups();
   };
   const dirty = () => !sameForm(readForm(), baseForm());
 
@@ -638,6 +649,55 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, in
     }
     renderHints();
     renderBar();
+  }
+
+  // --- Groups (Artikelgruppen) ---------------------------------------------------------------------------
+  function renderGroups(): void {
+    fields.set('f-groups', groupsBox);
+    const legend = el('legend', { class: 'visually-hidden' }, productText.sectionGroups);
+    if (groupsFailed) {
+      fill(groupsBox, legend, el('p', { class: 'small muted' }, productText.groupsLoadError), errSpan('f-groups'));
+      return;
+    }
+    if (!groupOptions) {
+      fill(groupsBox, legend, el('p', { class: 'small muted' }, productText.groupsLoading), errSpan('f-groups'));
+      return;
+    }
+    if (groupOptions.length === 0) {
+      fill(groupsBox, legend, el('p', { class: 'small muted' }, productText.groupsEmpty), errSpan('f-groups'));
+      return;
+    }
+    fill(
+      groupsBox,
+      legend,
+      ...groupOptions.map((group) => {
+        const id = `f-group-${group.slug}`;
+        const box = el('input', { type: 'checkbox', id, name: 'groups', value: group.slug }) as HTMLInputElement;
+        box.checked = groupChoice.includes(group.slug);
+        box.addEventListener('change', () => {
+          groupChoice = box.checked ? [...new Set([...groupChoice, group.slug])] : groupChoice.filter((g) => g !== group.slug);
+          errors = errors.filter((e) => e.path !== 'groups');
+          markErrors();
+          renderSummary(false);
+          update();
+        });
+        return el('label', { class: 'check', for: id }, box, el('span', {}, groupOptionLabel(group, productText.groupHidden)));
+      }),
+      errSpan('f-groups'),
+    );
+    markErrors();
+  }
+
+  async function loadGroups(): Promise<void> {
+    try {
+      const result = await listGroups(ctx.token);
+      if (result.ok) groupOptions = result.data.groups;
+      else groupsFailed = true;
+    } catch (error) {
+      if (!(error instanceof Unauthorized)) throw error;
+      groupsFailed = true;
+    }
+    renderGroups();
   }
 
   // --- Image slots (EXPERIENCE `image-slot`, Flow 7) ------------------------------------------------------
@@ -1267,7 +1327,10 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, in
     }
     if (result.ok) return;
     const code = result.error?.code ?? result.code;
-    if (result.status === 400 && code === 'product_exists') {
+    if (result.status === 400 && code === 'slug_taken') {
+      state = 'dirty';
+      showErrors([{ path: 'slug', kind: 'invalid_product', label: productText.address, message: slugText.takenByGroup }]);
+    } else if (result.status === 400 && code === 'product_exists') {
       state = 'dirty';
       showErrors([await slugTakenError(check.body.slug ?? '')]);
     } else if (result.status === 400 && code === 'catalog_full') {
@@ -1491,11 +1554,18 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, in
     ...pair('short'),
     ...pair('description'),
   );
+  const groupsCard = el(
+    'div',
+    { class: 'card stack', 'aria-labelledby': 'h-grp' },
+    el('h2', { id: 'h-grp' }, productText.sectionGroups),
+    el('p', { class: 'small muted', id: 'f-groups-hint' }, productText.groupsLead),
+    groupsBox,
+  );
   const logCard = isNew ? null : el('div', { class: 'card stack', 'aria-labelledby': 'h-log' }, el('h2', { id: 'h-log' }, productText.sectionLog), logList);
 
   // Saved values, or the changes kept over a new login (EXPERIENCE «Sitzung abgelaufen»).
   const rawDraft = sessionStorage.getItem(DRAFT_KEY);
-  const draft = parseProductDraft(rawDraft, draftSlug, saved ? version : 0, saved?.images ?? [], baseForm().shipping);
+  const draft = parseProductDraft(rawDraft, draftSlug, saved ? version : 0, saved?.images ?? [], baseForm().shipping, saved ? groupsOf(saved) : []);
   if (rawDraft && rawDraft.includes(`"slug":${JSON.stringify(draftSlug)}`)) sessionStorage.removeItem(DRAFT_KEY);
   setForm(draft ?? baseForm());
   if (draft) {
@@ -1535,6 +1605,7 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, in
   });
 
   renderHead();
+  void loadGroups();
   if (!isNew) showDeleteButton();
   renderLog(history);
   if (options.created) {
@@ -1553,7 +1624,7 @@ function editorPage(ctx: ProductsContext, initial: StoredProduct | undefined, in
       el('div', { class: 'head-row editor-head' }, h1, headExtra),
       topSlot,
       summarySlot,
-      el('div', { class: 'detail product-detail' }, el('div', { class: 'editor-main' }, imagesCard, textsCard, logCard), el('aside', { class: 'editor-aside' }, statusCard, deleteCard)),
+      el('div', { class: 'detail product-detail' }, el('div', { class: 'editor-main' }, imagesCard, textsCard, logCard), el('aside', { class: 'editor-aside' }, statusCard, groupsCard, deleteCard)),
       saveBar,
     ),
   );

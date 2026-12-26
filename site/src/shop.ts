@@ -3,11 +3,14 @@
 // (the published /data/shop/products.json of the stage, or content/products/ mapped like the seed when
 // none is available, AD-35). Pages, teasers and the checkout overlay the live catalogue in the browser
 // (site/src/scripts/catalog-live.ts). Shop settings stay in content/shop.json.
+// Artikelgruppen: the catalogue also carries the visible groups; /<lang>/shop/ shows only the group tiles, every
+// visible group gets its page /<lang>/shop/<slug>/ with its products, and /<lang>/shop/gruppe|group/?id=<slug> is the
+// live route of a group added after the build (noindex, like the product detail route).
 // Loaded only in the build and in Vitest (Node), never in the browser.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { checkoutSlugs, confirmationSlugs, detailSlugs, languages, type Lang } from './i18n';
-import { detailPath, imageSrcset, shippingNote, SHIPPING_NOTE, shopPath, SMALL_IMAGE_EDGE } from './shop-paths';
+import { checkoutSlugs, confirmationSlugs, detailSlugs, groupLiveSlugs, languages, type Lang } from './i18n';
+import { detailPath, groupLivePath, imageSrcset, shippingNote, SHIPPING_NOTE, shopPath, SMALL_IMAGE_EDGE } from './shop-paths';
 import shopFile from '../../content/shop.json';
 import {
   formatChf,
@@ -18,14 +21,16 @@ import {
   parsePublicCatalog,
   productFail,
   productStatuses,
+  slugProblem,
   type ProductStatus,
   type PublicCatalog,
+  type PublicGroup,
   type PublicImage,
 } from '../../shared/src/products.ts';
-import { fallbackCatalog } from '../../shared/src/seed.ts';
+import { fallbackCatalog, withSeedGroups } from '../../shared/src/seed.ts';
 import { isIsoDate } from '../../shared/src/metrics.ts';
 
-export { detailPath, imageSrcset, isOrderable, MAX_IMAGES, productStatuses, shippingNote, shopPath, SMALL_IMAGE_EDGE, type ProductStatus };
+export { detailPath, groupLivePath, imageSrcset, isOrderable, MAX_IMAGES, productStatuses, shippingNote, shopPath, SMALL_IMAGE_EDGE, type ProductStatus };
 
 /** An image of the public catalogue: /data/shop/img/<slug>/<id>-l.<ext> and -s.<ext> (shop bucket, AD-34). */
 export type ProductImage = PublicImage;
@@ -42,7 +47,12 @@ export interface Product {
   readonly short: Record<Lang, string>;
   readonly description: Record<Lang, readonly string[]>;
   readonly images: readonly ProductImage[];
+  /** Artikelgruppen: slugs of the visible groups of the product, in group order. */
+  readonly groups: readonly string[];
 }
+
+/** Artikelgruppen: a visible group of the catalogue (one page each). */
+export type Group = PublicGroup;
 
 export interface ShopSettings {
   readonly vatNote: Record<Lang, string>;
@@ -77,6 +87,19 @@ export const shopUi = {
     toAllParts: 'Zu allen Teilen →',
     loadError: 'Dieses Teil lässt sich gerade nicht laden.',
     noJsDetail: 'Diese Seite braucht JavaScript. Alle Teile siehst du auch im Katalog:',
+    // Artikelgruppen
+    groupsLabel: 'Gruppen',
+    groupsEmpty: 'Zurzeit sind keine Teile im Shop. Schau bald wieder vorbei.',
+    viewGroup: 'Zur Gruppe →',
+    groupPill: 'Shop · Gruppe',
+    groupEmpty: 'In dieser Gruppe sind gerade keine Teile. Schau bald wieder vorbei oder sieh dich in den anderen Gruppen um.',
+    groupNotFound: 'Diese Gruppe gibt es nicht mehr.',
+    toAllGroups: 'Zu allen Gruppen →',
+    groupLoadError: 'Diese Gruppe lässt sich gerade nicht laden.',
+    noJsGroup: 'Diese Seite braucht JavaScript. Alle Gruppen siehst du auch im Shop:',
+    breadcrumb: 'Pfad',
+    shopCrumb: 'Shop',
+    productGroups: 'Gruppen',
   },
   en: {
     title: '3D-printed parts',
@@ -102,6 +125,18 @@ export const shopUi = {
     toAllParts: 'See all parts →',
     loadError: 'This part cannot be loaded right now.',
     noJsDetail: 'This page needs JavaScript. You can also see all parts in the catalogue:',
+    groupsLabel: 'Groups',
+    groupsEmpty: 'There are no parts in the shop right now. Check back soon.',
+    viewGroup: 'View group →',
+    groupPill: 'Shop · Group',
+    groupEmpty: 'There are no parts in this group right now. Check back soon or have a look at the other groups.',
+    groupNotFound: 'This group no longer exists.',
+    toAllGroups: 'See all groups →',
+    groupLoadError: 'This group cannot be loaded right now.',
+    noJsGroup: 'This page needs JavaScript. You can also see all groups in the shop:',
+    breadcrumb: 'Breadcrumb',
+    shopCrumb: 'Shop',
+    productGroups: 'Groups',
   },
 } as const satisfies Record<Lang, Record<string, string>>;
 
@@ -155,13 +190,12 @@ function repoRoot(start: string = process.cwd()): string {
  */
 export function loadBuildCatalog(root: string = repoRoot()): PublicCatalog {
   const file = join(root, 'site', '.build', 'catalog.json');
-  if (!existsSync(file)) {
-    const stage = (process.env.DU_STAGE ?? '').trim().toLowerCase();
-    return fallbackCatalog(join(root, 'content'), { wwwRules: stage === 'prod', now: new Date() });
-  }
+  const options = { wwwRules: (process.env.DU_STAGE ?? '').trim().toLowerCase() === 'prod', now: new Date() };
+  if (!existsSync(file)) return fallbackCatalog(join(root, 'content'), options);
   const catalog = parsePublicCatalog(JSON.parse(readFileSync(file, 'utf8')) as unknown);
   if (!catalog) throw new Error(`${file} is not a product catalogue (schema 1): run "npm run build" again`);
-  return catalog;
+  // Artikelgruppen: a catalogue written before the groups gets the groups of content/groups/ (as fetch-catalog does).
+  return withSeedGroups(catalog, join(root, 'content'), options);
 }
 
 /** Checks the shop settings (content/shop.json). */
@@ -212,6 +246,47 @@ checkOrder(products);
 /** Hidden products of the build catalogue (slugs only): the checkout says «Nicht mehr im Shop.» for them. */
 export const hiddenSlugs: readonly string[] = buildCatalog.hidden;
 
+/**
+ * Artikelgruppen: the groups that get a page, by order. A group whose slug is reserved or the slug of a listed
+ * product is left out with a warning (the API never lets that happen; a seed group against an old catalogue could).
+ */
+export function pageGroups(groups: readonly Group[], all: readonly Product[] = products): Group[] {
+  const taken = new Set(all.filter((p) => p.status !== 'hidden').map((p) => p.slug));
+  return [...groups]
+    .sort((a, b) => a.order - b.order || a.slug.localeCompare(b.slug))
+    .filter((g) => {
+      const ok = !taken.has(g.slug) && slugProblem(g.slug) === undefined;
+      if (!ok) console.warn(`shop: group "${g.slug}" is left out, its address is taken by a product or a page`);
+      return ok;
+    });
+}
+
+/** Visible groups of the build catalogue, by order: one tile on /<lang>/shop/ and one page each. */
+export const groups: readonly Group[] = pageGroups(buildCatalog.groups ?? []);
+
+/** A group of the build by slug; undefined when unknown or hidden. */
+export function groupBySlug(slug: string, all: readonly Group[] = groups): Group | undefined {
+  return all.find((g) => g.slug === slug);
+}
+
+/** Listed products of a group, in catalogue order (a product may be in several groups). */
+export function groupProducts(slug: string, all: readonly Product[] = products): Product[] {
+  return listedProducts(all).filter((p) => p.groups.includes(slug));
+}
+
+/** The groups of a product that have a page, in group order (small links on the product page). */
+export function productGroupLinks(product: Pick<Product, 'groups'>, all: readonly Group[] = groups): Group[] {
+  return all.filter((g) => product.groups.includes(g.slug));
+}
+
+/** Page title and meta description of a group: the SEO texts when set, else name and short text. */
+export function groupMeta(group: Group, lang: Lang): { title: string; description: string } {
+  return {
+    title: group.seoTitle[lang].trim() || group.name[lang],
+    description: group.seoDescription[lang].trim() || group.short[lang],
+  };
+}
+
 export const shopSettings: ShopSettings = validateSettings(shopFile);
 /** Launch date of the shop on www (content/shop.json), read by the admin metrics. */
 export const launchDate: string = validateLaunchDate(shopFile);
@@ -249,19 +324,27 @@ export function productPaths(all: readonly Product[] = products) {
   );
 }
 
-export type ShopPageKind = 'checkout' | 'confirmation' | 'detail';
+export type ShopPageKind = 'checkout' | 'confirmation' | 'detail' | 'group-live';
 
 /**
  * getStaticPaths of /[lang]/shop/[slug]/: the product pages plus checkout (kasse/checkout), confirmation
  * (bestaetigung/confirmation) per language (D-10) and, Story 2.5, the detail route (artikel/item) that shows a
  * product without a static page from the live catalogue (AD-35, noindex).
  */
-export function shopSlugPaths(all: readonly Product[] = products) {
+export function shopSlugPaths(all: readonly Product[] = products, allGroups: readonly Group[] = groups) {
   if (!shopEnabled()) return [];
   const pages = languages.flatMap((lang) => [
     { params: { lang, slug: checkoutSlugs[lang] }, props: { kind: 'checkout' as ShopPageKind } },
     { params: { lang, slug: confirmationSlugs[lang] }, props: { kind: 'confirmation' as ShopPageKind } },
     { params: { lang, slug: detailSlugs[lang] }, props: { kind: 'detail' as ShopPageKind } },
+    // Artikelgruppen: live route of a group without a static page (noindex).
+    { params: { lang, slug: groupLiveSlugs[lang] }, props: { kind: 'group-live' as ShopPageKind } },
   ]);
-  return [...productPaths(all), ...pages];
+  return [...productPaths(all), ...groupPaths(allGroups), ...pages];
+}
+
+/** Artikelgruppen: getStaticPaths part of the group pages /<lang>/shop/<slug>/, one per visible group and language. */
+export function groupPaths(all: readonly Group[] = groups) {
+  if (!shopEnabled()) return [];
+  return languages.flatMap((lang) => all.map((group) => ({ params: { lang, slug: group.slug }, props: { group } })));
 }

@@ -3,10 +3,12 @@
 // orders from /api/admin/orders and renders the views. 401 → login and back to the requested path;
 // 409/422 on a status change → hint and reload (E04-REQ-28). Story 2.4: /admin/artikel and
 // /admin/artikel/<slug> (products-views.ts); leaving the editor with unsaved changes asks first. Story 2.5: /admin/artikel/neu.
+// Artikelgruppen: /admin/gruppen, /admin/gruppen/<slug>, /admin/gruppen/neu (groups-views.ts).
 import { adminText, normalizeTracking, parseRoute, safeReturnPath, statusErrorMessage, type AdminOrder, type CancelChoice, type Route, type StepAction, type Tab } from '../../admin';
 import { finishLogin, logout, parseConfig, startLogin, storedToken, storedUser, type AdminConfig } from './auth';
 import { listOrders, resendMail, setStatus, Unauthorized, updateFlags } from './api';
 import { guardNavigation, leaveProducts, showNewProduct, showProductEditor, showProductList, type ProductsContext } from './products-views';
+import { guardGroupNavigation, leaveGroups, showGroupEditor, showGroupList, showNewGroup } from './groups-views';
 import { detailView, el, listView, loadingView, loginView, messageView, metricsPage, nav, notice, type NavItem } from './views';
 
 interface State {
@@ -61,7 +63,7 @@ async function boot(): Promise<void> {
   window.addEventListener('popstate', () => {
     const target = currentPath();
     // Back/forward away from an editor with unsaved changes: stay and ask inline (EXPERIENCE «Verlassen»).
-    if (target !== state.shownPath && guardNavigation(target, () => go(state, target))) {
+    if (target !== state.shownPath && guarded(target, () => go(state, target))) {
       history.pushState(null, '', state.shownPath);
       return;
     }
@@ -74,8 +76,14 @@ function currentPath(): string {
   return location.pathname + location.search;
 }
 
+/** Unsaved changes in the product or group editor: ask first (true = the editor shows the question). */
+function guarded(path: string, proceed: () => void): boolean {
+  return guardNavigation(path, proceed) || guardGroupNavigation(path, proceed);
+}
+
 function showLogin(state: State, failed = false): void {
   leaveProducts();
+  leaveGroups();
   state.seq += 1;
   navSlot?.replaceChildren();
   const returnTo = safeReturnPath(currentPath());
@@ -83,7 +91,7 @@ function showLogin(state: State, failed = false): void {
 }
 
 function navigate(state: State, path: string): void {
-  if (guardNavigation(path, () => go(state, path))) return;
+  if (guarded(path, () => go(state, path))) return;
   go(state, path);
 }
 
@@ -97,6 +105,7 @@ function go(state: State, path: string): void {
 function navItem(route: Route): NavItem | null {
   if (route.view === 'metrics') return 'metrics';
   if (route.view === 'products' || route.view === 'product' || route.view === 'product-new') return 'products';
+  if (route.view === 'groups' || route.view === 'group' || route.view === 'group-new') return 'groups';
   if (route.view === 'notfound') return null;
   return 'orders';
 }
@@ -136,6 +145,7 @@ async function render(state: State, reload = false): Promise<void> {
     return;
   }
   leaveProducts();
+  leaveGroups();
   state.seq += 1;
   state.shownPath = currentPath();
   const route = parseRoute(location.pathname);
@@ -145,6 +155,13 @@ async function render(state: State, reload = false): Promise<void> {
     if (route.view === 'products') await showProductList(ctx);
     else if (route.view === 'product-new') showNewProduct(ctx);
     else await showProductEditor(ctx, route.slug);
+    return;
+  }
+  if (route.view === 'groups' || route.view === 'group' || route.view === 'group-new') {
+    const ctx = productsContext(state, token.accessToken, route);
+    if (route.view === 'groups') await showGroupList(ctx);
+    else if (route.view === 'group-new') showNewGroup(ctx);
+    else await showGroupEditor(ctx, route.slug);
     return;
   }
   try {

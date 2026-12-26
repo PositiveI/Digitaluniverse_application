@@ -1,0 +1,13 @@
+{
+  "slug": "discgolf",
+  "order": 20,
+  "status": "visible",
+  "name": {
+    "de": "Discgolf",
+    "en": "Disc golf"
+  },
+  "short": {
+    "de": "Helfer für die Runde auf dem Discgolf-Parcours.",
+    "en": "Handy parts for your round on the disc golf course."
+  }
+}

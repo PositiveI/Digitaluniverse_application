@@ -1,7 +1,7 @@
 // Paths and image attributes of the shop that the build and the browser share (Story 2.5): shop.ts (build only)
 // re-exports them, scripts/catalog-live.ts uses them for cards, teasers and the detail route made in the browser.
 import { formatChf, IMAGE_EDGE, type PublicImage } from '../../shared/src/products.ts';
-import { detailSlugs, type Lang } from './i18n';
+import { detailSlugs, groupLiveSlugs, type Lang } from './i18n';
 
 /** Path of the catalogue or of a product page: shopPath('de') -> '/de/shop/'. Same slug in both languages. */
 export function shopPath(lang: Lang, slug?: string): string {
@@ -14,6 +14,14 @@ export function shopPath(lang: Lang, slug?: string): string {
  */
 export function detailPath(lang: Lang, slug: string): string {
   return `/${lang}/shop/${detailSlugs[lang]}/?id=${encodeURIComponent(slug)}`;
+}
+
+/**
+ * Artikelgruppen: live route of a group without a static page (noindex): '/de/shop/gruppe/?id=<slug>',
+ * '/en/shop/group/?id=<slug>'. A static group page is shopPath(lang, slug), like a product page.
+ */
+export function groupLivePath(lang: Lang, slug: string): string {
+  return `/${lang}/shop/${groupLiveSlugs[lang]}/?id=${encodeURIComponent(slug)}`;
 }
 
 /** Long edge of the small variant `-s` (AD-36: 640 px; the large one 1400 px since Story 2.5). */

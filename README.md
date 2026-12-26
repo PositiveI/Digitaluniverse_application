@@ -240,7 +240,7 @@ prefix `cloudfront/`) and kept 395 days.
 
 ## Shop
 
-The shop (3D-printed parts) is built on every stage: `/de/shop/` (catalogue) and
+The shop (3D-printed parts) is built on every stage: `/de/shop/` (group tiles), `/de/shop/<group>/` and
 `/de/shop/<slug>/` (product page), the same paths under `/en/`. Slugs are equal in both languages,
 so the language switch leads to the same product. Orderable products (status `visible` with a price)
 have «In den Warenkorb»; the cart lives in `localStorage` (`du-cart`, never in a cookie), the checkout
@@ -283,6 +283,20 @@ on the home page links to the shop.
   from catalogue and teasers, its page says «Dieses Teil ist nicht mehr erhältlich.» and cannot be
   bought. A newly listed product shows at once through the detail route (above); **its own static page comes
   with the next deploy** (re-run the workflow).
+- **Artikelgruppen:** a product is in any number of groups (also none). Each group is a record
+  `GROUP/<slug>` in the same table (name, short text, description, SEO title and meta description DE/EN,
+  order, status `visible`/`hidden`, one image under `data/shop/img/<slug>/`; history `GROUPLOG#<slug>`).
+  The shop start `/de/shop/` shows **only** the visible groups as tiles (image or a designed fallback);
+  each visible group has a page `/de/shop/<group>/` / `/en/shop/<group>/` (same slug in both languages,
+  fixed after creation; breadcrumb Shop › group) with its products. Group and product slugs share
+  `/<lang>/shop/<slug>/`, so the API refuses a collision (400 `slug_taken`); `gruppe`/`group` are
+  reserved for the live route `/de/shop/gruppe/?id=` / `/en/shop/group/?id=` (`noindex`) of a group the
+  build does not know yet. The public catalogue `products.json` carries the visible groups (`groups`, by
+  order) and each product its visible groups (`groups`): one file, one revision, no new bucket object.
+  A catalogue without `groups` (published before the groups) counts every product in `outdoor` and takes
+  the groups from the seed `content/groups/*.json` (Camping, Discgolf, Outdoor). The seed writes these
+  groups once (marker `SEED/groups`, never overwriting); the migration `groups-outdoor-initial` puts every
+  product record without `groups` into `outdoor`. A group is deleted only while empty (400 `group_not_empty`).
 - **Status:** `visible` (listed), `sold-out` (listed with «Ausverkauft» / «Sold out»), `hidden`
   (no catalogue entry, no page, no teaser).
 - **Price:** integer in Rappen without shipping, VAT as stated in the VAT note of
@@ -399,6 +413,13 @@ orders never count, months in Swiss time, from `launchDate`).
   Each change publishes the catalogue; if publishing fails the change is saved and the list offers
   «Katalog veröffentlichen». A deleted product cannot be restored (it stays in the history and in
   existing orders).
+- **Gruppen (Artikelgruppen):** `/admin/gruppen` (list with order, image, product count, status, deleted
+  groups), `/admin/gruppen/neu` and `/admin/gruppen/<slug>` (texts and SEO DE/EN, order, «Sichtbar» /
+  «Verborgen», one image with the same upload pipeline as products, history, delete only when empty). API
+  `GET|POST /api/admin/groups`, `GET|PUT|DELETE /api/admin/groups/{slug}` (`If-Match`, 409
+  `version_conflict`), `GET /api/admin/groups/{slug}/history`, `POST /api/admin/groups/{slug}/image`; same
+  Lambda and JWT authorizer, its key condition now also allows `GROUP` and `GROUPLOG#*`. The product
+  editor assigns groups with checkboxes (only existing groups, otherwise 400 `invalid_product`).
 - **Anlegen (Story 2.5):** «+ Artikel anlegen» opens `/admin/artikel/neu`: names, short texts DE/EN and the
   address (`/shop/<slug>`, proposed from the German name: lower case, ä→ae, ö→oe, ü→ue, ß→ss, at most 60
   characters; reserved: the shop's own page slugs, `artikel`, `item`, `neu`). «Als Entwurf speichern»

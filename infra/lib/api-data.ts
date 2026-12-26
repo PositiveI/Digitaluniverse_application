@@ -1,6 +1,6 @@
 // Data bundled into the Lambdas at synth time: the mail templates of content/mail and the Twint QR image
 // content/shop/twint-qr.png for orders-public and orders-admin (AD-20), and the seed of the product records
-// from content/products/ for products-seed (AD-40, Story 2.4). Products and prices are no longer bundled:
+// from content/products/ (and, Artikelgruppen, the groups of content/groups/) for products-seed (AD-40, Story 2.4). Products and prices are no longer bundled:
 // orders-public reads them from the table (AD-37). The API never reads the repository at runtime.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { validateTemplates } from '../../api/src/mail-render.ts';
 import type { ApiData } from '../../api/src/orders-public.ts';
 import type { SeedBundle } from '../../api/src/products-seed.ts';
-import { SEED_VERSION, seedProducts } from '../../shared/src/seed.ts';
+import { GROUP_SEED_VERSION, SEED_VERSION, seedGroups, seedProducts } from '../../shared/src/seed.ts';
 
 export const CONTENT_DIR = fileURLToPath(new URL('../../content', import.meta.url));
 export const API_ENTRY = fileURLToPath(new URL('../../api/src/orders-public.ts', import.meta.url));
@@ -52,6 +52,9 @@ export function loadSeedData(options: { wwwRules: boolean }, contentDir: string 
     seedVersion: SEED_VERSION,
     products: data.products,
     images: data.images.map((image) => ({ keys: image.keys, base64: image.bytes.toString('base64') })),
+    // Artikelgruppen: the groups of content/groups/ (own marker SEED/groups).
+    groupSeedVersion: GROUP_SEED_VERSION,
+    groups: seedGroups(contentDir, { wwwRules: options.wwwRules, now: new Date(0) }),
   };
 }
 

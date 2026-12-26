@@ -9,6 +9,8 @@ export interface ApiError {
   readonly message?: string;
   readonly fields?: string[];
   readonly product?: unknown;
+  /** Artikelgruppen: 400 group_not_empty names the products still in the group. */
+  readonly products?: unknown;
 }
 
 export type ApiResult<T> =
