@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto';
 import { zurichYear } from '../../shared/src/dates.ts';
 import { MAX_BODY_BYTES, MAX_LINES, priceLines, validateOrderRequest, type ErrorCode, type ErrorField, type OrderInput } from '../../shared/src/order-input.ts';
-import { INITIAL_STATUS, type OrderStatus } from '../../shared/src/order-status.ts';
+import { INITIAL_STATUS, type CancelReason, type OrderStatus } from '../../shared/src/order-status.ts';
 import { isOrderableOn, shippingOf, SLUG, type CatalogEntry, type Lang, type ListingCandidate } from '../../shared/src/products.ts';
 import { operatorMail, orderedMail, type MailTemplates } from './mail-render.ts';
 
@@ -68,6 +68,14 @@ export interface OrderRecord {
   };
   /** Swiss Post tracking number, 1 to 64 characters, set only on the change to shipped (E04-REQ-47). */
   readonly trackingNumber?: string;
+  /**
+   * Reason of the cancellation, set only on the change to cancelled together with the status. Missing on orders
+   * cancelled before the reason existed: admin and mail treat them as «unpaid» (cancelReasonOf).
+   */
+  readonly cancelReason?: CancelReason;
+  /** Free text of the operator to the buyer, 1 to 1000 characters (
+ as line break), set only with cancelReason. */
+  readonly cancelNote?: string;
   readonly knownPerson: boolean;
   readonly isTest: boolean;
   readonly mailLog: readonly MailLogEntry[];

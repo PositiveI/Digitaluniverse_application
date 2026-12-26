@@ -458,6 +458,15 @@ const year = new Date().getFullYear();
     margin: 0;
     overflow-wrap: anywhere;
   }
+  /* Storno-Grund: reason and note under the line «Storniert», the form in the confirmation. */
+  .admin .cancelled-info,
+  .admin .cancel-form {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .admin .cancelled-info .cancelled-line {
+    margin: 0;
+  }
   .admin .maillog {
     list-style: none;
     margin: 0 0 var(--space-4);

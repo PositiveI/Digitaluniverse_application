@@ -62,6 +62,26 @@ describe('adminStore', () => {
     await adminStore(client, 't').setStatus('DU-2027-0001', { from: 'ordered', to: 'paid', at: 'x' });
     expect(commands[0].input.UpdateExpression).toBe('SET #status = :to, #timestamps.#to = :at, #version = #version + :one');
     expect(JSON.stringify(commands[0].input)).not.toContain('tracking');
+    expect(JSON.stringify(commands[0].input)).not.toContain('cancel');
+  });
+
+  it('Storno-Grund: reason and note are written in the same conditional UpdateItem as the status', async () => {
+    const { client, commands } = fakeClient(() => ({ Attributes: { orderNumber: 'DU-2027-0001', status: 'cancelled' } }));
+    await adminStore(client, 't').setStatus('DU-2027-0001', { from: 'ordered', to: 'cancelled', at: 'x', cancelReason: 'customer_request', cancelNote: 'Gern wieder.' });
+    expect(commands).toHaveLength(1);
+    expect(commands[0].input).toMatchObject({
+      ConditionExpression: 'attribute_exists(PK) AND #status = :from',
+      UpdateExpression: 'SET #status = :to, #timestamps.#to = :at, #version = #version + :one, #cancelReason = :cancelReason, #cancelNote = :cancelNote',
+      ExpressionAttributeNames: { '#status': 'status', '#timestamps': 'timestamps', '#to': 'cancelled', '#version': 'version', '#cancelReason': 'cancelReason', '#cancelNote': 'cancelNote' },
+      ExpressionAttributeValues: { ':from': 'ordered', ':to': 'cancelled', ':at': 'x', ':one': 1, ':cancelReason': 'customer_request', ':cancelNote': 'Gern wieder.' },
+    });
+  });
+
+  it('Storno-Grund without note: only the reason is written', async () => {
+    const { client, commands } = fakeClient(() => ({ Attributes: {} }));
+    await adminStore(client, 't').setStatus('DU-2027-0001', { from: 'ordered', to: 'cancelled', at: 'x', cancelReason: 'unpaid' });
+    expect(commands[0].input.UpdateExpression).toBe('SET #status = :to, #timestamps.#to = :at, #version = #version + :one, #cancelReason = :cancelReason');
+    expect(JSON.stringify(commands[0].input)).not.toContain('cancelNote');
   });
 
   it('a failed condition is status_conflict when the order exists, not_found otherwise', async () => {

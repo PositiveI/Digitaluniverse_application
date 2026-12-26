@@ -6,19 +6,32 @@
 // then the mail of the new status in the same call (INV-3). A mail failure leaves the status set and is
 // noted in mailLog (E04-REQ-31). The system never cancels by itself (E04-REQ-57).
 // Logs hold only order number, error code and status (E04-REQ-34), never name, e-mail or address.
-import { canTransition, isOrderStatus, type OrderStatus } from '../../shared/src/order-status.ts';
+// Storno-Grund: the change to cancelled requires cancelReason (unpaid | customer_request, else 400
+// invalid_cancel_reason) and takes an optional cancelNote (free text to the buyer, normalized, at most 1000
+// characters); both are stored with the status in the same conditional update. Any other target status
+// rejects both keys with 400 invalid_request, like a tracking number outside of shipped.
+import {
+  canTransition,
+  isCancelReason,
+  isOrderStatus,
+  normalizeCancelNote,
+  type CancelReason,
+  type OrderStatus,
+} from '../../shared/src/order-status.ts';
 import { isStatusTemplate, orderedMail, statusMail, type MailTemplates, type RenderedMail } from './mail-render.ts';
 import { respond, type HttpResponse, type LogEntry, type MailLogEntry, type Mailer, type OrderRecord, type OutgoingMail, type StatusMailName } from './orders.ts';
 
 export const ORDER_NUMBER = /^DU-\d{4}-\d{4,}$/;
 /** Longest tracking number (contract setStatus, E04-REQ-47). */
 export const MAX_TRACKING_LENGTH = 64;
-const MAX_BODY_BYTES = 4 * 1024;
+/** 8 KiB: room for a cancelNote of 1000 characters even when JSON escapes every one of them. */
+const MAX_BODY_BYTES = 8 * 1024;
 
-export type AdminErrorCode = 'invalid_request' | 'not_found' | 'status_conflict' | 'transition_not_allowed' | 'internal';
+export type AdminErrorCode = 'invalid_request' | 'invalid_cancel_reason' | 'not_found' | 'status_conflict' | 'transition_not_allowed' | 'internal';
 
 const MESSAGES: Record<AdminErrorCode, string> = {
   invalid_request: 'The request is malformed: JSON body with the documented keys only.',
+  invalid_cancel_reason: 'A cancellation needs cancelReason «unpaid» or «customer_request».',
   not_found: 'No order with this number.',
   status_conflict: 'The current status is not «from»: the order has changed, reload it.',
   transition_not_allowed: 'Only ordered -> paid -> production -> shipped and ordered -> cancelled are allowed.',
@@ -33,14 +46,26 @@ export function adminView(order: OrderRecord): OrderAdminView {
   return view;
 }
 
+export interface StatusChange {
+  readonly from: OrderStatus;
+  readonly to: OrderStatus;
+  readonly at: string;
+  readonly trackingNumber?: string;
+  readonly cancelReason?: CancelReason;
+  readonly cancelNote?: string;
+}
+
 export type SetStatusResult = { readonly ok: true; readonly order: OrderRecord } | { readonly ok: false; readonly reason: 'not_found' | 'status_conflict' };
 
 export interface AdminStore {
   /** All orders, newest first (Query GSI1 descending, all pages). */
   listOrders(): Promise<OrderRecord[]>;
   getOrder(orderNumber: string): Promise<OrderRecord | undefined>;
-  /** Sets status and timestamps.<to> (and the tracking number) under the condition status = from; returns the new order. */
-  setStatus(orderNumber: string, change: { from: OrderStatus; to: OrderStatus; at: string; trackingNumber?: string }): Promise<SetStatusResult>;
+  /**
+   * Sets status and timestamps.<to> (and the tracking number, or reason and note of a cancellation) in one update
+   * under the condition status = from; returns the new order.
+   */
+  setStatus(orderNumber: string, change: StatusChange): Promise<SetStatusResult>;
   /** Sets knownPerson and/or isTest; undefined when the order does not exist. */
   updateFlags(orderNumber: string, flags: { knownPerson?: boolean; isTest?: boolean }): Promise<OrderRecord | undefined>;
   /** Appends to mailLog and returns the new order. */
@@ -142,7 +167,7 @@ export function createAdminHandler(deps: AdminDeps) {
     const parsed = parseObject(request);
     if (!parsed.ok) return reject(400, 'invalid_request', orderNumber);
     const body = parsed.value;
-    const unknown = Object.keys(body).filter((key) => !['from', 'to', 'trackingNumber'].includes(key));
+    const unknown = Object.keys(body).filter((key) => !['from', 'to', 'trackingNumber', 'cancelReason', 'cancelNote'].includes(key));
     if (unknown.length > 0 || !isOrderStatus(body.from) || !isOrderStatus(body.to)) return reject(400, 'invalid_request', orderNumber);
     const { from, to } = body;
     let trackingNumber: string | undefined;
@@ -152,10 +177,31 @@ export function createAdminHandler(deps: AdminDeps) {
       if (value.length > MAX_TRACKING_LENGTH || /[\u0000-\u001f\u007f]/.test(value)) return reject(400, 'invalid_request', orderNumber);
       trackingNumber = value === '' ? undefined : value;
     }
+    // Storno-Grund: reason and note belong to the change to cancelled only.
+    if ((body.cancelReason !== undefined || body.cancelNote !== undefined) && to !== 'cancelled') return reject(400, 'invalid_request', orderNumber);
+    let cancelNote: string | undefined;
+    if (body.cancelNote !== undefined) {
+      if (typeof body.cancelNote !== 'string') return reject(400, 'invalid_request', orderNumber);
+      const note = normalizeCancelNote(body.cancelNote);
+      if (!note.ok) return reject(400, 'invalid_request', orderNumber);
+      cancelNote = note.value;
+    }
     // E04-REQ-27/28/41: only the arrows of AD-19; nothing is written, no mail is sent.
     if (!canTransition(from, to)) return reject(422, 'transition_not_allowed', orderNumber);
+    let cancelReason: CancelReason | undefined;
+    if (to === 'cancelled') {
+      if (!isCancelReason(body.cancelReason)) return reject(400, 'invalid_cancel_reason', orderNumber);
+      cancelReason = body.cancelReason;
+    }
 
-    const result = await deps.store.setStatus(orderNumber, { from, to, at: deps.now().toISOString(), ...(trackingNumber ? { trackingNumber } : {}) });
+    const result = await deps.store.setStatus(orderNumber, {
+      from,
+      to,
+      at: deps.now().toISOString(),
+      ...(trackingNumber ? { trackingNumber } : {}),
+      ...(cancelReason ? { cancelReason } : {}),
+      ...(cancelNote ? { cancelNote } : {}),
+    });
     if (!result.ok) return reject(result.reason === 'not_found' ? 404 : 409, result.reason, orderNumber);
     log({ level: 'info', event: 'status_set', orderNumber, status: to });
 

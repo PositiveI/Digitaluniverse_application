@@ -69,6 +69,20 @@ describe('templates in content/mail', () => {
     expect(() => validateTemplates({ ...t, 'operator-new-order.de': { ...t['operator-new-order.de'], text: '{name}' } })).toThrow(/\{name\}/);
   });
 
+  it('Storno-Grund: the cancel placeholders exist only in «cancelled», their *Html parts only in html', () => {
+    const t = realTemplates();
+    for (const lang of ['de', 'en']) {
+      const c = t[`cancelled.${lang}`];
+      expect(c.text).toContain('{cancelReasonText}{cancelNoteText}');
+      expect(c.html).toContain('{cancelReasonHtml}{cancelNoteHtml}');
+      expect(c.html).toContain('{cancelPreheader}');
+      expect(c.subject).not.toContain('{cancel');
+    }
+    expect(() => validateTemplates({ ...t, 'paid.de': { ...t['paid.de'], text: '{cancelReasonText}' } })).toThrow(/cancelReasonText/);
+    expect(() => validateTemplates({ ...t, 'cancelled.de': { ...t['cancelled.de'], text: '{cancelNoteHtml}' } })).toThrow(/cancelNoteHtml/);
+    expect(() => validateTemplates({ ...t, 'cancelled.en': { ...t['cancelled.en'], subject: '{cancelReasonHtml}' } })).toThrow(/cancelReasonHtml/);
+  });
+
   it('the German «ordered» mail has number, amount, deadline, QR, terms link and escaped customer data', () => {
     const mail = orderedMail(record(), realTemplates(), 'https://www.digitaluniverse.ch');
     expect(mail.subject).toBe('Bestellung DU-2026-0007 eingegangen – bitte mit Twint zahlen');
@@ -155,6 +169,73 @@ describe('status mails (E04-REQ-29, -40, -47, INV-3, mails.html)', () => {
     const en = statusMail({ ...done, status: 'cancelled', lang: 'en' }, 'cancelled', realTemplates(), site);
     expect(en.text).toContain('no payment arrived within 14 days');
     expect(en.html).toContain(`href="${site}/en/shop/"`);
+  });
+
+  describe('Storno-Grund', () => {
+    const cancelled = (patch: Partial<OrderRecord> = {}) =>
+      record({ status: 'cancelled', timestamps: { ordered: '2027-01-01T13:32:00.000Z', cancelled: '2027-01-16T08:00:00.000Z' }, ...patch });
+    const preheader = (html: string) => /<div style="display:none;[^"]*">([^<]*)<\/div>/.exec(html)?.[1];
+
+    it('unpaid in DE: the text as before, preheader «Keine Zahlung innert 14 Tagen …», no note paragraph', () => {
+      const mail = statusMail(cancelled({ cancelReason: 'unpaid' }), 'cancelled', realTemplates(), site);
+      expect(mail.subject).toBe('Bestellung DU-2026-0007: storniert');
+      expect(mail.text).toContain(
+        'Hallo Anna <b>Muster</b>, für die Bestellung DU-2026-0007 vom 1. Januar 2027 ist innert 14 Tagen keine Zahlung angekommen. Darum habe ich sie storniert. Du musst nichts weiter tun.\n\n' +
+          'Hast du schon bezahlt? Dann antworte auf diese Mail, ich kläre es sofort.\n\n1 × Teil & Co',
+      );
+      expect(preheader(mail.html)).toBe('Keine Zahlung innert 14 Tagen, die Bestellung ist storniert.');
+      expect(mail.html).toContain(
+        '<p style="margin:0 0 14px;">Hallo Anna &lt;b&gt;Muster&lt;/b&gt;, für die Bestellung DU-2026-0007 vom 1. Januar 2027 ist innert 14 Tagen keine Zahlung angekommen.',
+      );
+      expect(mail.html).toContain('ich kläre es sofort.</p><table role="presentation"');
+      expect(mail.html).not.toContain('<p style="margin:0 0 14px;"></p>');
+    });
+
+    it('an old cancellation without reason renders exactly like unpaid', () => {
+      const old = statusMail(cancelled(), 'cancelled', realTemplates(), site);
+      const unpaid = statusMail(cancelled({ cancelReason: 'unpaid' }), 'cancelled', realTemplates(), site);
+      expect(old).toEqual(unpaid);
+    });
+
+    it.each([
+      ['de', 'Hallo Anna <b>Muster</b>, wie gewünscht habe ich deine Bestellung DU-2026-0007 vom 1. Januar 2027 storniert. Du musst nichts weiter tun.', 'Hast du schon bezahlt? Dann antworte auf diese Mail, ich zahle dir den Betrag zurück.', 'Deine Bestellung ist wie gewünscht storniert.', 'Bestellung DU-2026-0007: storniert'],
+      ['en', 'Hello Anna <b>Muster</b>, as you asked, I cancelled your order DU-2026-0007 of 1 January 2027. You do not need to do anything.', 'Already paid? Then reply to this mail and I will pay the amount back to you.', 'Your order is cancelled as you asked.', 'Order DU-2026-0007: cancelled'],
+    ] as const)('customer_request in %s: own reason, refund hint and preheader, same subject', (lang, reason, paid, pre, subject) => {
+      const mail = statusMail(cancelled({ lang, cancelReason: 'customer_request' }), 'cancelled', realTemplates(), site);
+      expect(mail.subject).toBe(subject);
+      expect(mail.text).toContain(`${reason}\n\n${paid}\n\n`);
+      expect(mail.text).not.toMatch(/14 (Tagen|days)/);
+      expect(preheader(mail.html)).toBe(pre);
+      expect(mail.html).toContain(escapeHtml(reason));
+      expect(mail.html).toContain(`<p style="margin:0 0 14px;">${escapeHtml(paid)}</p>`);
+    });
+
+    it('the note is a paragraph of its own after the reason: escaped, line breaks as <br> in html, unchanged in text', () => {
+      const note = 'Danke & bis bald.\nZeile <2> "zitiert"';
+      const mail = statusMail(cancelled({ cancelReason: 'customer_request', cancelNote: note }), 'cancelled', realTemplates(), site);
+      expect(mail.text).toContain(`ich zahle dir den Betrag zurück.\n\n${note}\n\n1 × Teil & Co`);
+      expect(mail.html).toContain(
+        'ich zahle dir den Betrag zurück.</p><p style="margin:0 0 14px;">Danke &amp; bis bald.<br>Zeile &lt;2&gt; &quot;zitiert&quot;</p><table role="presentation"',
+      );
+    });
+
+    it('HTML injection through the note is impossible: no tag, no attribute, no comment of the note in html', () => {
+      const evil = '<a href="https://evil.example">klick</a><!-- x --><style>body{display:none}</style>\r\n</p></td></tr></table><script>alert(1)</script>';
+      const mail = statusMail(cancelled({ lang: 'en', cancelReason: 'unpaid', cancelNote: evil }), 'cancelled', realTemplates(), site);
+      for (const raw of ['<a href="https://evil.example">', '<!-- x -->', '<style>', '<script>', '</td></tr></table><script']) expect(mail.html).not.toContain(raw);
+      expect(mail.html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+      expect(mail.html.match(/<table/g)?.length).toBe(statusMail(cancelled({ lang: 'en' }), 'cancelled', realTemplates(), site).html.match(/<table/g)?.length);
+      expect(mail.text).toContain('</p></td></tr></table><script>alert(1)</script>');
+    });
+
+    it('the other status mails ignore reason and note', () => {
+      const withNote = record({ ...done, cancelReason: 'customer_request', cancelNote: 'Geheim' });
+      for (const template of ['paid', 'production', 'shipped'] as const) {
+        const mail = statusMail(withNote, template, realTemplates(), site);
+        expect(mail.text).not.toContain('Geheim');
+        expect(mail.html).not.toContain('Geheim');
+      }
+    });
   });
 
   it('the status track marks the steps done up to the status; «cancelled» has no track', () => {
