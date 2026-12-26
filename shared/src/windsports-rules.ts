@@ -98,13 +98,17 @@ export class WindsportsCounter {
     this.#now = now;
   }
 
-  add(row: WindsportsRow): void {
+  /**
+   * Counts one row. Returns true when the row is a new valid session, false otherwise (Story 6.3: the
+   * admin report counts its breakdowns only for rows that return true, so it follows these rules exactly).
+   */
+  add(row: WindsportsRow): boolean {
     const id = (row.id ?? '').trim();
     const watch = (row.watch_id ?? '').trim();
     const app = (row.app_name ?? '').trim().toLowerCase();
-    if (id === '' || this.#seenIds.has(id)) return; // first row per session id decides
+    if (id === '' || this.#seenIds.has(id)) return false; // first row per session id decides
     this.#seenIds.add(id);
-    if (watch === '' || (app !== '' && app !== WINDSPORTS_APP_NAME)) return;
+    if (watch === '' || (app !== '' && app !== WINDSPORTS_APP_NAME)) return false;
     this.#sessionIds.add(id);
     this.#watchIds.add(watch);
 
@@ -117,6 +121,7 @@ export class WindsportsCounter {
 
     const month = activityMonth(row.ActivityStart, this.#now);
     if (month !== null && (this.#earliest === null || month < this.#earliest)) this.#earliest = month;
+    return true;
   }
 
   /** Sums so far; countries below `minWatchesPerCountry` are counted in countryCount only (AD-27). */

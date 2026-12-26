@@ -2,6 +2,10 @@
 // with the access token as Bearer. Same origin: CloudFront routes /api/admin/* to the API (no CORS).
 import type { OrderStatus } from '../../../../shared/src/order-status.ts';
 import type { AdminOrder, CancelChoice } from '../../admin';
+import type { WindsportsReport } from '../../../../shared/src/windsports-report.ts';
+
+/** Same origin: CloudFront routes /api/admin/* to the API. */
+export const WINDSPORTS_API_PATH = '/api/admin/windsports';
 
 /** Error body {error:{code,message,fields?,product?}} of the admin APIs. */
 export interface ApiError {
@@ -91,4 +95,9 @@ export function updateFlags(token: string, orderNumber: string, flags: { knownPe
 
 export function resendMail(token: string, orderNumber: string) {
   return call<{ mailLogEntry: AdminOrder['mailLog'][number] }>(token, 'POST', `${orderUrl(orderNumber)}/mail`);
+}
+
+/** Story 6.3: report of the page «Windsports» (sums and rounded points, never an id); 503 = table missing. */
+export function getWindsportsReport(token: string) {
+  return call<WindsportsReport>(token, 'GET', WINDSPORTS_API_PATH);
 }

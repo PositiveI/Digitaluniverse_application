@@ -324,6 +324,37 @@ describe('build output', () => {
       expect(html).toMatch(/<script type="module" src="\/_astro\/[^"]+\.js"><\/script>/);
       expect(html).not.toContain('config.json"');
     });
+
+    it('Story 6.3, E06-REQ-44: the world map /admin/windsports-world.svg is built from the border data, no URL but the SVG namespace', () => {
+      const file = join(dist, 'admin', 'windsports-world.svg');
+      expect(existsSync(file)).toBe(true);
+      const svg = readFileSync(file, 'utf8');
+      expect(svg.startsWith('<svg')).toBe(true);
+      expect(svg).toContain('<path');
+      expect(svg.match(/https?:\/\/[^"'\s]*/g)).toEqual(['http://www.w3.org/2000/svg']);
+      expect(svg).not.toMatch(/\s(href|src)=/);
+    });
+
+    it('Story 6.3, E06-REQ-45: the admin scripts name no host but the SVG namespace and do not bundle the border data', () => {
+      const queue = [...html.matchAll(/<script type="module" src="\/_astro\/([^"]+\.js)"/g)].map((m) => m[1]);
+      expect(queue.length).toBeGreaterThan(0);
+      const seen = new Set<string>();
+      let code = '';
+      while (queue.length > 0) {
+        const file = queue.shift()!;
+        if (seen.has(file)) continue;
+        seen.add(file);
+        const text = readFileSync(join(dist, '_astro', file), 'utf8');
+        code += text;
+        for (const m of text.matchAll(/(?:from|import)\s*\(?\s*"\.\/([^"]+\.js)"/g)) queue.push(m[1]);
+      }
+      expect(new Set(code.match(/https?:\/\/[^\s"'`)]*/g) ?? [])).toEqual(new Set(['http://www.w3.org/2000/svg']));
+      expect(code).not.toMatch(/["'`]\/\/[a-z0-9-]+\./i);
+      expect(code).toContain('/admin/windsports-world.svg');
+      expect(code).toContain('/api/admin/windsports');
+      // The border data stay in the SVG file (the bundle would grow by hundreds of KB).
+      expect(code).not.toContain('MultiPolygon');
+    });
   });
 
   for (const file of files) {

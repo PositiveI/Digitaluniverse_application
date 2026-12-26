@@ -587,6 +587,129 @@ const year = new Date().getFullYear();
   .admin .copyright {
     margin: 0 0 0 auto;
   }
+  /* Windsports (Story 6.3): bar charts, breakdowns and world map, tokens only */
+  .admin .ws {
+    display: grid;
+    gap: var(--space-6);
+  }
+  .admin .ws h1,
+  .admin .ws h2,
+  .admin .ws h3 {
+    margin: 0;
+  }
+  .admin .ws .kpis {
+    margin-bottom: 0;
+  }
+  .admin .ws-charts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-4);
+  }
+  .admin .ws-chart {
+    margin: 0;
+    display: grid;
+    gap: var(--space-3);
+  }
+  .admin .ws-chart h2,
+  .admin .ws-breakdown h2,
+  .admin .ws-map h2 {
+    font-size: var(--text-h3);
+  }
+  .admin .ws-chart-frame {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: var(--space-2);
+    align-items: start;
+  }
+  .admin .ws-max {
+    font: 400 var(--text-label) var(--font-mono);
+    color: var(--ink-muted);
+  }
+  .admin .ws-chart-svg {
+    width: 100%;
+    height: 160px;
+    border-bottom: 1px solid var(--outline);
+  }
+  .admin .ws-sessions rect {
+    fill: var(--accent);
+  }
+  .admin .ws-watches rect {
+    fill: var(--primary);
+  }
+  .admin .ws-axis {
+    display: flex;
+    justify-content: space-between;
+    font-size: var(--text-label);
+    color: var(--ink-muted);
+  }
+  .admin .ws-select {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-small);
+  }
+  .admin .ws-select select {
+    min-height: 44px;
+    padding: 0 var(--space-3);
+    border-radius: var(--rounded-sm);
+    border: 1px solid var(--outline);
+    background: var(--surface);
+    color: var(--ink);
+    font: 400 15px var(--font-body);
+  }
+  .admin .ws-breakdown {
+    display: grid;
+    gap: var(--space-4);
+  }
+  .admin .ws-breakdown-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-6);
+  }
+  .admin .ws-section {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .admin .ws-table {
+    width: 100%;
+  }
+  .admin .ws-table th[scope='row'] {
+    font-weight: 400;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .admin .ws-map {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .admin .ws-map p {
+    margin: 0;
+  }
+  .admin .ws-map-frame {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--rounded-sm);
+    overflow: hidden;
+  }
+  .admin .ws-map-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 2 / 1;
+  }
+  .admin .ws-map-svg circle {
+    fill: var(--accent);
+    fill-opacity: 0.7;
+    stroke: var(--surface);
+    stroke-width: 0.2;
+  }
+  @media (max-width: 899.98px) {
+    .admin .ws-charts,
+    .admin .ws-breakdown-grid {
+      grid-template-columns: 1fr;
+    }
+  }
   /* Artikel (Story 2.4, EXPERIENCE «Artikel», mockup artikel.html) */
   .admin [hidden] {
     display: none !important;

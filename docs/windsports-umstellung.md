@@ -19,6 +19,11 @@ Was der Code liefert:
   um (`csv`: nur `s3:GetObject` auf `daten.csv`; `table`: nur `dynamodb:Scan` und `dynamodb:Query` auf
   `windsports-events`). Er steht auf `csv`, bis Schritt 7 ihn umstellt. Dazu das Vergleichsskript
   `stats/scripts/compare-sources.ts` (nur lesend, gibt nur Summen aus).
+- Story 6.3: Die Verwaltung zeigt unter `/admin/windsports/` (Navigation «Windsports») Sessions und Uhren
+  pro Monat, die Aufschlüsselung nach Aktivität, App-Version, Uhrenmodell und Land und eine Weltkarte mit
+  den Spots. Die Zahlen liefert `GET /api/admin/windsports` (Lambda `du-<stage>-windsports-admin`, nur
+  `dynamodb:Scan` und `dynamodb:Query` auf `windsports-events`) nach dem Cognito-Login, ohne `watch_id` und
+  ohne `id`, Koordinaten auf 3 Nachkommastellen gerundet. Prüfung in Schritt 8.
 
 Nicht verändert werden: die Garmin-App, Pfad `/statistic`, Stage `windsports`, Authorizer `basic_auth` und
 Stage-Einstellungen der API `windsports-statistics`, die Lambda `windsports-data` und die Rolle
@@ -435,6 +440,69 @@ auf `www`.
 
 **Rückweg:** wie 7b (Zeile auf `'csv'`), dann ein neuer Release-Tag für prod.
 
+## Schritt 8: Admin-Auswertung prüfen (Story 6.3)
+
+Die Seite `/admin/windsports/` kommt mit dem Push auf `main` nach test (Stacks `du-test-api` mit der Lambda
+`du-test-windsports-admin` und `du-test-web` mit der Seite). Sie liest nur die Tabelle `windsports-events` und
+ändert nichts an Tabelle, App, Kennzahlen-Job oder Microseite.
+
+**Vor Schritt 3** (Tabelle gibt es noch nicht) zeigt die Seite nach dem Login den Hinweis «Tabelle fehlt
+noch». Das ist erwartet und harmlos: Die Lambda antwortet 503 `raw_table_missing`, es geht kein Alarm los.
+Prüfen Sie die Auswertung erst **nach Schritt 5** (Import), dann enthält die Tabelle alle Aufrufe.
+
+### 8a: Seite auf test prüfen
+
+**System:** Browser, `https://test.digitaluniverse.ch/admin/windsports/`, angemeldet mit dem Cognito-Benutzer
+von test. Nur lesend.
+
+1. Öffnen Sie `https://test.digitaluniverse.ch/admin/windsports/` in einem privaten Fenster. **Erwartung:**
+   die Anmeldeseite «Mit Cognito anmelden»; nach Passwort und Code öffnet sich wieder `/admin/windsports/`.
+2. **Erwartung:** Navigation «Bestellungen · Artikel · Kennzahlen · Windsports · Abmelden», «Windsports»
+   aktiv. Kacheln Sessions, Uhren, Länder, neuester Monat; die Sessions stimmen ungefähr mit der Spalte
+   «Tabelle» aus 7a überein (oder sind um die Aufrufe seither höher). Zwei Balkendiagramme «Sessions pro
+   Monat» und «Uhren pro Monat» mit Monatstabelle, die Aufschlüsselung mit der Auswahl «Alle Monate» und
+   einzelnen Monaten, die Weltkarte mit Punkten an den bekannten Spots. Keine
+   Liste einzelner Einträge, keine Uhren-ID.
+3. Netzwerkanzeige: Entwicklerwerkzeuge öffnen (F12), Reiter «Netzwerk», Seite neu laden. **Erwartung:** nur
+   Anfragen an `test.digitaluniverse.ch` (darunter `/api/admin/windsports` und `/admin/windsports-world.svg`);
+   während des Logins zusätzlich die Cognito-Domain
+   `du-test-admin-386691060292.auth.eu-central-1.amazoncognito.com`. Kein anderer Host (keine Kacheln, keine
+   Schriften, keine Bibliotheken).
+4. Antwort prüfen: in der Netzwerkanzeige die Anfrage `windsports` wählen, Reiter «Antwort», mit Ctrl+F suchen.
+   **Erwartung:** weder `watch_id` noch `"id"` kommen vor; Koordinaten in `points` haben höchstens
+   3 Nachkommastellen (z. B. `"lat":46.455`).
+
+### 8b: Aufruf ohne Token
+
+**System:** lokaler Rechner, nur lesend.
+
+```sh
+curl -s -o /dev/null -w "%{http_code}\n" https://test.digitaluniverse.ch/api/admin/windsports
+```
+
+**Erwartung:** `401` (API Gateway prüft das JWT, bevor die Lambda läuft).
+
+Optional die Logs der Lambda ansehen:
+
+```sh
+aws logs tail /aws/lambda/du-test-windsports-admin --since 30m --profile du
+```
+
+**Erwartung:** nur Start- und Endzeilen von Lambda; bei einem Fehler eine Zeile mit `msg` und `code`
+(Fehlername), nie eine Koordinate, `watch_id` oder `id`.
+
+### 8c: Release-Tag
+
+Erst wenn 8a und 8b auf test bestanden sind, setzen Sie den nächsten Release-Tag (`v*`, README «Release to
+www»); `deploy-prod` bringt Seite und Lambda nach `www`. Beachten Sie Schritt 7: Ein Release-Tag bringt
+auch den Schalter `WINDSPORTS_STATS_SOURCE` nach prod. Danach auf `https://www.digitaluniverse.ch/admin/windsports/`
+wie 8a prüfen (Cognito-Domain `du-prod-admin-386691060292…`) und 8b mit `www` statt `test` wiederholen.
+
+**Rückweg:** Zeigt die Seite falsche Zahlen oder fremde Hosts, keinen Release-Tag setzen und die Ursache
+klären lassen. Die Seite ändert keine Daten; auf test genügt es, sie nicht zu benutzen. Ist sie schon auf
+prod, entfernt ein Revert der Story 6.3 auf `main` mit dem nächsten Release-Tag Route, Lambda und Seite;
+Tabelle, App, Kennzahlen-Job und Microseite bleiben unberührt.
+
 ## Bekannte Punkte
 
 - Die Stage `windsports` protokolliert mit `dataTraceEnabled` ganze Anfragen samt Feldwerten im
@@ -458,3 +526,9 @@ auf `www`.
   Tabelle bleibt in jedem Fall.
 - Das CSV-Schreiben schaltet Story 6.4 ab (`CSV_ENABLED`), frühestens am 2027-01-09 und nur, wenn der
   Abgleich aus Schritt 6 nach zwei Wochen stimmt.
+- Die Weltkarte der Admin-Auswertung (Story 6.3) entsteht aus den Grenzdaten von `@rapideditor/country-coder`,
+  denselben Daten, mit denen der Kennzahlen-Job Länder bestimmt. Diese Grenzen schliessen Küstengewässer ein
+  und sind grob vereinfacht; Küsten wirken darum eckig, und über dem Meer liegen Flächen. Für die Lage der
+  Spots genügt das; eine genauere Karte bräuchte andere Grenzdaten und einen eigenen Entscheid.
+- Die Admin-Auswertung zeigt Länder ohne Mindestzahl (nur nach Login sichtbar); die Mindestzahl 10 gilt nur
+  für die Microseite. Einträge ohne gültiges Datum zählen in den Summen und auf der Karte, aber in keinem Monat.

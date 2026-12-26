@@ -16,6 +16,8 @@ export const API_ENTRY = fileURLToPath(new URL('../../api/src/orders-public.ts',
 export const ADMIN_ENTRY = fileURLToPath(new URL('../../api/src/orders-admin.ts', import.meta.url));
 export const PRODUCTS_ADMIN_ENTRY = fileURLToPath(new URL('../../api/src/products-admin-lambda.ts', import.meta.url));
 export const PRODUCTS_SEED_ENTRY = fileURLToPath(new URL('../../api/src/products-seed-lambda.ts', import.meta.url));
+/** Lambda windsports-admin (Story 6.3): GET /api/admin/windsports. */
+export const WINDSPORTS_ADMIN_ENTRY = fileURLToPath(new URL('../../api/src/windsports-admin-lambda.ts', import.meta.url));
 export const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const LOCK_FILE = join(PROJECT_ROOT, 'package-lock.json');
 /** Catalogue the site build used (site/scripts/fetch-catalog.mjs), checked by the release gate (Story 2.4). */

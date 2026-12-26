@@ -30,6 +30,17 @@ describe('windsports-rules', () => {
     expect(counter.result(2).countries).toEqual([]);
   });
 
+  it('Story 6.3: add() tells whether the row counted as a new valid session', () => {
+    const counter = new WindsportsCounter(now);
+    expect(counter.add(row({ id: 'fx-1', watch_id: 'fx-w1' }))).toBe(true);
+    expect(counter.add(row({ id: ' fx-1 ', watch_id: 'fx-w2' }))).toBe(false); // duplicate after trim
+    expect(counter.add(row({ id: '  ', watch_id: 'fx-w1' }))).toBe(false); // empty id
+    expect(counter.add(row({ id: 'fx-2', watch_id: 'fx-w1', app_name: 'OtherApp' }))).toBe(false); // foreign app
+    expect(counter.add(row({ id: 'fx-3', watch_id: ' ' }))).toBe(false); // empty watch_id
+    expect(counter.add(row({ id: 'fx-4', watch_id: 'undefined', app_name: 'Windsports' }))).toBe(true);
+    expect(counter.result(1).sessions).toBe(2);
+  });
+
   it('rule functions', () => {
     expect(parseCoordinate(' 46,4552 ')).toBe(46.4552);
     expect(parseCoordinate('undefined')).toBeNull();

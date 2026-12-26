@@ -144,6 +144,9 @@ npm run switch-api -w windsports -- --to ingest --profile du --apply    # way ba
 npm run import-csv -w windsports -- --profile du --dry-run              # then without --dry-run; repeatable
 ```
 
+The admin page `/admin/windsports/` (Story 6.3, see «Admin (Verwaltung)») reads the same table; the operator
+checks it on `test` in Schritt 8 of the runbook before the next release tag.
+
 ### OKR-4 report: microsite Windsports → shop (monthly, locally)
 
 The teaser links of the microsite carry `?src=windsports` (no cookie, no script). Once a month the operator
@@ -405,7 +408,7 @@ Steps of the operator (once, locally, profile `du`):
 browser: `/admin/` (orders with tiles, tabs «Zu tun», «Alle», «Versendet», «Storniert» and deadline lines),
 `/admin/orders/<number>` (status track, order, mail log, panel «Nächster Schritt», «Person bekannt»,
 «Testbestellung», «Mail nochmals senden»), `/admin/kennzahlen` (OKR-1, OKR-2, OKR-5 by AD-22; test
-orders never count, months in Swiss time, from `launchDate`).
+orders never count, months in Swiss time, from `launchDate`), `/admin/windsports/` (Story 6.3, below).
 
 - **Login:** Cognito user pool `du-<stage>-admin` in `du-<stage>-api` (plan Lite, no self sign-up, sign-in
   with e-mail, MFA required with an authenticator app (TOTP) only, deletion protection, retained on stack
@@ -456,6 +459,21 @@ orders never count, months in Swiss time, from `launchDate`).
   (both variants, type by magic bytes, size by the header; otherwise 400 `invalid_image` and the files are
   deleted); removed or replaced images are deleted after the save. Uploads that no product names are
   deleted after 24 hours, at the next publish. No editing, no cropping, no videos, no variants.
+- **Windsports (Story 6.3, AD-43 to AD-45):** navigation «Windsports», `/admin/windsports/`: tiles (sessions,
+  watches, countries, newest month «Neuester Monat»), bar charts «Sessions pro Monat» and «Uhren pro Monat» with a month table,
+  breakdowns by activity, app version, watch model and country (top 10 plus «Übrige», month selection,
+  default «Alle Monate») and a world map: the build writes `/admin/windsports-world.svg` from the border data
+  of `@rapideditor/country-coder` (`site/src/admin-world.ts`), the page draws one circle per point on it. No
+  tiles, fonts or libraries from another host. API `GET /api/admin/windsports` behind the same JWT
+  authorizer (401 without token), Lambda `du-<stage>-windsports-admin` (512 MB, 10 s, logs 30 days) whose
+  role may only `dynamodb:Scan` and `dynamodb:Query` the table `windsports-events` (by name from
+  `shared/src/windsports-events.ts`; nothing on `du-<stage>-orders` or the shop bucket). It scans every page
+  with a projection on nine attributes and counts with the rules of the usage-figures job
+  (`shared/src/windsports-report.ts` on top of `WindsportsCounter`): months from `ActivityStart`, countries
+  without minimum, sessions without a valid date in the totals and on the map only. The answer has no
+  `watch_id` and no `id`, coordinates rounded to 3 decimals; the log holds only an error name. Before the
+  table exists the API answers 503 `raw_table_missing` and the page says «Tabelle fehlt noch»; any other
+  failure is 500 `internal` with «Neu laden», without a partial result.
 - **Configuration:** the deploy writes `/admin/config.json` (region, user pool, client, login domain) to
   the web bucket. Locally (`npm run dev -w site`) there is no such file and the page says «Konfiguration fehlt».
 - **CloudFront:** `/api/admin/*` has its own cache policy (`du-<stage>-admin-api`: `Authorization` in the
