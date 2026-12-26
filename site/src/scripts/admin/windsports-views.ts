@@ -1,9 +1,28 @@
 // Page «Windsports» /admin/windsports/ (Story 6.3, AD-43, AD-45; E06-REQ-43 to E06-REQ-48): loads the report
 // from /api/admin/windsports (same origin) and shows tiles, two SVG bar charts with a month table, the
 // breakdowns with a month selection and the world map: the static file /admin/windsports-world.svg of the
-// build under one <circle> per rounded point. No request to another host (no tiles, fonts or libraries),
+// build (Natural Earth, Equal Earth) under one <circle> per rounded point, with preset views, zoom and pan. No request to another host (no tiles, fonts or libraries),
 // no single entries, no id. DOM only via el() and createElementNS with text nodes, never HTML strings.
-import { adminText, CHART_VIEWBOX, formatCount, windsportsText, windsportsView, WORLD_MAP_PATH, WORLD_VIEWBOX, type BreakdownSection, type ChartView, type WindsportsView } from '../../admin';
+import {
+  adminText,
+  CHART_VIEWBOX,
+  clampMapBox,
+  formatCount,
+  MAP_ZOOM,
+  mapZoom,
+  panMapBox,
+  pointRadiusAt,
+  windsportsText,
+  windsportsView,
+  WORLD_MAP_PATH,
+  WORLD_VIEWBOX,
+  zoomMapBox,
+  type BreakdownSection,
+  type ChartView,
+  type MapBox,
+  type WindsportsView,
+} from '../../admin';
+import { MAP_REGIONS } from '../../map-projection';
 import { getWindsportsReport, Unauthorized } from './api';
 import { el, loadingView, notice, tile, type Child } from './views';
 
@@ -110,20 +129,78 @@ function breakdownCard(view: WindsportsView): HTMLElement {
   );
 }
 
+const boxText = (b: MapBox) => `${b.x} ${b.y} ${b.width} ${b.height}`;
+
+/**
+ * The map card: the static map file under one <circle> per point, preset views «Welt» and «Europa», «+» / «−»,
+ * mouse-wheel zoom around the pointer and panning by dragging. Zoom and pan only change the viewBox; the
+ * point radii shrink with the zoom (pointRadiusAt) so close spots separate.
+ */
 function mapCard(view: WindsportsView): HTMLElement {
+  const circles = view.points.map((p) => svgEl('circle', { cx: p.cx, cy: p.cy, r: p.r, 'stroke-width': 1 }, svgEl('title', {}, p.title)));
+  let box: MapBox = MAP_REGIONS.world;
   const svg = svgEl(
     'svg',
-    { class: 'ws-map-svg', viewBox: `0 0 ${WORLD_VIEWBOX.width} ${WORLD_VIEWBOX.height}`, role: 'img', 'aria-label': windsportsText.mapLabel },
+    { class: 'ws-map-svg', viewBox: boxText(box), role: 'img', 'aria-label': windsportsText.mapLabel },
     svgEl('image', { href: WORLD_MAP_PATH, x: 0, y: 0, width: WORLD_VIEWBOX.width, height: WORLD_VIEWBOX.height }),
-    ...view.points.map((p) => svgEl('circle', { cx: p.cx, cy: p.cy, r: p.r }, svgEl('title', {}, p.title))),
+    ...circles,
+  );
+  const show = (next: MapBox) => {
+    box = next;
+    svg.setAttribute('viewBox', boxText(box));
+    const zoom = mapZoom(box);
+    circles.forEach((circle, i) => {
+      circle.setAttribute('r', String(pointRadiusAt(view.points[i].r, zoom)));
+      circle.setAttribute('stroke-width', String(Math.round((1 / zoom) * 100) / 100));
+    });
+  };
+  svg.addEventListener('wheel', (event) => {
+    const wheel = event as WheelEvent;
+    wheel.preventDefault();
+    const rect = svg.getBoundingClientRect();
+    const fx = rect.width > 0 ? (wheel.clientX - rect.left) / rect.width : 0.5;
+    const fy = rect.height > 0 ? (wheel.clientY - rect.top) / rect.height : 0.5;
+    show(zoomMapBox(box, wheel.deltaY < 0 ? MAP_ZOOM.step : 1 / MAP_ZOOM.step, fx, fy));
+  });
+  let drag: { x: number; y: number; box: MapBox } | null = null;
+  svg.addEventListener('pointerdown', (event) => {
+    const pointer = event as PointerEvent;
+    drag = { x: pointer.clientX, y: pointer.clientY, box };
+    svg.setPointerCapture?.(pointer.pointerId);
+    svg.classList?.add('dragging');
+  });
+  svg.addEventListener('pointermove', (event) => {
+    if (!drag) return;
+    const pointer = event as PointerEvent;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const scale = drag.box.width / rect.width;
+    show(panMapBox(drag.box, -(pointer.clientX - drag.x) * scale, -(pointer.clientY - drag.y) * scale));
+  });
+  const stop = () => {
+    drag = null;
+    svg.classList?.remove('dragging');
+  };
+  svg.addEventListener('pointerup', stop);
+  svg.addEventListener('pointercancel', stop);
+
+  const button = (label: string, text: string, onclick: () => void) => el('button', { type: 'button', class: 'btn btn-secondary btn-small ws-map-btn', 'aria-label': label, onclick }, text);
+  const controls = el(
+    'div',
+    { class: 'ws-map-controls', role: 'group', 'aria-label': windsportsText.mapControls },
+    button(windsportsText.viewWorld, windsportsText.viewWorld, () => show(MAP_REGIONS.world)),
+    button(windsportsText.viewEurope, windsportsText.viewEurope, () => show(clampMapBox(MAP_REGIONS.europe))),
+    button(windsportsText.zoomIn, '+', () => show(zoomMapBox(box, MAP_ZOOM.step))),
+    button(windsportsText.zoomOut, '−', () => show(zoomMapBox(box, 1 / MAP_ZOOM.step))),
   );
   return el(
     'section',
     { class: 'card ws-map', 'aria-labelledby': 'h-ws-map' },
-    el('h2', { id: 'h-ws-map' }, windsportsText.mapTitle),
+    el('div', { class: 'head-row' }, el('h2', { id: 'h-ws-map' }, windsportsText.mapTitle), controls),
     el('p', { class: 'muted small' }, windsportsText.mapLead),
     view.points.length === 0 ? el('p', { class: 'muted' }, windsportsText.noPoints) : null,
     el('div', { class: 'ws-map-frame' }, svg),
+    el('p', { class: 'muted small ws-map-source' }, windsportsText.mapSource),
   );
 }
 

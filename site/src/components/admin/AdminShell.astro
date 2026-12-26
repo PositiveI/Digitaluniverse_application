@@ -696,13 +696,32 @@ const year = new Date().getFullYear();
     display: block;
     width: 100%;
     height: auto;
-    aspect-ratio: 2 / 1;
+    cursor: grab;
+    touch-action: none;
   }
+  .admin .ws-map-svg.dragging {
+    cursor: grabbing;
+  }
+  /* Radius and stroke width come as attributes (they follow the zoom), so no stroke-width here. */
   .admin .ws-map-svg circle {
     fill: var(--accent);
-    fill-opacity: 0.7;
-    stroke: var(--surface);
-    stroke-width: 0.2;
+    fill-opacity: 0.55;
+    stroke: var(--accent);
+    stroke-opacity: 0.9;
+  }
+  .admin .ws-map-svg circle:hover {
+    fill-opacity: 0.9;
+  }
+  .admin .ws-map-controls {
+    display: flex;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+  .admin .ws-map-btn {
+    min-width: 44px;
+  }
+  .admin .ws-map-source {
+    text-align: right;
   }
   @media (max-width: 899.98px) {
     .admin .ws-charts,

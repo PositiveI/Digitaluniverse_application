@@ -37,6 +37,7 @@ import {
 } from '../../shared/src/products.ts';
 import type { Breakdown, WindsportsReport } from '../../shared/src/windsports-report.ts';
 import { watchModelLabel } from '../../shared/src/garmin-devices.ts';
+import { MAP_HEIGHT, MAP_NORTH, MAP_SOUTH, MAP_WIDTH, projectLonLat } from './map-projection';
 
 /** Order as GET /api/admin/orders returns it (contract.yaml OrderAdminView). */
 export interface AdminOrder {
@@ -1686,19 +1687,71 @@ export const windsportsText = {
   others: 'Übrige',
   noSessions: 'Keine Sessions in diesem Monat.',
   mapTitle: 'Karte der Spots',
-  mapLead: 'Koordinaten auf 3 Nachkommastellen gerundet (etwa 100 m), ohne Uhren-ID. Kreisgrösse nach Anzahl Sessions.',
+  mapLead:
+    'Koordinaten auf 3 Nachkommastellen gerundet (etwa 100 m), ohne Uhren-ID. Kreisgrösse nach Anzahl Sessions. Zoomen mit Mausrad oder + und −, verschieben durch Ziehen.',
+  mapControls: 'Kartenansicht',
+  viewWorld: 'Welt',
+  viewEurope: 'Europa',
+  zoomIn: 'Vergrössern',
+  zoomOut: 'Verkleinern',
+  mapSource: 'Kartendaten: Natural Earth',
   mapLabel: 'Weltkarte mit den Spots der Windsports-Sessions',
   noPoints: 'Keine Session mit gültiger Koordinate.',
 } as const;
 
 /** Path of the world map (static file of the build, own domain). */
 export const WORLD_MAP_PATH = '/admin/windsports-world.svg';
-/** Viewbox of the world map and the points: equirectangular, x = lon + 180, y = 90 - lat. */
-export const WORLD_VIEWBOX = { width: 360, height: 180 } as const;
+/** Viewbox of the world map and the points: Equal Earth (site/src/map-projection.ts), the same formula as the map file. */
+export const WORLD_VIEWBOX = { width: MAP_WIDTH, height: MAP_HEIGHT } as const;
+/** Radius of a map point in the whole-map view (viewBox units), by the square root of its share of the largest point. */
+export const POINT_RADIUS = { min: 2, max: 11 } as const;
+/** Zoom of the map: largest factor, step of «+» / «−» and the mouse wheel. */
+export const MAP_ZOOM = { max: 24, step: 1.6 } as const;
 /** Viewbox of the bar charts. */
 export const CHART_VIEWBOX = { width: 600, height: 160 } as const;
 /** Rows of a breakdown before «Übrige». */
 export const BREAKDOWN_TOP = 10;
+
+/** Visible part of the map (an SVG viewBox), always with the aspect ratio of the whole map. */
+export interface MapBox {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Keeps a box inside the map: at most the whole map, at least 1/MAP_ZOOM.max of it, never beyond an edge. */
+export function clampMapBox(box: MapBox): MapBox {
+  const width = Math.min(WORLD_VIEWBOX.width, Math.max(WORLD_VIEWBOX.width / MAP_ZOOM.max, box.width));
+  const height = (width * WORLD_VIEWBOX.height) / WORLD_VIEWBOX.width;
+  const x = Math.min(WORLD_VIEWBOX.width - width, Math.max(0, box.x + (box.width - width) / 2));
+  const y = Math.min(WORLD_VIEWBOX.height - height, Math.max(0, box.y + (box.height - height) / 2));
+  return { x: round2(x), y: round2(y), width: round2(width), height: round2(height) };
+}
+
+/** Zooms by `factor` (> 1 = closer) around the point fx, fy (0..1 of the box, default the middle). */
+export function zoomMapBox(box: MapBox, factor: number, fx = 0.5, fy = 0.5): MapBox {
+  const width = box.width / factor;
+  const height = box.height / factor;
+  const px = box.x + fx * box.width;
+  const py = box.y + fy * box.height;
+  return clampMapBox({ x: px - fx * width, y: py - fy * height, width, height });
+}
+
+/** Moves the box by dx, dy (viewBox units), kept inside the map. */
+export function panMapBox(box: MapBox, dx: number, dy: number): MapBox {
+  return clampMapBox({ ...box, x: box.x + dx, y: box.y + dy });
+}
+
+/** Zoom factor of a box (1 = whole map). */
+export function mapZoom(box: MapBox): number {
+  return WORLD_VIEWBOX.width / box.width;
+}
+
+/** Radius of a point at a zoom: shrinks with the zoom, slower than the map grows, so spots separate. */
+export function pointRadiusAt(r: number, zoom: number): number {
+  return round2(r / Math.pow(zoom, 0.75));
+}
 
 /** «33'214»: thousands with an apostrophe (de-CH). */
 export function formatCount(n: number): string {
@@ -1856,12 +1909,17 @@ export function windsportsView(report: WindsportsReport): WindsportsView {
   const breakdowns = new Map<string, BreakdownSection[]>([['', sections(report.overall)]]);
   for (const m of months) breakdowns.set(m.month, sections(m));
   const maxPoint = report.points.reduce((max, p) => Math.max(max, p.sessions), 0);
-  const points = report.points.map((p) => ({
-    cx: round2(p.lon + 180),
-    cy: round2(90 - p.lat),
-    r: round2(0.8 + 3.2 * Math.sqrt(maxPoint > 0 ? p.sessions / maxPoint : 0)),
-    title: sessionsText(p.sessions),
-  }));
+  const points = report.points
+    .filter((p) => p.lat >= MAP_SOUTH && p.lat <= MAP_NORTH)
+    .map((p) => {
+      const [x, y] = projectLonLat(p.lon, p.lat);
+      return {
+        cx: round2(x),
+        cy: round2(y),
+        r: round2(POINT_RADIUS.min + (POINT_RADIUS.max - POINT_RADIUS.min) * Math.sqrt(maxPoint > 0 ? p.sessions / maxPoint : 0)),
+        title: sessionsText(p.sessions),
+      };
+    });
   const undated = report.totals.undatedSessions;
   return {
     tiles,

@@ -3,7 +3,21 @@
 // minimal DOM with a stubbed fetch: data, empty, 500, 503, 401 -> login; every request relative (own domain).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WindsportsReportBuilder, type WindsportsReport, type WindsportsReportRow } from '../../shared/src/windsports-report.ts';
-import { countryName, formatCount, watchModelBreakdown, windsportsView, WORLD_MAP_PATH } from '../src/admin';
+import {
+  clampMapBox,
+  countryName,
+  formatCount,
+  MAP_ZOOM,
+  mapZoom,
+  panMapBox,
+  pointRadiusAt,
+  watchModelBreakdown,
+  windsportsView,
+  WORLD_MAP_PATH,
+  WORLD_VIEWBOX,
+  zoomMapBox,
+} from '../src/admin';
+import { MAP_HEIGHT, MAP_REGIONS, MAP_WIDTH, projectLonLat } from '../src/map-projection';
 
 const now = new Date('2026-12-26T10:00:00Z');
 
@@ -121,12 +135,43 @@ describe('windsportsView (pure)', () => {
     expect([rows[0].ratio, rows[10].ratio]).toEqual([0.74, 1]); // «Übrige» (27) is the longest bar here
   });
 
-  it('points: viewBox 0 0 360 180, radius by the square root of the count', () => {
-    const report = { ...sampleReport(), points: [{ lat: 46.455, lon: 9.795, sessions: 4 }, { lat: -10, lon: -170, sessions: 1 }] };
-    expect(windsportsView(report).points).toEqual([
-      { cx: 189.8, cy: 43.55, r: 4, title: '4 Sessions' },
-      { cx: 10, cy: 100, r: 2.4, title: '1 Session' },
+  it('points: Equal Earth like the map file, radius by the square root of the count, none beyond the map', () => {
+    const report = {
+      ...sampleReport(),
+      points: [
+        { lat: 46.455, lon: 9.795, sessions: 4 },
+        { lat: -10, lon: -170, sessions: 1 },
+        { lat: -70, lon: 0, sessions: 1 }, // south of the map: not drawn
+      ],
+    };
+    const points = windsportsView(report).points;
+    const [x, y] = projectLonLat(9.795, 46.455);
+    expect(points).toEqual([
+      { cx: Math.round(x * 100) / 100, cy: Math.round(y * 100) / 100, r: 11, title: '4 Sessions' },
+      expect.objectContaining({ r: 6.5, title: '1 Session' }),
     ]);
+    expect(points[0].cx).toBeGreaterThan(500); // east of Greenwich: right half
+    expect(points[1].cx).toBeLessThan(100);
+  });
+
+  it('zoom and pan stay inside the map and keep its aspect ratio; radii shrink with the zoom', () => {
+    const world = { x: 0, y: 0, width: WORLD_VIEWBOX.width, height: WORLD_VIEWBOX.height };
+    const closer = zoomMapBox(world, 2);
+    expect(closer.width).toBe(500);
+    expect(closer.x).toBe(250);
+    expect(mapZoom(closer)).toBe(2);
+    expect(clampMapBox({ x: -50, y: -50, width: 2000, height: 874.8 })).toEqual(world);
+    const deepest = zoomMapBox(world, 1000);
+    expect(mapZoom(deepest)).toBeCloseTo(MAP_ZOOM.max, 1);
+    const corner = zoomMapBox(world, 4, 0, 0); // zoom at the top-left corner stays at the corner
+    expect([corner.x, corner.y]).toEqual([0, 0]);
+    expect(panMapBox(corner, -100, -100)).toEqual(corner);
+    expect(panMapBox(world, 50, 50)).toEqual(world);
+    const ratio = (b: { width: number; height: number }) => b.width / b.height;
+    expect(ratio(closer)).toBeCloseTo(ratio(world), 2);
+    expect(ratio(clampMapBox(MAP_REGIONS.europe))).toBeCloseTo(ratio(world), 1);
+    expect(pointRadiusAt(10, 1)).toBe(10);
+    expect(pointRadiusAt(10, 16)).toBe(1.25);
   });
 });
 
@@ -257,7 +302,7 @@ describe('page «Windsports» (fake DOM, stubbed fetch)', () => {
     const { last } = await open();
     const map = find(last, (n) => n.tag === 'svg' && n.attrs.class === 'ws-map-svg')[0];
     expect(map.ns).toBe('http://www.w3.org/2000/svg');
-    expect(map.attrs.viewBox).toBe('0 0 360 180');
+    expect(map.attrs.viewBox).toBe(`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`);
     const image = find(map, (n) => n.tag === 'image');
     expect(image).toHaveLength(1);
     expect(image[0].attrs.href).toBe(WORLD_MAP_PATH);
@@ -268,6 +313,30 @@ describe('page «Windsports» (fake DOM, stubbed fetch)', () => {
     // Every URL an element or request names is on the own domain.
     const urls = [...requests, ...created.flatMap((n) => [n.attrs.href, n.attrs.src].filter((v): v is string => v !== undefined))];
     for (const url of urls) expect(url).toMatch(/^\/(?!\/)/);
+  });
+
+  it('map controls: «Europa» zooms in and shrinks the points, «+» / «−» zoom, «Welt» shows the whole map', async () => {
+    answer = json(200, sampleReport());
+    const { last } = await open();
+    const map = find(last, (n) => n.tag === 'svg' && n.attrs.class === 'ws-map-svg')[0];
+    const controls = find(last, (n) => n.attrs.class === 'ws-map-controls')[0];
+    const buttons = find(controls, (n) => n.tag === 'button');
+    expect(buttons.map((b) => b.attrs['aria-label'])).toEqual(['Welt', 'Europa', 'Vergrössern', 'Verkleinern']);
+    const circle = find(map, (n) => n.tag === 'circle')[0];
+    const r0 = Number(circle.attrs.r);
+    buttons[1].listeners.click({});
+    const europe = map.attrs.viewBox.split(' ').map(Number);
+    expect(europe[2]).toBeLessThan(MAP_WIDTH / 3);
+    expect(Number(circle.attrs.r)).toBeLessThan(r0);
+    buttons[2].listeners.click({});
+    expect(map.attrs.viewBox.split(' ').map(Number)[2]).toBeCloseTo(europe[2] / MAP_ZOOM.step, 1);
+    buttons[3].listeners.click({});
+    buttons[3].listeners.click({});
+    expect(map.attrs.viewBox.split(' ').map(Number)[2]).toBeGreaterThan(europe[2]);
+    buttons[0].listeners.click({});
+    expect(map.attrs.viewBox).toBe(`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`);
+    expect(Number(circle.attrs.r)).toBe(r0);
+    expect(textsOf(last)).toContain('Kartendaten: Natural Earth');
   });
 
   it('E06-REQ-47: no valid session -> «Noch keine Daten» instead of empty charts', async () => {
@@ -305,11 +374,15 @@ describe('page «Windsports» (fake DOM, stubbed fetch)', () => {
 // ---------------------------------------------------------------------------------------------------------
 // World map file (E06-REQ-44): pure function of the build
 
-describe('worldSvg (border data of country-coder)', () => {
-  /** Absolute points of every ring of the path: «M x y l dx dy … Z». */
-  function rings(svg: string): Array<Array<[number, number]>> {
-    const d = /\sd="([^"]*)"/.exec(svg)![1];
-    return [...d.matchAll(/M([^l]+)l([^Z]*)Z/g)].map((m) => {
+describe('worldSvg (Natural Earth 1:50m, Equal Earth)', () => {
+  /** Path data of the layer with the given attribute (e.g. the land fill). */
+  function layer(svg: string, marker: string): string {
+    const m = new RegExp(`<path [^>]*${marker}[^>]* d="([^"]*)"`).exec(svg);
+    return m ? m[1] : '';
+  }
+  /** Absolute points of every subpath: «M x y l dx dy …» with or without «Z». */
+  function subpaths(d: string): Array<Array<[number, number]>> {
+    return [...d.matchAll(/M([^lM]+)l([^MZ]*)Z?/g)].map((m) => {
       const [x0, y0] = m[1].trim().split(' ').map(Number);
       const deltas = m[2].trim().split(' ').map(Number);
       const points: Array<[number, number]> = [[x0, y0]];
@@ -321,36 +394,48 @@ describe('worldSvg (border data of country-coder)', () => {
     });
   }
 
-  it('projects x = lon + 180, y = 90 - lat to 0.1, drops repeated points and features without geometry', async () => {
-    const { worldSvg, project } = await import('../src/admin-world');
-    expect(project(9.7951, 46.4552)).toEqual([189.8, 43.5]);
-    expect(project(-180, 90)).toEqual([0, 0]);
-    const svg = worldSvg([
-      { geometry: null },
-      { geometry: { type: 'MultiPolygon', coordinates: [[[[0, 0], [10, 0], [10.01, 0.01], [10, 10], [0, 10], [0, 0]]]] } },
-      { geometry: { type: 'Polygon', coordinates: [[[-170, -10], [-169.99, -10], [-170, -10]]] } }, // collapses: no ring
-    ]);
-    expect(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 180"')).toBe(true);
-    expect(svg.match(/<path\b/g)).toHaveLength(1);
-    expect(svg).toContain('fill="#201d3a"');
-    expect(svg).toContain('stroke="#2b2747"');
-    expect(rings(svg)).toEqual([
-      [
-        [180, 90],
-        [190, 90],
-        [190, 80],
-        [180, 80],
+  it('projects with Equal Earth to 0.1, drops repeated points, Antarctica and collapsed rings', async () => {
+    const { worldSvg, project, WORLD_COLORS } = await import('../src/admin-world');
+    expect(project(0, 0)).toEqual([500, Math.round(projectLonLat(0, 0)[1] * 10) / 10]);
+    expect(project(-180, 0)[0]).toBe(0);
+    expect(project(180, 0)[0]).toBe(1000);
+    const svg = worldSvg({
+      land: [
+        { type: 'MultiPolygon', coordinates: [[[[0, 0], [10, 0], [10.001, 0.001], [10, 10], [0, 10], [0, 0]]]] },
+        { type: 'Polygon', coordinates: [[[-170, -10], [-169.999, -10], [-170, -10]]] }, // collapses: no ring
+        { type: 'Polygon', coordinates: [[[0, -70], [10, -70], [10, -80], [0, -70]]] }, // Antarctica: dropped
       ],
+      borders: { type: 'MultiLineString', coordinates: [[[0, 0], [0, 10]]] },
+    });
+    expect(svg.startsWith(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${MAP_WIDTH} ${MAP_HEIGHT}"`)).toBe(true);
+    const land = subpaths(layer(svg, `fill="${WORLD_COLORS.land}"`));
+    expect(land).toEqual([[project(0, 0), project(10, 0), project(10, 10), project(0, 10)]]);
+    expect(subpaths(layer(svg, `stroke="${WORLD_COLORS.border}"`))).toEqual([[project(0, 0), project(0, 10)]]);
+    expect(svg).toContain('clip-path="url(#m)"');
+  });
+
+  it('a line across the antimeridian is drawn twice, unwrapped, never as a stroke across the map', async () => {
+    const { splitAtAntimeridian } = await import('../src/admin-world');
+    expect(splitAtAntimeridian([[10, 0], [20, 0]])).toEqual([[[10, 0], [20, 0]]]);
+    expect(splitAtAntimeridian([[179, 65], [-179, 66], [-178, 64]])).toEqual([
+      [[179, 65], [181, 66], [182, 64]],
+      [[-181, 65], [-179, 66], [-178, 64]],
     ]);
   });
 
-  it('the real map: land of every bordered feature, coordinates inside the viewBox, no URL but the namespace', async () => {
-    const { worldSvg } = await import('../src/admin-world');
+  it('the real map: Natural Earth land and borders, no stroke across the map, no URL but the namespace', async () => {
+    const { worldSvg, WORLD_COLORS } = await import('../src/admin-world');
     const svg = worldSvg();
-    const all = rings(svg);
-    expect(all.length).toBeGreaterThan(300);
-    for (const ring of all) for (const [x, y] of ring) expect(x >= 0 && x <= 360 && y >= 0 && y <= 180).toBe(true);
+    const land = subpaths(layer(svg, `fill="${WORLD_COLORS.land}"`));
+    const borders = subpaths(layer(svg, `stroke="${WORLD_COLORS.border}"`));
+    expect(land.length).toBeGreaterThan(1000);
+    expect(borders.length).toBeGreaterThan(150);
+    for (const path of [...land, ...borders]) {
+      for (let i = 1; i < path.length; i += 1) expect(Math.abs(path[i][0] - path[i - 1][0])).toBeLessThan(300);
+      for (const [, y] of path) expect(y >= -1 && y <= MAP_HEIGHT + 60).toBe(true);
+    }
     expect(svg.match(/https?:\/\/[^"]*/g)).toEqual(['http://www.w3.org/2000/svg']);
-    expect(svg.length).toBeLessThan(200_000);
+    expect(svg).not.toMatch(/\s(href|src)=/);
+    expect(svg.length).toBeLessThan(800_000);
   });
 });

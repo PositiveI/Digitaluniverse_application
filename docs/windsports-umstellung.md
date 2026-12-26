@@ -537,10 +537,12 @@ Tabelle, App, Kennzahlen-Job und Microseite bleiben unberührt.
   Tabelle bleibt in jedem Fall.
 - Das CSV-Schreiben schaltet Story 6.4 ab (`CSV_ENABLED`), frühestens am 2027-01-09 und nur, wenn der
   Abgleich aus Schritt 6 nach zwei Wochen stimmt.
-- Die Weltkarte der Admin-Auswertung (Story 6.3) entsteht aus den Grenzdaten von `@rapideditor/country-coder`,
-  denselben Daten, mit denen der Kennzahlen-Job Länder bestimmt. Diese Grenzen schliessen Küstengewässer ein
-  und sind grob vereinfacht; Küsten wirken darum eckig, und über dem Meer liegen Flächen. Für die Lage der
-  Spots genügt das; eine genauere Karte bräuchte andere Grenzdaten und einen eigenen Entscheid.
+- Die Weltkarte der Admin-Auswertung (Story 6.3) entsteht beim Build aus Natural Earth 1:50 Mio. (gemeinfrei,
+  npm-Paket `world-atlas`): Land mit Küstenlinien, Landesgrenzen und Gradnetz in der flächentreuen Projektion
+  Equal Earth, ohne Antarktis. Die Datei `/admin/windsports-world.svg` liegt auf der eigenen Domain (rund
+  100 KB komprimiert); die Seite lädt nichts von fremden Servern. Ansichten «Welt» und «Europa», Zoomen mit
+  Mausrad oder + und −, Verschieben durch Ziehen; die Kreise werden beim Zoomen kleiner, damit nahe Spots
+  getrennt sichtbar werden. Die Länderzuordnung des Kennzahlen-Jobs nutzt weiter `@rapideditor/country-coder`.
 - Die Aufschlüsselung «Uhrenmodell» zeigt Gerätenamen (z. B. «fēnix 8 Pro») statt der Teilenummer, die die
   App sendet (`006-B4631-00`). Die Namen stammen aus der Geräteliste des Connect-IQ-Stores
   (`https://apps.garmin.com/api/appsLibraryExternalServices/api/asw/deviceTypes`, öffentlich, von Garmin
