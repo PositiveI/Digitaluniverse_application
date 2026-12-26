@@ -104,6 +104,16 @@ Each `du-<stage>-web` contains the Lambda `du-<stage>-windsports-stats`: daily a
 reads the app's raw data (read only) and writes `/data/windsports-stats.json` to the stage's `DataBucket`.
 A failed run leaves the last file and mails the operator via the SNS topic `du-<stage>-alarms`.
 
+The source of the raw data is the switch `WINDSPORTS_STATS_SOURCE` in `infra/lib/du-app.ts` (Story 6.2). It
+switches the job's configuration and role together: `csv` reads `daten.csv` with `s3:GetObject` on that one
+object (AD-24); `table` scans `windsports-events` of the stack `windsports-backend` (by name only) with
+`dynamodb:Scan`/`dynamodb:Query` and no right on `daten.csv` (AD-44). Both readers count with the same rules
+(`shared/src/windsports-rules.ts`). The switch stays `csv` until the comparison
+`npm run compare-sources -w stats -- --profile du` (read only, prints sums only; exit 0 equal, 1 difference,
+2 error) shows deviation 0; the release step is Schritt 7 in `docs/windsports-umstellung.md`. Failure test:
+invoke with the payload `{"rawTable":"falsch"}` (table) or `{"rawKey":"missing.csv"}` (csv); the run fails and
+the file stays.
+
 After the first deploy of a stage:
 
 1. Confirm the SNS e-mail subscription of `du-<stage>-alarms` (mail to `info@digitaluniverse.ch`).

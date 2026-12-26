@@ -14,10 +14,16 @@ Was der Code liefert:
   `CSV_ENABLED`, abschalten erst mit Story 6.4, frühestens am 2027-01-09).
 - Umschaltskript `windsports/scripts/switch-api.ts` und Importskript `windsports/scripts/import-csv.ts`,
   beide mit Trockenlauf.
+- Story 6.2: Der Kennzahlen-Job `du-<stage>-windsports-stats` kann die Rohdaten aus der Tabelle lesen. Der
+  Schalter `WINDSPORTS_STATS_SOURCE` in `infra/lib/du-app.ts` stellt Quelle und Rechte des Jobs gemeinsam
+  um (`csv`: nur `s3:GetObject` auf `daten.csv`; `table`: nur `dynamodb:Scan` und `dynamodb:Query` auf
+  `windsports-events`). Er steht auf `csv`, bis Schritt 7 ihn umstellt. Dazu das Vergleichsskript
+  `stats/scripts/compare-sources.ts` (nur lesend, gibt nur Summen aus).
 
 Nicht verändert werden: die Garmin-App, Pfad `/statistic`, Stage `windsports`, Authorizer `basic_auth` und
-Stage-Einstellungen der API `windsports-statistics`, die Lambda `windsports-data`, die Rolle
-`WebLambdaCsvFunction` und der Kennzahlen-Job (liest weiter `daten.csv` bis Story 6.2).
+Stage-Einstellungen der API `windsports-statistics`, die Lambda `windsports-data` und die Rolle
+`WebLambdaCsvFunction`. Der Kennzahlen-Job liest weiter `daten.csv`, bis Sie in Schritt 7 den Schalter
+umstellen.
 
 Den Namen des Buckets der App finden Sie nur in `infra/lib/windsports-raw.ts`. Er steht bewusst nicht in
 dieser Anleitung.
@@ -297,6 +303,138 @@ to point in time), danach Story-Entscheid, wie es weitergeht.
 **Rückweg bei Abweichung:** sofort zurückschalten (Schritt 4, Rückweg `--to data --apply`) und die Ursache
 klären lassen. Die Tabelle bleibt; nach der Korrektur wieder umschalten und den Import wiederholen.
 
+## Schritt 7: Kennzahlen-Job auf die Tabelle umstellen (Freigabe, Story 6.2)
+
+Erst nach Schritt 6 ohne Abweichung, und solange `windsports-ingest` noch in beide Quellen schreibt (vor
+Story 6.4). Dann enthalten Tabelle und `daten.csv` dieselben Aufrufe, und der Job muss aus beiden dieselben
+Zahlen liefern (E06-REQ-32). Die Zählregeln sind für beide Quellen ein und derselbe Baustein
+(`shared/src/windsports-rules.ts`).
+
+### 7a: Vergleich CSV und Tabelle
+
+**System:** lokaler Rechner, AWS nur lesend (`GetObject` auf `daten.csv`, `Scan` auf `windsports-events`).
+
+```sh
+npm run compare-sources -w stats -- --profile du
+```
+
+**Erwartung:** nur Summen, keine Feldwerte, zum Beispiel:
+
+```text
+Stichtag: 2027-01-02T09:00:00.000Z (beide Quellen), Mindestzahl Länder: 10
+                      CSV       Tabelle   Abweichung
+sessions              31234     31234     0
+watches               2345      2345      0
+countryCount          40        40        0
+countries (gelistet)  21        21        0
+countries (Liste)     gleich
+since                 2019-06   2019-06   gleich
+Ergebnis: gleich (Abweichung 0)
+```
+
+(Zahlen erfunden.) Exit-Code 0. Meldet das Skript eine Abweichung (Exit-Code 1), den Vergleich nach einer
+Minute wiederholen: Ein Aufruf der App zwischen dem Lesen der CSV und dem Scan zählt nur in der Tabelle.
+Bleibt eine Abweichung, **nicht umstellen**: Import wiederholen (Schritt 5) und die Log-Suche aus Schritt 6
+(`csv append failed`) prüfen; eine Zeile, die nur in der Tabelle steht, ist so eine Abweichung. Exit-Code 2
+heisst Fehler (z. B. `Fehler beim Lesen der Tabelle: RAW_TABLE_NOT_FOUND`: Schritt 3 ist nicht fertig).
+
+Mit einer lokalen Kopie der CSV: `--file <absoluter Pfad>/daten.csv` (die Datei danach löschen).
+
+**Rückweg:** nicht nötig, nichts verändert.
+
+### 7b: Schalter umstellen und auf test ausrollen
+
+**System:** lokaler Rechner, danach GitHub (Push auf `main`) und AWS über den Workflow `deploy-test`.
+
+In `infra/lib/du-app.ts` die Zeile
+
+```ts
+export const WINDSPORTS_STATS_SOURCE: 'csv' | 'table' = 'csv';
+```
+
+auf `'table'` ändern, dann prüfen:
+
+```sh
+npm run typecheck
+npm test
+cd infra
+npx cdk diff du-test-web --profile du
+```
+
+**Erwartung:** Tests grün. `cdk diff` zeigt in `du-test-web` nur zwei Änderungen am Job
+`du-test-windsports-stats`: (1) Umgebung: `RAW_SOURCE` wird `table`, `RAW_TABLE` = `windsports-events`
+kommt dazu, `RAW_BUCKET` und `RAW_KEY` fallen weg; (2) Policy der Job-Rolle: Statement
+`ReadWindsportsRawData` (`s3:GetObject` auf `daten.csv`) fällt weg, Statement `ReadWindsportsEvents`
+(`dynamodb:Query`, `dynamodb:Scan` auf `arn:aws:dynamodb:eu-central-1:386691060292:table/windsports-events`)
+kommt dazu. Keine neue Tabelle, kein Export, kein Import, keine Änderung an `windsports-backend`. Zeigt der
+Diff mehr, nicht pushen.
+
+Dann committen und auf `main` pushen. Der Workflow `deploy-test` rollt `du-test-web` aus.
+
+Der Schalter gilt für test und prod zugleich: Setzen Sie keinen Release-Tag (`v*`), bevor 7c und 7d auf test
+bestanden sind oder der Rückweg aus 7b gepusht ist; sonst bringt jeder Release-Tag die Tabelle als Quelle nach prod.
+
+**Rückweg:** Zeile wieder auf `'csv'` setzen und pushen; der Job liest danach wieder `daten.csv` mit den
+Rechten aus Story 3.2. Das geht nur, solange `windsports-ingest` noch in `daten.csv` schreibt (vor
+Story 6.4).
+
+### 7c: Job auf test von Hand starten
+
+**System:** AWS, Lambda `du-test-windsports-stats`, lokal mit Profil `du`.
+
+```sh
+aws lambda invoke --function-name du-test-windsports-stats --profile du out.json
+cat out.json
+aws logs tail /aws/lambda/du-test-windsports-stats --since 10m --profile du
+rm out.json
+```
+
+**Erwartung:** `out.json` enthält nur Summen (`watches`, `sessions`, `countryCount`, `countriesListed`,
+`since`, `firstFile`). `sessions` und `watches` stimmen mit der Spalte «Tabelle» aus 7a überein (oder
+sind um die Aufrufe seither höher). Im Log steht `"msg":"stats written"`, ohne Feldwerte. Nach höchstens
+einer Stunde (Cache) zeigt `https://test.digitaluniverse.ch/data/windsports-stats.json` dieselben Zahlen, und
+die Microseite `https://test.digitaluniverse.ch/de/windsports/` zeigt das Kennzahl-Band unverändert.
+
+Endet der Lauf mit Fehler (`out.json` mit `errorMessage`, z. B. `RAW_ACCESS_DENIED` oder
+`INVALID_RESULT(sessions<90%)`), bleibt die letzte Datei stehen. Dann Rückweg aus 7b nehmen und die Ursache
+klären lassen.
+
+### 7d: Fehlertest auf test
+
+**System:** AWS, Lambda `du-test-windsports-stats`.
+
+```sh
+aws lambda invoke --function-name du-test-windsports-stats --profile du \
+  --cli-binary-format raw-in-base64-out --payload '{"rawTable":"falsch"}' out.json
+cat out.json
+rm out.json
+```
+
+**Erwartung:** Die CLI meldet `"FunctionError": "Unhandled"`; `out.json` enthält
+`stats job failed: RAW_ACCESS_DENIED` (die Rolle darf nur `windsports-events` lesen). Die Datei
+`/data/windsports-stats.json` bleibt unverändert (gleiches `generatedAt` wie nach 7c). Innerhalb einer
+Stunde kommt die Mail des Alarms `du-test-windsports-stats-errors`; er geht danach von selbst auf OK.
+
+**Rückweg:** nicht nötig.
+
+### 7e: prod
+
+**System:** GitHub (Release-Tag `v*`), danach AWS über den Workflow `deploy-prod`.
+
+Erst nach bestandenem 7c und 7d: Mit dem nächsten Release-Tag rollt `deploy-prod` `du-prod-web` mit demselben Schalter aus (README
+«Release to www»). Danach den Job auf prod einmal von Hand starten:
+
+```sh
+aws lambda invoke --function-name du-prod-windsports-stats --profile du out.json
+cat out.json
+rm out.json
+```
+
+**Erwartung:** wie 7c, für `https://www.digitaluniverse.ch/data/windsports-stats.json` und die Microseite
+auf `www`.
+
+**Rückweg:** wie 7b (Zeile auf `'csv'`), dann ein neuer Release-Tag für prod.
+
 ## Bekannte Punkte
 
 - Die Stage `windsports` protokolliert mit `dataTraceEnabled` ganze Anfragen samt Feldwerten im
@@ -304,10 +442,13 @@ klären lassen. Die Tabelle bleibt; nach der Korrektur wieder umschalten und den
 - Aufrufe ohne `id` speichert `windsports-ingest` mit der id `noid-<Request-ID>` (Antwort 200), dieselbe id
   steht in der CSV-Zeile.
 - Fehlende Felder speichert `windsports-ingest` leer; `windsports-data` schrieb dafür `undefined` in die CSV.
-  Der Import übernimmt die Werte der CSV unverändert (auch `undefined`). Die Tabelle kennt damit zwei Formen
-  für «fehlt»: `""` (neue Einträge) und `"undefined"` (importierte). Folge für Story 6.2 (Kennzahlen-Job) und
-  6.3 (Admin): beide Formen gleich als fehlend behandeln, und für den Vergleich am Umstelltag (E06-REQ-32)
-  dieselbe Regel auf CSV und Tabelle anwenden.
+  Der Import übernimmt die Werte der CSV unverändert (auch `undefined`). Die Tabelle kann damit zwei Formen
+  für «fehlt» kennen: `""` (neue Einträge) und `"undefined"` (importierte). Befund vom 2026-12-26 (nur
+  Summen gelesen): `daten.csv` hat 32'890 Datenzeilen und in keiner Spalte eine leere oder eine
+  `undefined`-Zelle. Der Kennzahlen-Job (Story 6.2) zählt darum weiter genau nach den Regeln aus Story 3.2:
+  nur `""` nach dem Trimmen gilt als leer, `undefined` gilt als Wert, auf CSV und Tabelle gleich
+  (`shared/src/windsports-rules.ts`). Mit diesem Befund ändern die zwei Formen keine Zahl. Eine eigene Regel
+  für `undefined` bräuchte einen Entscheid; Notiz an Story 6.3 (Admin), die denselben Baustein nutzt.
 - Scheitert das Anhängen an `daten.csv` (`csv append failed` im Log), bleibt der Eintrag in der Tabelle. Schickt
   die App dieselbe `id` noch einmal, schreibt `windsports-ingest` keine CSV-Zeile nach (Duplikat, E06-REQ-07).
   Die CSV kann dann eine Zeile weniger haben als die Tabelle; die Anzahl solcher Fälle zeigt die Log-Suche aus

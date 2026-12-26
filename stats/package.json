@@ -5,9 +5,11 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "okr4": "node scripts/okr4-report.ts"
+    "okr4": "node scripts/okr4-report.ts",
+    "compare-sources": "node scripts/compare-sources.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1197.0",
     "@aws-sdk/client-s3": "^3.1197.0",
     "@rapideditor/country-coder": "^6.0.0",
     "csv-parse": "^7.0.3"
