@@ -1,8 +1,9 @@
 # E01-REQ-12: every push to main is deployed to test.digitaluniverse.ch.
 # E01-REQ-17 / AD-14: AWS login via OIDC only, no stored AWS keys. The role du-github-deploy
 # (stack du-shared) trusts refs/heads/main and refs/tags/v* of this repository and may only assume
-# the cdk-du-* bootstrap roles, which may only change du-* stacks. This workflow deploys only
-# du-test-*; release tags v* go to prod via deploy-prod.yml.
+# the cdk-du-* bootstrap roles, which may only change du-* stacks and (since Story 6.1, E06-REQ-16) the
+# stack windsports-backend. This workflow deploys du-test-* and then windsports-backend; release tags v*
+# go to prod via deploy-prod.yml.
 # Do not add a GitHub "environment" to the job: it changes the OIDC subject claim and the
 # trust policy (ref:refs/heads/main) would no longer match.
 name: deploy-test
@@ -75,3 +76,10 @@ jobs:
       - name: cdk deploy du-test-*
         working-directory: infra
         run: npx cdk deploy 'du-test-*' --require-approval never --progress events
+
+      # E06-REQ-15 (Story 6.1): the stack of the Windsports app (raw-data table windsports-events and Lambda
+      # windsports-ingest). It has no stage and is deployed only here, never by deploy-prod.yml. The bootstrap
+      # must allow windsports-* first (README «Bootstrap», docs/windsports-umstellung.md step 2).
+      - name: cdk deploy windsports-backend
+        working-directory: infra
+        run: npx cdk deploy windsports-backend --require-approval never --progress events

@@ -3,11 +3,13 @@
 // orders from /api/admin/orders and renders the views. 401 → login and back to the requested path;
 // 409/422 on a status change → hint and reload (E04-REQ-28). Story 2.4: /admin/artikel and
 // /admin/artikel/<slug> (products-views.ts); leaving the editor with unsaved changes asks first. Story 2.5: /admin/artikel/neu.
+// Story 6.3: /admin/windsports/ (windsports-views.ts) loads its own report, never the orders.
 import { adminText, normalizeTracking, parseRoute, safeReturnPath, statusErrorMessage, type AdminOrder, type CancelChoice, type Route, type StepAction, type Tab } from '../../admin';
 import { finishLogin, logout, parseConfig, startLogin, storedToken, storedUser, type AdminConfig } from './auth';
 import { listOrders, resendMail, setStatus, Unauthorized, updateFlags } from './api';
 import { guardNavigation, leaveProducts, showNewProduct, showProductEditor, showProductList, type ProductsContext } from './products-views';
 import { detailView, el, listView, loadingView, loginView, messageView, metricsPage, nav, notice, type NavItem } from './views';
+import { showWindsports } from './windsports-views';
 
 interface State {
   config: AdminConfig;
@@ -96,6 +98,7 @@ function go(state: State, path: string): void {
 
 function navItem(route: Route): NavItem | null {
   if (route.view === 'metrics') return 'metrics';
+  if (route.view === 'windsports') return 'windsports';
   if (route.view === 'products' || route.view === 'product' || route.view === 'product-new') return 'products';
   if (route.view === 'notfound') return null;
   return 'orders';
@@ -145,6 +148,20 @@ async function render(state: State, reload = false): Promise<void> {
     if (route.view === 'products') await showProductList(ctx);
     else if (route.view === 'product-new') showNewProduct(ctx);
     else await showProductEditor(ctx, route.slug);
+    return;
+  }
+  if (route.view === 'windsports') {
+    const seq = state.seq;
+    await showWindsports({
+      token: token.accessToken,
+      show: (view) => {
+        if (seq === state.seq) show(view, route);
+      },
+      login: () => {
+        if (seq === state.seq) showLogin(state);
+      },
+      reload: () => void render(state),
+    });
     return;
   }
   try {

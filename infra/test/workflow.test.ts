@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
 
-type Step = { name?: string; run?: string; uses?: string; with?: Record<string, string>; env?: Record<string, string> };
+type Step = { name?: string; run?: string; uses?: string; with?: Record<string, string>; env?: Record<string, string>; 'working-directory'?: string };
 
 function load(name: string) {
   const text = readFileSync(fileURLToPath(new URL(`../../.github/workflows/${name}`, import.meta.url)), 'utf8');
@@ -81,6 +81,17 @@ describe('deploy-test workflow', () => {
     expect(login?.with?.['role-to-assume']).toBe('arn:aws:iam::386691060292:role/du-github-deploy');
     expect(login?.with?.['aws-region']).toBe('eu-central-1');
   });
+
+  it('E06-REQ-15: deploys the stack windsports-backend after du-test-*, with the same OIDC login', () => {
+    const duTest = index("cdk deploy 'du-test-*'");
+    const windsports = index('cdk deploy windsports-backend');
+    expect(windsports).toBeGreaterThan(duTest);
+    expect(steps[windsports]['working-directory']).toBe('infra');
+    const deploys = runs.filter((r) => r.includes('cdk deploy'));
+    expect(deploys).toHaveLength(2);
+    // Exactly this stack, no pattern that could match more.
+    expect(deploys[1].trim()).toBe('npx cdk deploy windsports-backend --require-approval never --progress events');
+  });
 });
 
 describe('deploy-prod workflow (E01-REQ-13)', () => {
@@ -125,11 +136,11 @@ describe('deploy-prod workflow (E01-REQ-13)', () => {
     expect(index('configure-aws-credentials')).toBeGreaterThan(index('npm run check:release -w site'));
   });
 
-  it('deploys only the du-prod stacks with the OIDC role, never du-test or du-shared', () => {
+  it('deploys only the du-prod stacks with the OIDC role, never du-test, du-shared or windsports-backend (E06-REQ-15)', () => {
     expect(index("cdk deploy 'du-prod-*'")).toBeGreaterThan(index('configure-aws-credentials'));
     const deploys = runs.filter((r) => r.includes('cdk deploy'));
     expect(deploys).toHaveLength(1);
-    expect(deploys[0]).not.toMatch(/du-test|du-shared/);
+    expect(deploys[0]).not.toMatch(/du-test|du-shared|windsports/);
     const login = steps.find((s) => s.uses?.startsWith('aws-actions/configure-aws-credentials'));
     expect(login?.with?.['role-to-assume']).toBe('arn:aws:iam::386691060292:role/du-github-deploy');
     expect(login?.with?.['aws-region']).toBe('eu-central-1');

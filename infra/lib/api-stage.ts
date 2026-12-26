@@ -3,6 +3,8 @@
 // a JWT authorizer on every route below /api/admin/. CloudFront in du-<stage>-web forwards /api/* to it.
 // Story 2.4 «Artikelpflege» (AD-33 to AD-40): the shop bucket with the public catalogue and the product
 // images (CloudFront /data/shop/*), the Lambda products-admin and the one-time seed ProductsSeed.
+// Story 6.3 «Windsports-Auswertung» (AD-43, AD-44): the Lambda windsports-admin behind GET /api/admin/windsports,
+// reading the table windsports-events of the stack windsports-backend by its name only (never imported).
 // No reference to du-shared: CI deploys only du-<stage>-* stacks (the SES identity ARN is a plain string).
 import { CfnOutput, CustomResource, Duration, RemovalPolicy, Stack, type App, type Environment } from 'aws-cdk-lib';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
@@ -18,7 +20,18 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as cr from 'aws-cdk-lib/custom-resources';
 import type { ApiData } from '../../api/src/orders-public.ts';
 import type { SeedBundle } from '../../api/src/products-seed.ts';
-import { ADMIN_ENTRY, API_ENTRY, LOCK_FILE, loadSeedData, PRODUCTS_ADMIN_ENTRY, PRODUCTS_SEED_ENTRY, PROJECT_ROOT, writeDataModule } from './api-data.ts';
+import { WINDSPORTS_EVENTS_TABLE } from '../../shared/src/windsports-events.ts';
+import {
+  ADMIN_ENTRY,
+  API_ENTRY,
+  LOCK_FILE,
+  loadSeedData,
+  PRODUCTS_ADMIN_ENTRY,
+  PRODUCTS_SEED_ENTRY,
+  PROJECT_ROOT,
+  WINDSPORTS_ADMIN_ENTRY,
+  writeDataModule,
+} from './api-data.ts';
 
 /** Throttling of the $default stage (AD-16, E04-REQ-18). */
 export const API_RATE_LIMIT = 10;
@@ -68,6 +81,9 @@ export const ADMIN_ROUTES: ReadonlyArray<{ path: string; method: apigwv2.HttpMet
   { path: '/api/admin/{proxy+}', method: apigwv2.HttpMethod.ANY },
 ];
 
+/** Route of windsports-admin (Story 6.3, E06-REQ-34), behind the JWT authorizer; more specific than {proxy+}. */
+export const WINDSPORTS_ROUTE: { path: string; method: apigwv2.HttpMethod } = { path: '/api/admin/windsports', method: apigwv2.HttpMethod.GET };
+
 /** What the admin page reads from /admin/config.json (AD-21): no secret, the client has none. */
 export interface AdminConfig {
   readonly region: string;
@@ -103,6 +119,7 @@ export class ApiStage {
   readonly ordersAdmin: nodejs.NodejsFunction;
   readonly productsAdmin: nodejs.NodejsFunction;
   readonly productsSeed: nodejs.NodejsFunction;
+  readonly windsportsAdmin: nodejs.NodejsFunction;
   readonly bucket: s3.Bucket;
   readonly userPool: cognito.UserPool;
   readonly adminClient: cognito.UserPoolClient;
@@ -117,7 +134,7 @@ export class ApiStage {
       stackName,
       env,
       tags,
-      description: `digitaluniverse ${stage}: order API (table, Lambdas orders-public, orders-admin and products-admin, shop bucket, HTTP API, admin user pool)`,
+      description: `digitaluniverse ${stage}: order API (table, Lambdas orders-public, orders-admin, products-admin and windsports-admin, shop bucket, HTTP API, admin user pool)`,
     });
 
     // E04-REQ-19/61, D-3: orders are never deleted and never carry expireAt; only IDEMP# items (TTL 24 h)
@@ -402,6 +419,38 @@ export class ApiStage {
     });
     seed.node.addDependency(this.table, this.bucket);
 
+    // Story 6.3, AD-44: windsports-admin reads windsports-events with Scan and Query only; no right on the
+    // order table or the shop bucket. The table belongs to the stack windsports-backend; it is referenced by
+    // its ARN from the name (shared/src/windsports-events.ts), never imported or changed (AD-11, E06-REQ-33).
+    const windsportsFunctionName = `du-${stage}-windsports-admin`;
+    this.windsportsAdmin = new nodejs.NodejsFunction(this.stack, 'WindsportsAdmin', {
+      functionName: windsportsFunctionName,
+      description: 'GET /api/admin/windsports: counts and map points of windsports-events (Story 6.3)',
+      entry: WINDSPORTS_ADMIN_ENTRY,
+      handler: 'handler',
+      projectRoot: PROJECT_ROOT,
+      depsLockFilePath: LOCK_FILE,
+      runtime: lambda.Runtime.NODEJS_26_X,
+      architecture: lambda.Architecture.ARM_64,
+      // One Scan of ~33'000 items per call plus the border data of country-coder: 512 MB, 10 s.
+      memorySize: 512,
+      timeout: Duration.seconds(10),
+      logGroup: new logs.LogGroup(this.stack, 'WindsportsAdminLogs', {
+        logGroupName: `/aws/lambda/${windsportsFunctionName}`,
+        retention: logs.RetentionDays.ONE_MONTH,
+        removalPolicy: RemovalPolicy.DESTROY,
+      }),
+      environment: { WINDSPORTS_TABLE: WINDSPORTS_EVENTS_TABLE },
+      bundling: { format: nodejs.OutputFormat.CJS, minify: true, sourceMap: false, bundleAwsSDK: true },
+    });
+    this.windsportsAdmin.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'ReadWindsportsEvents',
+        actions: ['dynamodb:Scan', 'dynamodb:Query'],
+        resources: [`arn:aws:dynamodb:${this.stack.region}:${this.stack.account}:table/${WINDSPORTS_EVENTS_TABLE}`],
+      }),
+    );
+
     // AD-21, E04-REQ-24/58: one operator, created by hand; password and TOTP on every sign-in, no sign-up.
     this.userPool = new cognito.UserPool(this.stack, 'AdminUserPool', {
       userPoolName: `du-${stage}-admin`,
@@ -472,6 +521,13 @@ export class ApiStage {
     for (const route of ADMIN_ROUTES) {
       this.httpApi.addRoutes({ path: route.path, methods: [route.method], integration: adminIntegration, authorizer });
     }
+    // Story 6.3, E06-REQ-34/35: the Windsports report behind the same authorizer (401 from API Gateway without JWT).
+    this.httpApi.addRoutes({
+      path: WINDSPORTS_ROUTE.path,
+      methods: [WINDSPORTS_ROUTE.method],
+      integration: new HttpLambdaIntegration('WindsportsAdminIntegration', this.windsportsAdmin),
+      authorizer,
+    });
 
     new CfnOutput(this.stack, 'ApiEndpoint', { value: this.httpApi.apiEndpoint });
     new CfnOutput(this.stack, 'OrdersTableName', { value: this.table.tableName });

@@ -1,0 +1,9 @@
+Id,Watch Id, Watch Model, Application Name, Application Version, Timestamp, Activity, Logo, Latitude, Longitude
+fx-sess-0001,fx-watch-aaa1,fx-model-006-B3290,Windsports,4.2.0,3.7.2026  14:05,windsurfing,,46.4552,9.7951
+fx-sess-0002,fx-watch-bbb2,fx-model-006-B4315,Windsports,4.2.0,4.7.2026  09:41,kitesurfing,,36.0702,-5.6913
+fx-sess-0001,fx-watch-ccc3,fx-model-006-B3290,Windsports,4.1.9,5.7.2026  10:00,windsurfing,,54.9011,8.3077
+,fx-watch-ddd4,fx-model-006-B3290,Windsports,4.2.0,6.7.2026  11:11,windsurfing,,45.6531,10.7069
+fx-sess-0003,fx-watch-eee5,fx-model-006-B4315,Windsports,4.2.0,7.7.2026  12:12,wingfoil,,,
+  ,fx-watch-fff6,fx-model-006-B3290,Windsports,4.2.0,8.7.2026  13:13,windsurfing,,20.9364,-156.4317
+fx-sess-0004,fx-watch-aaa1,fx-model-006-B3290,Windsports,4.2.0,9.7.2026  15:15,windsurfing,,46.4553,9.7952
+fx-sess-0005,fx-watch-ggg7,fx-model-006-B3290,Windsports,4.2.0,10.7.2026  10:10,wind,surf,,46.4554,9.7953

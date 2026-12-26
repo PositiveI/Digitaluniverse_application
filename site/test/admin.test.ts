@@ -163,12 +163,18 @@ describe('routing', () => {
     ['/admin/artikel/SUP_Lock', { view: 'notfound' }],
     ['/admin/artikel/-lock', { view: 'notfound' }],
     ['/admin/artikel/a/b', { view: 'notfound' }],
+    // Story 6.3
+    ['/admin/windsports/', { view: 'windsports' }],
+    ['/admin/windsports', { view: 'windsports' }],
+    ['/admin/windsports/x', { view: 'notfound' }],
   ])('%s', (path, route) => {
     expect(parseRoute(path)).toEqual(route);
   });
 
   it('returns only to admin paths after the login (no open redirect)', () => {
     expect(safeReturnPath('/admin/orders/DU-2027-0001')).toBe('/admin/orders/DU-2027-0001');
+    // Story 6.3, E06-REQ-48: back to the page «Windsports» after the login.
+    expect(safeReturnPath('/admin/windsports/')).toBe('/admin/windsports/');
     for (const bad of [null, '', 'https://evil.example/admin/', '//evil.example/admin/', '/de/', '/admin/\\evil']) {
       expect(safeReturnPath(bad)).toBe('/admin/');
     }
@@ -664,6 +670,7 @@ describe('Artikel: editor', () => {
     expect(leaveText('/admin/')).toBe('Wenn du jetzt zu «Bestellungen» wechselst, gehen sie verloren.');
     expect(leaveText('/admin/kennzahlen')).toBe('Wenn du jetzt zu «Kennzahlen» wechselst, gehen sie verloren.');
     expect(leaveText('/admin/artikel')).toBe('Wenn du jetzt zu «Artikel» wechselst, gehen sie verloren.');
+    expect(leaveText('/admin/windsports/')).toBe('Wenn du jetzt zu «Windsports» wechselst, gehen sie verloren.');
   });
 
   it('www hints: 3D rendering and PLATZHALTER as notices, nothing for photos', () => {
@@ -899,7 +906,7 @@ describe('AD-21: customer text only as text', () => {
 
   it('the check covers the scripts of the page «Artikel»', () => {
     const names = sources.map((f) => f.replace(/\\/g, '/').split('/').pop());
-    expect(names).toEqual(expect.arrayContaining(['app.ts', 'api.ts', 'auth.ts', 'views.ts', 'products-api.ts', 'products-views.ts', 'image-resize.ts', 'admin.ts']));
+    expect(names).toEqual(expect.arrayContaining(['app.ts', 'api.ts', 'auth.ts', 'views.ts', 'products-api.ts', 'products-views.ts', 'image-resize.ts', 'windsports-views.ts', 'admin.ts']));
   });
 
   it('no innerHTML, outerHTML, insertAdjacentHTML, document.write, set:html, cookie or localStorage in the admin', () => {
@@ -965,13 +972,15 @@ describe('AD-21: customer text only as text', () => {
       expect(texts).toContain('<script>alert(1)</script>');
     });
 
-    it('E04-REQ-64: navigation «Bestellungen · Artikel · Kennzahlen · Abmelden», «Artikel» current on its pages', async () => {
+    it('E04-REQ-64, Story 6.3: navigation «Bestellungen · Artikel · Kennzahlen · Windsports · Abmelden», «Artikel» current on its pages', async () => {
       Object.defineProperty(globalThis, 'document', { value: fakeDocument, configurable: true });
       const { nav } = await import('../src/scripts/admin/views');
       const node = nav('products', () => {}, () => {}) as unknown as FakeNode;
-      expect(node.children.map((c) => c.children[0].data)).toEqual(['Bestellungen', 'Artikel', 'Kennzahlen', 'Abmelden']);
-      expect(node.children.map((c) => c.attrs.href)).toEqual(['/admin/', '/admin/artikel', '/admin/kennzahlen', undefined]);
-      expect(node.children.map((c) => c.attrs['aria-current'])).toEqual([undefined, 'page', undefined, undefined]);
+      expect(node.children.map((c) => c.children[0].data)).toEqual(['Bestellungen', 'Artikel', 'Kennzahlen', 'Windsports', 'Abmelden']);
+      expect(node.children.map((c) => c.attrs.href)).toEqual(['/admin/', '/admin/artikel', '/admin/kennzahlen', '/admin/windsports/', undefined]);
+      expect(node.children.map((c) => c.attrs['aria-current'])).toEqual([undefined, 'page', undefined, undefined, undefined]);
+      const windsports = nav('windsports', () => {}, () => {}) as unknown as FakeNode;
+      expect(windsports.children.map((c) => c.attrs['aria-current'])).toEqual([undefined, undefined, undefined, 'page', undefined]);
     });
 
     it('product status pill: label as a text node, no element from text', async () => {

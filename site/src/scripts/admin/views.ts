@@ -16,6 +16,7 @@ import {
   tabCounts,
   tabs,
   trackSteps,
+  WINDSPORTS_PATH,
   filterOrders,
   failedMail,
   addressText,
@@ -74,13 +75,13 @@ export function statusPill(status: OrderStatus): HTMLElement {
   return el('span', { class: `status-pill status-${status}` }, el('span', { class: 'dot', 'aria-hidden': 'true' }), statusLabel[status]);
 }
 
-function tile(t: Tile): HTMLElement {
+export function tile(t: Tile): HTMLElement {
   return el('div', { class: 'kpi' }, el('span', { class: 'label' }, t.label), el('b', {}, t.value), el('span', { class: 'sub' }, t.sub));
 }
 
-export type NavItem = 'orders' | 'products' | 'metrics';
+export type NavItem = 'orders' | 'products' | 'metrics' | 'windsports';
 
-/** Navigation «Bestellungen · Artikel · Kennzahlen · Abmelden» (EXPERIENCE «Verwaltung»). */
+/** Navigation «Bestellungen · Artikel · Kennzahlen · Windsports · Abmelden» (EXPERIENCE «Verwaltung», Story 6.3). */
 export function nav(current: NavItem | null, navigate: Navigate, onLogout: () => void): HTMLElement {
   return el(
     'nav',
@@ -88,6 +89,7 @@ export function nav(current: NavItem | null, navigate: Navigate, onLogout: () =>
     link(ADMIN_BASE, navigate, { 'aria-current': current === 'orders' ? 'page' : undefined }, adminText.navOrders),
     link(PRODUCTS_PATH, navigate, { 'aria-current': current === 'products' ? 'page' : undefined }, adminText.navProducts),
     link(METRICS_PATH, navigate, { 'aria-current': current === 'metrics' ? 'page' : undefined }, adminText.navMetrics),
+    link(WINDSPORTS_PATH, navigate, { 'aria-current': current === 'windsports' ? 'page' : undefined }, adminText.navWindsports),
     el('button', { type: 'button', class: 'nav-button', onclick: onLogout }, adminText.logout),
   );
 }

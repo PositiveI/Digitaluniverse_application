@@ -3,6 +3,8 @@
 // user pool, CloudFront /api/admin/* and /api/* plus admin/config.json in du-<stage>-web, SES identity in du-shared.
 // Story 2.4 (AD-34, AD-37, AD-39, AD-40): shop bucket, products-admin, products-seed with the custom resource
 // ProductsSeed, orders-public reading products, CloudFront /data/shop/* before /data/*.
+// Story 6.3 (AD-43, AD-44, E06-REQ-34 to E06-REQ-36): windsports-admin behind GET /api/admin/windsports, only
+// Scan and Query on windsports-events (by name), nothing on the order table or the shop bucket.
 import { App, Stack } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -288,6 +290,67 @@ describe('Story 2.4: shop bucket, products-admin and seed (AD-34, AD-39, AD-40)'
   });
 });
 
+describe('Story 6.3: windsports-admin (AD-43, AD-44, E06-REQ-34 to E06-REQ-36)', () => {
+  /** Logical id of the Lambda of a function name. */
+  const functionId = (template: Template, name: string) => Object.keys(template.findResources('AWS::Lambda::Function', { Properties: { FunctionName: name } }))[0];
+
+  it('Node 26 on arm64, 512 MB, 10 s, logs 30 days, table name from shared/src/windsports-events.ts', () => {
+    for (const [template, stage] of [[api, 'test'], [prodApi, 'prod']] as const) {
+      template.hasResourceProperties('AWS::Lambda::Function', {
+        FunctionName: `du-${stage}-windsports-admin`,
+        Runtime: 'nodejs26.x',
+        Architectures: ['arm64'],
+        MemorySize: 512,
+        Timeout: 10,
+        Environment: { Variables: { WINDSPORTS_TABLE: 'windsports-events' } },
+      });
+      template.hasResourceProperties('AWS::Logs::LogGroup', { LogGroupName: `/aws/lambda/du-${stage}-windsports-admin`, RetentionInDays: 30 });
+    }
+  });
+
+  it('E06-REQ-34/35: GET /api/admin/windsports with the JWT authorizer of the admin pool, integrated with windsports-admin', () => {
+    for (const [template, stage] of [[api, 'test'], [prodApi, 'prod']] as const) {
+      const route = Object.values(template.findResources('AWS::ApiGatewayV2::Route', { Properties: { RouteKey: 'GET /api/admin/windsports' } }));
+      expect(route).toHaveLength(1);
+      expect(route[0].Properties.AuthorizationType).toBe('JWT');
+      const authorizerId = Object.keys(template.findResources('AWS::ApiGatewayV2::Authorizer'))[0];
+      expect(route[0].Properties.AuthorizerId).toEqual({ Ref: authorizerId });
+      const integrationId = route[0].Properties.Target['Fn::Join'][1][1].Ref as string;
+      const integration = template.toJSON().Resources[integrationId];
+      expect(integration.Type).toBe('AWS::ApiGatewayV2::Integration');
+      expect(JSON.stringify(integration.Properties.IntegrationUri)).toContain(functionId(template, `du-${stage}-windsports-admin`));
+    }
+  });
+
+  it('E06-REQ-36: only dynamodb:Query and dynamodb:Scan on table/windsports-events; nothing on the orders table or the shop bucket', () => {
+    for (const [template, stage] of [[api, 'test'], [prodApi, 'prod']] as const) {
+      const statements = roleStatements(template, `du-${stage}-windsports-admin`);
+      expect(actionsOf(statements)).toEqual(['dynamodb:Query', 'dynamodb:Scan']);
+      expect(statements).toHaveLength(1);
+      expect(statements[0].Sid).toBe('ReadWindsportsEvents');
+      expect(statements[0].Resource).toBe('arn:aws:dynamodb:eu-central-1:386691060292:table/windsports-events');
+      const text = JSON.stringify(statements);
+      for (const forbidden of ['OrdersTable', `du-${stage}-orders`, 'ShopBucket', '/index/', 's3:', 'ses:', 'dynamodb:*']) expect(text).not.toContain(forbidden);
+    }
+  });
+
+  it('AD-11, E06-REQ-33: the API stack creates no table windsports-events and imports nothing', () => {
+    for (const template of [api, prodApi]) {
+      const tables = Object.values(template.findResources('AWS::DynamoDB::Table')).map((t) => t.Properties.TableName);
+      expect(tables).not.toContain('windsports-events');
+      expect(JSON.stringify(template.toJSON())).not.toContain('Fn::ImportValue');
+    }
+  });
+
+  it('orders-admin and products-admin keep their rights', () => {
+    expect(actionsOf(roleStatements(api, 'du-test-orders-admin'))).toEqual(['dynamodb:GetItem', 'dynamodb:Query', 'dynamodb:UpdateItem', 'ses:SendEmail'].sort());
+    expect(actionsOf(roleStatements(api, 'du-test-products-admin'))).toEqual(
+      ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:ConditionCheckItem', 'dynamodb:Query', 's3:PutObject', 's3:GetObject', 's3:DeleteObject', 's3:ListBucket'].sort(),
+    );
+    for (const name of ['du-test-orders-admin', 'du-test-products-admin']) expect(JSON.stringify(roleStatements(api, name))).not.toContain('windsports');
+  });
+});
+
 describe('admin user pool (AD-21, E04-REQ-24/58)', () => {
   it('Lite, MFA ON with TOTP only, no self sign-up, deletion protection, retained', () => {
     for (const [template, stage] of [[api, 'test'], [prodApi, 'prod']] as const) {
@@ -332,7 +395,7 @@ describe('admin user pool (AD-21, E04-REQ-24/58)', () => {
 describe('HTTP API', () => {
   it('POST /api/orders public; admin routes after contract.yaml plus the catch-all, each with the JWT authorizer', () => {
     expect([API_RATE_LIMIT, API_BURST_LIMIT]).toEqual([10, 20]);
-    api.resourceCountIs('AWS::ApiGatewayV2::Route', 15);
+    api.resourceCountIs('AWS::ApiGatewayV2::Route', 16);
     const publicRoute = Object.values(api.findResources('AWS::ApiGatewayV2::Route', { Properties: { RouteKey: 'POST /api/orders' } }))[0];
     expect([undefined, 'NONE']).toContain(publicRoute.Properties.AuthorizationType);
     for (const routeKey of [
@@ -352,6 +415,8 @@ describe('HTTP API', () => {
       // Story 2.5, E04-REQ-83 «Hochladen nur mit Login»: create and image upload behind the authorizer as well.
       'POST /api/admin/products',
       'POST /api/admin/products/{slug}/images',
+      // Story 6.3, E06-REQ-34/35: the Windsports report.
+      'GET /api/admin/windsports',
     ]) {
       api.hasResourceProperties('AWS::ApiGatewayV2::Route', { RouteKey: routeKey, AuthorizationType: 'JWT', AuthorizerId: Match.anyValue() });
     }
