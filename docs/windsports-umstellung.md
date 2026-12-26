@@ -541,5 +541,13 @@ Tabelle, App, Kennzahlen-Job und Microseite bleiben unberührt.
   denselben Daten, mit denen der Kennzahlen-Job Länder bestimmt. Diese Grenzen schliessen Küstengewässer ein
   und sind grob vereinfacht; Küsten wirken darum eckig, und über dem Meer liegen Flächen. Für die Lage der
   Spots genügt das; eine genauere Karte bräuchte andere Grenzdaten und einen eigenen Entscheid.
+- Die Aufschlüsselung «Uhrenmodell» zeigt Gerätenamen (z. B. «fēnix 8 Pro») statt der Teilenummer, die die
+  App sendet (`006-B4631-00`). Die Namen stammen aus der Geräteliste des Connect-IQ-Stores
+  (`https://apps.garmin.com/api/appsLibraryExternalServices/api/asw/deviceTypes`, öffentlich, von Garmin
+  nicht dokumentiert) und liegen als Schnappschuss im Repository (`shared/src/garmin-devices-data.ts`); zur
+  Laufzeit fragt nichts bei Garmin an. Teilenummern mit gleichem Namen werden zusammengezählt; eine
+  Teilenummer, die der Schnappschuss nicht kennt, erscheint unverändert. Neue Uhren nachtragen:
+  `npm run update-garmin-devices -w shared`, Diff prüfen, committen. Stand 2026-12-26: 345 Geräte, alle
+  136 Teilenummern aus `daten.csv` bekannt.
 - Die Admin-Auswertung zeigt Länder ohne Mindestzahl (nur nach Login sichtbar); die Mindestzahl 10 gilt nur
   für die Microseite. Einträge ohne gültiges Datum zählen in den Summen und auf der Karte, aber in keinem Monat.

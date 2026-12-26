@@ -3,7 +3,7 @@
 // minimal DOM with a stubbed fetch: data, empty, 500, 503, 401 -> login; every request relative (own domain).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WindsportsReportBuilder, type WindsportsReport, type WindsportsReportRow } from '../../shared/src/windsports-report.ts';
-import { countryName, formatCount, windsportsView, WORLD_MAP_PATH } from '../src/admin';
+import { countryName, formatCount, watchModelBreakdown, windsportsView, WORLD_MAP_PATH } from '../src/admin';
 
 const now = new Date('2026-12-26T10:00:00Z');
 
@@ -85,6 +85,30 @@ describe('windsportsView (pure)', () => {
     expect(view.breakdowns.get('2026-11')![0].rows.map((r) => r.label)).toEqual(['Kitesurf']);
     expect(countryName('')).toBe('unbekannt');
     expect(countryName('AA')).toBe('AA');
+  });
+
+  it('watch models by Garmin device name, same names summed, unknown part numbers raw', () => {
+    const report = sampleReport();
+    const watchModels = [
+      { key: '006-B3888-00', sessions: 5 }, // Instinct 2
+      { key: '006-B4631-00', sessions: 4 }, // fēnix 8 Pro
+      { key: '006-B4071-00', sessions: 2 }, // Instinct 2 (other variant)
+      { key: '006-B0000-00', sessions: 1 },
+      { key: '', sessions: 1 },
+    ];
+    expect(watchModelBreakdown(watchModels)).toEqual([
+      { key: 'Instinct 2', sessions: 7 },
+      { key: 'fēnix 8 Pro', sessions: 4 },
+      { key: '', sessions: 1 },
+      { key: '006-B0000-00', sessions: 1 },
+    ]);
+    const view = windsportsView({ ...report, overall: { ...report.overall, watchModels } });
+    expect(view.breakdowns.get('')![2].rows.map((r) => [r.label, r.sessions])).toEqual([
+      ['Instinct 2', 7],
+      ['fēnix 8 Pro', 4],
+      ['unbekannt', 1],
+      ['006-B0000-00', 1],
+    ]);
   });
 
   it('top 10 plus «Übrige»', () => {

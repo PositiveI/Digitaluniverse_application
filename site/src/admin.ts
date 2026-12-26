@@ -36,6 +36,7 @@ import {
   type UploadType,
 } from '../../shared/src/products.ts';
 import type { Breakdown, WindsportsReport } from '../../shared/src/windsports-report.ts';
+import { watchModelLabel } from '../../shared/src/garmin-devices.ts';
 
 /** Order as GET /api/admin/orders returns it (contract.yaml OrderAdminView). */
 export interface AdminOrder {
@@ -1813,11 +1814,27 @@ function breakdownRows(breakdown: Breakdown, label: (key: string) => string): Br
 
 const plainKey = (key: string) => (key === '' ? windsportsText.unknown : key);
 
+/**
+ * Watch models by Garmin device name (shared/src/garmin-devices.ts): part numbers with the same name are
+ * summed into one row; an unknown part number keeps its raw value, "" stays «unbekannt». Sorted as the
+ * report (sessions descending, then name).
+ */
+export function watchModelBreakdown(breakdown: Breakdown): Breakdown {
+  const sums = new Map<string, number>();
+  for (const b of breakdown) {
+    const key = b.key === '' ? '' : watchModelLabel(b.key);
+    sums.set(key, (sums.get(key) ?? 0) + b.sessions);
+  }
+  return [...sums]
+    .map(([key, sessions]) => ({ key, sessions }))
+    .sort((a, b) => b.sessions - a.sessions || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
+
 function sections(b: WindsportsReport['overall']): BreakdownSection[] {
   return [
     { title: windsportsText.activities, rows: breakdownRows(b.activities, plainKey) },
     { title: windsportsText.appVersions, rows: breakdownRows(b.appVersions, plainKey) },
-    { title: windsportsText.watchModels, rows: breakdownRows(b.watchModels, plainKey) },
+    { title: windsportsText.watchModels, rows: breakdownRows(watchModelBreakdown(b.watchModels), plainKey) },
     { title: windsportsText.countries, rows: breakdownRows(b.countries, countryName) },
   ];
 }
